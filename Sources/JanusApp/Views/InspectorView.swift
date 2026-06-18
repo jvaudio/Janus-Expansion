@@ -1,0 +1,371 @@
+import JanusCore
+import SwiftUI
+
+struct InspectorView: View {
+    @EnvironmentObject private var store: JanusStore
+    @Environment(\.colorScheme) private var colorScheme
+    var snippet: Snippet
+
+    var body: some View {
+        let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                InspectorSection("Triggers", theme: theme) {
+                    ForEach(snippet.triggers) { trigger in
+                        TriggerEditorRow(snippet: snippet, trigger: trigger, theme: theme)
+                    }
+
+                    Button {
+                        store.updateSelectedSnippet {
+                            $0.triggers.append(SnippetTrigger(kind: .prefix, value: "shortcut", usesDefaultPrefix: true))
+                        }
+                    } label: {
+                        Label("Add Trigger", systemImage: "plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(InspectorButtonStyle(theme: theme))
+                }
+
+                InspectorSection("Tags", theme: theme) {
+                    ForEach(store.library.manifest.tags) { tag in
+                        TagToggleRow(tag: tag, snippet: snippet, theme: theme)
+                    }
+                }
+
+                InspectorSection("App Scope", theme: theme) {
+                    if snippet.appScopes.isEmpty {
+                        HStack {
+                            Image(systemName: "globe")
+                                .foregroundStyle(theme.accent)
+                            Text("Available in all apps")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(theme.subtleText)
+                        }
+                        .padding(10)
+                        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(theme.border, lineWidth: 1)
+                        }
+                    } else {
+                        ForEach(snippet.appScopes, id: \.self) { scope in
+                            Text(scope.bundleIdentifier ?? scope.processNameRegex ?? "Window rule")
+                        }
+                    }
+                }
+
+                InspectorSection("Package Trust", theme: theme) {
+                    TrustInfoRow(label: "Package", value: snippet.packageProvenance?.packageName ?? "Local", theme: theme)
+                    HStack {
+                        Text("Trust")
+                            .foregroundStyle(theme.mutedText)
+                        Spacer()
+                        TrustPill(trust: snippet.trust)
+                    }
+
+                    if snippet.trust == .packageReviewRequired {
+                        Button {
+                            store.trustSelectedAction()
+                        } label: {
+                            Label("Trust Action", systemImage: "checkmark.shield")
+                        }
+                    }
+                }
+
+                if let action = snippet.action {
+                    InspectorSection("Action Source", theme: theme) {
+                        Text(action.source)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                        Text("Actions remain disabled until trusted. Execution should run in the constrained action service.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 18)
+        }
+        .background(theme.pane)
+    }
+}
+
+private struct InspectorSection<Content: View>: View {
+    var title: String
+    var theme: JanusTheme
+    @ViewBuilder var content: Content
+
+    init(_ title: String, theme: JanusTheme, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.theme = theme
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.callout.weight(.semibold))
+            VStack(alignment: .leading, spacing: 10) {
+                content
+            }
+            .font(.callout)
+            Rectangle().fill(theme.border).frame(height: 1).padding(.top, 12)
+        }
+    }
+}
+
+private struct TagToggleRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var tag: SnippetTag
+    var snippet: Snippet
+    var theme: JanusTheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color(hex: tag.colorHex))
+                .frame(width: 9, height: 9)
+            Text(tag.name)
+                .font(.callout)
+            Spacer()
+            MiniToggle(isOn: Binding(
+                get: { snippet.tagIDs.contains(tag.id) },
+                set: { isOn in
+                    store.updateSelectedSnippet { editable in
+                        if isOn {
+                            if !editable.tagIDs.contains(tag.id) {
+                                editable.tagIDs.append(tag.id)
+                            }
+                        } else {
+                            editable.tagIDs.removeAll { $0 == tag.id }
+                        }
+                    }
+                }
+            ), accent: theme.accent)
+        }
+    }
+}
+
+private struct TrustInfoRow: View {
+    var label: String
+    var value: String
+    var theme: JanusTheme
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .foregroundStyle(theme.mutedText)
+            Spacer()
+            Text(value)
+        }
+    }
+}
+
+private struct TrustPill: View {
+    var trust: TrustState
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Text(label)
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.2), in: Capsule())
+        .foregroundStyle(color)
+    }
+
+    private var label: String {
+        switch trust {
+        case .trusted:
+            return "trusted"
+        case .untrusted:
+            return "blocked"
+        case .packageReviewRequired:
+            return "review"
+        case .disabled:
+            return "off"
+        }
+    }
+
+    private var color: Color {
+        switch trust {
+        case .trusted:
+            return .green
+        case .untrusted:
+            return .red
+        case .packageReviewRequired:
+            return .orange
+        case .disabled:
+            return .secondary
+        }
+    }
+}
+
+private struct TriggerEditorRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var snippet: Snippet
+    var trigger: SnippetTrigger
+    var theme: JanusTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text("TRIGGER TYPE")
+                    .font(.caption.weight(.semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(theme.subtleText)
+
+                Picker("Trigger Type", selection: Binding(
+                    get: { trigger.kind },
+                    set: { value in
+                        store.updateTrigger(trigger.id) {
+                            $0.kind = value
+                            $0.usesDefaultPrefix = value == .prefix
+                        }
+                    }
+                )) {
+                    Text("Prefix").tag(TriggerKind.prefix)
+                    Text("Exact").tag(TriggerKind.exact)
+                    Text("Regex").tag(TriggerKind.regex)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .tint(theme.accent)
+
+                Text(triggerHelp)
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                Text("Shortcut")
+                    .font(.callout.weight(.medium))
+
+                Spacer()
+
+                TextField("Shortcut", text: Binding(
+                    get: { trigger.value },
+                    set: { value in
+                        store.updateTrigger(trigger.id) {
+                            $0.value = normalizedShortcut(value)
+                        }
+                    }
+                ))
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 10)
+                .frame(width: 124, height: 30)
+                .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(theme.border, lineWidth: 1)
+                }
+
+                Button(role: .destructive) {
+                    store.deleteTrigger(trigger.id)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("Delete Trigger")
+            }
+
+            if trigger.kind == .prefix {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Use default prefix (\(store.library.manifest.settings.defaultPrefix))")
+                            .font(.caption.weight(.medium))
+                        Text("Typed shortcut: \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: store.library.manifest.settings.defaultPrefix))")
+                            .font(.caption)
+                            .foregroundStyle(theme.subtleText)
+                    }
+
+                    Spacer()
+
+                    MiniToggle(isOn: Binding(
+                        get: { trigger.usesDefaultPrefix },
+                        set: { value in store.updateTrigger(trigger.id) { $0.usesDefaultPrefix = value } }
+                    ), accent: theme.accent)
+                }
+            } else {
+                Text("Typed shortcut: \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: store.library.manifest.settings.defaultPrefix))")
+                    .font(.caption)
+                    .foregroundStyle(theme.subtleText)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var triggerHelp: String {
+        switch trigger.kind {
+        case .prefix:
+            "Prefix combines the default prefix with this shortcut. Example: ':' + 'gm' becomes ':gm'."
+        case .exact:
+            "Exact matches the text exactly as typed, without adding the default prefix."
+        case .regex:
+            "Regex matches a pattern. Use this for advanced dynamic shortcuts."
+        }
+    }
+
+    private func normalizedShortcut(_ value: String) -> String {
+        guard trigger.kind == .prefix, trigger.usesDefaultPrefix else {
+            return value
+        }
+
+        let prefix = store.library.manifest.settings.defaultPrefix
+        if value.hasPrefix(prefix) {
+            return String(value.dropFirst(prefix.count))
+        }
+
+        return value
+    }
+}
+
+private struct MiniToggle: View {
+    @Binding var isOn: Bool
+    var accent: Color
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(isOn ? accent : Color.secondary.opacity(0.28))
+                    .frame(width: 34, height: 18)
+
+                Circle()
+                    .fill(.white)
+                    .frame(width: 14, height: 14)
+                    .shadow(color: .black.opacity(0.18), radius: 1, x: 0, y: 1)
+                    .padding(.horizontal, 2)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isOn ? "On" : "Off")
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+private struct InspectorButtonStyle: ButtonStyle {
+    var theme: JanusTheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .background(configuration.isPressed ? theme.selected : theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(theme.border, lineWidth: 1)
+            }
+    }
+}

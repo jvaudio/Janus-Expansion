@@ -1,0 +1,75 @@
+import Foundation
+import Testing
+@testable import JanusCore
+
+@Suite("Snippet document codec")
+struct SnippetDocumentCodecTests {
+    @Test("round trips Markdown with frontmatter metadata")
+    func roundTrip() throws {
+        let id = UUID()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let snippet = Snippet(
+            id: id,
+            title: "Greeting",
+            tagIDs: [UUID(uuidString: "00000000-0000-0000-0000-000000000201")!],
+            triggers: [SnippetTrigger(kind: .prefix, value: "gm", usesDefaultPrefix: true)],
+            markdown: "Good morning $|$",
+            insertionMode: .markdown,
+            updatedAt: date
+        )
+
+        let encoded = try SnippetDocumentCodec.encode(snippet)
+        let decoded = try SnippetDocumentCodec.decode(encoded)
+
+        #expect(decoded == snippet)
+        #expect(encoded.hasPrefix("---\n"))
+        #expect(encoded.contains("\"title\" : \"Greeting\""))
+    }
+
+    @Test("rejects documents without frontmatter")
+    func rejectsMissingFrontmatter() throws {
+        #expect(throws: SnippetDocumentError.missingFrontmatter) {
+            try SnippetDocumentCodec.decode("plain markdown")
+        }
+    }
+
+    @Test("decodes old settings without theme fields")
+    func decodesOldSettingsDefaults() throws {
+        let json = """
+        {
+          "defaultPrefix": ":",
+          "expansionEnabled": true,
+          "richPasteEnabled": true,
+          "packageActionsRequireTrust": true
+        }
+        """.data(using: .utf8)!
+
+        let settings = try JSONDecoder().decode(JanusSettings.self, from: json)
+
+        #expect(settings.appearanceMode == .system)
+        #expect(settings.accentColorHex == "#7C6DFF")
+    }
+
+    @Test("validates and normalizes theme hex colors")
+    func validatesThemeHex() {
+        #expect(ThemeColorValidator.normalizedHex("#7C6DFF") == "#7C6DFF")
+        #expect(ThemeColorValidator.normalizedHex("abc") == "#AABBCC")
+        #expect(ThemeColorValidator.normalizedHex("#12") == nil)
+        #expect(ThemeColorValidator.normalizedHex("nope") == nil)
+    }
+
+    @Test("round trips accent color through library JSON")
+    func roundTripsAccentColor() throws {
+        let library = JanusLibrary(
+            manifest: LibraryManifest(
+                settings: JanusSettings(appearanceMode: .dark, accentColorHex: "#EE46BC")
+            )
+        )
+
+        let data = try JSONEncoder().encode(library)
+        let decoded = try JSONDecoder().decode(JanusLibrary.self, from: data)
+
+        #expect(decoded.manifest.settings.appearanceMode == .dark)
+        #expect(decoded.manifest.settings.accentColorHex == "#EE46BC")
+    }
+}

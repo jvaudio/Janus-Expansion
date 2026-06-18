@@ -1,0 +1,63 @@
+import Foundation
+import JanusCore
+
+enum SampleLibrary {
+    static func make() -> JanusLibrary {
+        let folders = SnippetFolder.defaults
+        let tags = SnippetTag.defaults
+
+        let snippets = [
+            Snippet(
+                title: "Good Morning",
+                folderID: folders[0].id,
+                tagIDs: [tags[3].id],
+                triggers: [
+                    SnippetTrigger(kind: .prefix, value: "gm", usesDefaultPrefix: true),
+                    SnippetTrigger(kind: .exact, value: ":gm")
+                ],
+                markdown: "Good morning Jerry"
+            ),
+            Snippet(
+                title: "Obsidian Task",
+                folderID: folders[1].id,
+                tagIDs: [tags[5].id],
+                triggers: [SnippetTrigger(kind: .exact, value: "- [ ] ")],
+                appScopes: [AppScopeRule(bundleIdentifier: "md.obsidian", isEnabled: true)],
+                markdown: "- [ ] $|$",
+                insertionMode: .markdown
+            ),
+            Snippet(
+                title: "Kaomoji Wave",
+                folderID: folders[2].id,
+                tagIDs: [tags[7].id],
+                triggers: [SnippetTrigger(kind: .prefix, value: "wave", usesDefaultPrefix: true)],
+                markdown: "ヾ(＾∇＾)"
+            ),
+            Snippet(
+                title: "Package Shell Example",
+                folderID: folders[1].id,
+                triggers: [SnippetTrigger(kind: .prefix, value: "date", usesDefaultPrefix: true)],
+                markdown: "{{current_date}}",
+                insertionMode: .action,
+                packageProvenance: PackageProvenance(packageName: "sample-dynamic"),
+                trust: .packageReviewRequired,
+                action: ActionDefinition(kind: .shell, source: "date +%F")
+            )
+        ]
+
+        return JanusLibrary(
+            manifest: LibraryManifest(
+                settings: .default,
+                folders: folders,
+                tags: tags,
+                packages: [
+                    PackageRecord(name: "sample-dynamic", source: .espansoHub(name: "sample-dynamic"))
+                ],
+                appRules: [
+                    AppRule(name: "Disable Janus in Password Managers", scope: AppScopeRule(processNameRegex: "1Password|Keychain", isEnabled: false))
+                ]
+            ),
+            snippets: snippets
+        )
+    }
+}

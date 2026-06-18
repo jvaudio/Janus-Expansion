@@ -1,0 +1,354 @@
+import Foundation
+
+public struct JanusLibrary: Codable, Equatable, Sendable {
+    public var manifest: LibraryManifest
+    public var snippets: [Snippet]
+
+    public init(manifest: LibraryManifest = .default, snippets: [Snippet] = []) {
+        self.manifest = manifest
+        self.snippets = snippets
+    }
+}
+
+public struct LibraryManifest: Codable, Equatable, Sendable {
+    public var settings: JanusSettings
+    public var folders: [SnippetFolder]
+    public var tags: [SnippetTag]
+    public var packages: [PackageRecord]
+    public var appRules: [AppRule]
+
+    public init(
+        settings: JanusSettings = .default,
+        folders: [SnippetFolder] = SnippetFolder.defaults,
+        tags: [SnippetTag] = SnippetTag.defaults,
+        packages: [PackageRecord] = [],
+        appRules: [AppRule] = []
+    ) {
+        self.settings = settings
+        self.folders = folders
+        self.tags = tags
+        self.packages = packages
+        self.appRules = appRules
+    }
+
+    public static let `default` = LibraryManifest()
+}
+
+public struct JanusSettings: Codable, Equatable, Sendable {
+    public var defaultPrefix: String
+    public var expansionEnabled: Bool
+    public var githubRemote: String?
+    public var richPasteEnabled: Bool
+    public var packageActionsRequireTrust: Bool
+    public var appearanceMode: AppearanceMode
+    public var accentColorHex: String
+
+    public init(
+        defaultPrefix: String = ":",
+        expansionEnabled: Bool = true,
+        githubRemote: String? = nil,
+        richPasteEnabled: Bool = true,
+        packageActionsRequireTrust: Bool = true,
+        appearanceMode: AppearanceMode = .system,
+        accentColorHex: String = "#7C6DFF"
+    ) {
+        self.defaultPrefix = defaultPrefix
+        self.expansionEnabled = expansionEnabled
+        self.githubRemote = githubRemote
+        self.richPasteEnabled = richPasteEnabled
+        self.packageActionsRequireTrust = packageActionsRequireTrust
+        self.appearanceMode = appearanceMode
+        self.accentColorHex = accentColorHex
+    }
+
+    public static let `default` = JanusSettings()
+
+    private enum CodingKeys: String, CodingKey {
+        case defaultPrefix
+        case expansionEnabled
+        case githubRemote
+        case richPasteEnabled
+        case packageActionsRequireTrust
+        case appearanceMode
+        case accentColorHex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.defaultPrefix = try container.decodeIfPresent(String.self, forKey: .defaultPrefix) ?? ":"
+        self.expansionEnabled = try container.decodeIfPresent(Bool.self, forKey: .expansionEnabled) ?? true
+        self.githubRemote = try container.decodeIfPresent(String.self, forKey: .githubRemote)
+        self.richPasteEnabled = try container.decodeIfPresent(Bool.self, forKey: .richPasteEnabled) ?? true
+        self.packageActionsRequireTrust = try container.decodeIfPresent(Bool.self, forKey: .packageActionsRequireTrust) ?? true
+        self.appearanceMode = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
+        self.accentColorHex = try container.decodeIfPresent(String.self, forKey: .accentColorHex) ?? "#7C6DFF"
+    }
+}
+
+public enum AppearanceMode: String, Codable, CaseIterable, Sendable {
+    case system
+    case light
+    case dark
+}
+
+public struct Snippet: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var folderID: UUID?
+    public var tagIDs: [UUID]
+    public var triggers: [SnippetTrigger]
+    public var appScopes: [AppScopeRule]
+    public var markdown: String
+    public var insertionMode: InsertionMode
+    public var packageProvenance: PackageProvenance?
+    public var trust: TrustState
+    public var action: ActionDefinition?
+    public var updatedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        title: String,
+        folderID: UUID? = nil,
+        tagIDs: [UUID] = [],
+        triggers: [SnippetTrigger],
+        appScopes: [AppScopeRule] = [],
+        markdown: String,
+        insertionMode: InsertionMode = .plainText,
+        packageProvenance: PackageProvenance? = nil,
+        trust: TrustState = .trusted,
+        action: ActionDefinition? = nil,
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.folderID = folderID
+        self.tagIDs = tagIDs
+        self.triggers = triggers
+        self.appScopes = appScopes
+        self.markdown = markdown
+        self.insertionMode = insertionMode
+        self.packageProvenance = packageProvenance
+        self.trust = trust
+        self.action = action
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct SnippetTrigger: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var kind: TriggerKind
+    public var value: String
+    public var usesDefaultPrefix: Bool
+    public var wordBoundary: Bool
+    public var propagateCase: Bool
+
+    public init(
+        id: UUID = UUID(),
+        kind: TriggerKind,
+        value: String,
+        usesDefaultPrefix: Bool = false,
+        wordBoundary: Bool = false,
+        propagateCase: Bool = false
+    ) {
+        self.id = id
+        self.kind = kind
+        self.value = value
+        self.usesDefaultPrefix = usesDefaultPrefix
+        self.wordBoundary = wordBoundary
+        self.propagateCase = propagateCase
+    }
+}
+
+public enum TriggerKind: String, Codable, CaseIterable, Sendable {
+    case prefix
+    case exact
+    case regex
+}
+
+public enum InsertionMode: String, Codable, CaseIterable, Sendable {
+    case plainText
+    case markdown
+    case richText
+    case action
+}
+
+public enum TrustState: String, Codable, CaseIterable, Sendable {
+    case trusted
+    case untrusted
+    case packageReviewRequired
+    case disabled
+}
+
+public struct SnippetFolder: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var parentID: UUID?
+    public var sortOrder: Int
+
+    public init(id: UUID = UUID(), name: String, parentID: UUID? = nil, sortOrder: Int = 0) {
+        self.id = id
+        self.name = name
+        self.parentID = parentID
+        self.sortOrder = sortOrder
+    }
+
+    public static let defaults: [SnippetFolder] = [
+        SnippetFolder(id: UUID(uuidString: "00000000-0000-0000-0000-000000000101")!, name: "Work", sortOrder: 0),
+        SnippetFolder(id: UUID(uuidString: "00000000-0000-0000-0000-000000000102")!, name: "Programming", sortOrder: 1),
+        SnippetFolder(id: UUID(uuidString: "00000000-0000-0000-0000-000000000103")!, name: "Personal", sortOrder: 2)
+    ]
+}
+
+public struct SnippetTag: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var colorHex: String
+
+    public init(id: UUID = UUID(), name: String, colorHex: String) {
+        self.id = id
+        self.name = name
+        self.colorHex = colorHex
+    }
+
+    public static let defaults: [SnippetTag] = [
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000201")!, name: "Red", colorHex: "#D92D20"),
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000202")!, name: "Orange", colorHex: "#F79009"),
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000203")!, name: "Yellow", colorHex: "#FEC84B"),
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000204")!, name: "Green", colorHex: "#12B76A"),
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000205")!, name: "Teal", colorHex: "#15B8A6"),
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000206")!, name: "Blue", colorHex: "#2E90FA"),
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000207")!, name: "Indigo", colorHex: "#6172F3"),
+        SnippetTag(id: UUID(uuidString: "00000000-0000-0000-0000-000000000208")!, name: "Pink", colorHex: "#EE46BC")
+    ]
+}
+
+public struct AppScopeRule: Codable, Equatable, Hashable, Sendable {
+    public var bundleIdentifier: String?
+    public var processNameRegex: String?
+    public var windowTitleRegex: String?
+    public var isEnabled: Bool
+
+    public init(
+        bundleIdentifier: String? = nil,
+        processNameRegex: String? = nil,
+        windowTitleRegex: String? = nil,
+        isEnabled: Bool = true
+    ) {
+        self.bundleIdentifier = bundleIdentifier
+        self.processNameRegex = processNameRegex
+        self.windowTitleRegex = windowTitleRegex
+        self.isEnabled = isEnabled
+    }
+}
+
+public struct AppRule: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var scope: AppScopeRule
+
+    public init(id: UUID = UUID(), name: String, scope: AppScopeRule) {
+        self.id = id
+        self.name = name
+        self.scope = scope
+    }
+}
+
+public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var source: PackageSource
+    public var version: String?
+    public var trust: TrustState
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        source: PackageSource,
+        version: String? = nil,
+        trust: TrustState = .packageReviewRequired
+    ) {
+        self.id = id
+        self.name = name
+        self.source = source
+        self.version = version
+        self.trust = trust
+    }
+}
+
+public enum PackageSource: Codable, Equatable, Sendable {
+    case espansoHub(name: String)
+    case git(url: String)
+    case local(path: String)
+}
+
+public struct PackageProvenance: Codable, Equatable, Sendable {
+    public var packageID: UUID?
+    public var packageName: String
+    public var sourcePath: String?
+
+    public init(packageID: UUID? = nil, packageName: String, sourcePath: String? = nil) {
+        self.packageID = packageID
+        self.packageName = packageName
+        self.sourcePath = sourcePath
+    }
+}
+
+public struct ActionDefinition: Codable, Equatable, Sendable {
+    public var kind: ActionKind
+    public var source: String
+    public var environmentKeys: [String]
+    public var timeoutSeconds: TimeInterval
+    public var lastResult: ActionExecutionResult?
+
+    public init(
+        kind: ActionKind,
+        source: String,
+        environmentKeys: [String] = [],
+        timeoutSeconds: TimeInterval = 3,
+        lastResult: ActionExecutionResult? = nil
+    ) {
+        self.kind = kind
+        self.source = source
+        self.environmentKeys = environmentKeys
+        self.timeoutSeconds = timeoutSeconds
+        self.lastResult = lastResult
+    }
+}
+
+public enum ActionKind: String, Codable, CaseIterable, Sendable {
+    case shell
+    case script
+    case form
+    case variable
+}
+
+public struct ActionExecutionResult: Codable, Equatable, Sendable {
+    public var status: ActionExecutionStatus
+    public var message: String
+    public var executedAt: Date
+
+    public init(status: ActionExecutionStatus, message: String, executedAt: Date = Date()) {
+        self.status = status
+        self.message = message
+        self.executedAt = executedAt
+    }
+}
+
+public enum ActionExecutionStatus: String, Codable, Sendable {
+    case succeeded
+    case failed
+    case denied
+    case timedOut
+}
+
+public struct FocusedApplication: Codable, Equatable, Sendable {
+    public var bundleIdentifier: String?
+    public var processName: String
+    public var windowTitle: String?
+
+    public init(bundleIdentifier: String? = nil, processName: String, windowTitle: String? = nil) {
+        self.bundleIdentifier = bundleIdentifier
+        self.processName = processName
+        self.windowTitle = windowTitle
+    }
+}
