@@ -17,10 +17,10 @@ struct SidebarView: View {
                             title: "All Snippets",
                             icon: "line.3.horizontal",
                             count: store.library.snippets.count,
-                            isSelected: store.selectedFolderID == nil,
+                            isSelected: store.selectedFolderID == nil && store.selectedPackageID == nil,
                             theme: theme
                         ) {
-                            store.selectedFolderID = nil
+                            store.selectAllSnippets()
                         }
                     }
 
@@ -40,15 +40,7 @@ struct SidebarView: View {
 
                     SidebarSection("Packages") {
                         ForEach(store.library.manifest.packages) { package in
-                            HStack(spacing: 8) {
-                                Image(systemName: "shippingbox")
-                                    .font(.callout)
-                                    .foregroundStyle(theme.mutedText)
-                                    .frame(width: 14)
-                                Text(package.name)
-                                    .font(.callout)
-                                    .lineLimit(1)
-                            }
+                            PackageRow(package: package, theme: theme)
                         }
                     }
                 }
@@ -78,6 +70,40 @@ struct SidebarView: View {
             }
         }
         .background(theme.pane)
+    }
+}
+
+private struct PackageRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var package: PackageRecord
+    var theme: JanusTheme
+
+    var body: some View {
+        Button {
+            store.selectPackage(package.id)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "shippingbox")
+                    .font(.callout)
+                    .foregroundStyle(theme.mutedText)
+                    .frame(width: 14)
+                Text(package.name)
+                    .font(.callout.weight(store.selectedPackageID == package.id ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer()
+                Text("\(snippetCount)")
+                    .font(.caption)
+                    .foregroundStyle(theme.subtleText)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(store.selectedPackageID == package.id ? theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var snippetCount: Int {
+        store.library.snippets.filter { $0.packageProvenance?.packageID == package.id }.count
     }
 }
 
@@ -205,7 +231,7 @@ private struct FolderRow: View {
             .background(store.selectedFolderID == folder.id ? theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
             .onTapGesture {
-                store.selectedFolderID = folder.id
+                store.selectFolder(folder.id)
             }
             .contextMenu {
                 Button("Add Subfolder") {

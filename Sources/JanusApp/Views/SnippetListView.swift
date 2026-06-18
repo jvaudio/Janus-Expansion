@@ -52,6 +52,11 @@ struct SnippetListView: View {
     }
 
     private var selectedFolderName: String {
+        if let selectedPackageID = store.selectedPackageID,
+           let package = store.library.manifest.packages.first(where: { $0.id == selectedPackageID }) {
+            return package.title
+        }
+
         guard let selectedFolderID = store.selectedFolderID,
               let folder = store.library.manifest.folders.first(where: { $0.id == selectedFolderID })
         else {

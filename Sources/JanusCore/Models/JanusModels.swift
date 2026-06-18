@@ -256,22 +256,74 @@ public struct AppRule: Codable, Equatable, Identifiable, Sendable {
 public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
+    public var title: String
+    public var packageDescription: String
     public var source: PackageSource
     public var version: String?
+    public var author: String?
+    public var tags: [String]
+    public var homepage: String?
+    public var readmeMarkdown: String?
+    public var warnings: [String]
     public var trust: TrustState
 
     public init(
         id: UUID = UUID(),
         name: String,
+        title: String? = nil,
+        packageDescription: String = "",
         source: PackageSource,
         version: String? = nil,
+        author: String? = nil,
+        tags: [String] = [],
+        homepage: String? = nil,
+        readmeMarkdown: String? = nil,
+        warnings: [String] = [],
         trust: TrustState = .packageReviewRequired
     ) {
         self.id = id
         self.name = name
+        self.title = title ?? name
+        self.packageDescription = packageDescription
         self.source = source
         self.version = version
+        self.author = author
+        self.tags = tags
+        self.homepage = homepage
+        self.readmeMarkdown = readmeMarkdown
+        self.warnings = warnings
         self.trust = trust
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case title
+        case packageDescription
+        case source
+        case version
+        case author
+        case tags
+        case homepage
+        case readmeMarkdown
+        case warnings
+        case trust
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.name = try container.decode(String.self, forKey: .name)
+        self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? name
+        self.packageDescription = try container.decodeIfPresent(String.self, forKey: .packageDescription) ?? ""
+        self.source = try container.decode(PackageSource.self, forKey: .source)
+        self.version = try container.decodeIfPresent(String.self, forKey: .version)
+        self.author = try container.decodeIfPresent(String.self, forKey: .author)
+        self.tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        self.homepage = try container.decodeIfPresent(String.self, forKey: .homepage)
+        self.readmeMarkdown = try container.decodeIfPresent(String.self, forKey: .readmeMarkdown)
+        self.warnings = try container.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        self.trust = try container.decodeIfPresent(TrustState.self, forKey: .trust) ?? .packageReviewRequired
     }
 }
 

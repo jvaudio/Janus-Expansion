@@ -11,8 +11,14 @@ let package = Package(
         .library(name: "JanusCore", targets: ["JanusCore"]),
         .executable(name: "Janus", targets: ["JanusApp"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/jpsim/Yams.git", from: "6.2.2")
+    ],
     targets: [
-        .target(name: "JanusCore"),
+        .target(
+            name: "JanusCore",
+            dependencies: ["Yams"]
+        ),
         .executableTarget(
             name: "JanusApp",
             dependencies: ["JanusCore"]

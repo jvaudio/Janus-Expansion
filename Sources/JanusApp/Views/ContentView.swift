@@ -51,6 +51,10 @@ struct ContentView: View {
         .onAppear {
             store.startExpansionMonitoring()
         }
+        .sheet(isPresented: $store.isImportSheetPresented) {
+            EspansoImportSheet()
+                .environmentObject(store)
+        }
     }
 }
 
@@ -104,7 +108,7 @@ private struct JanusTopToolbar: View {
             .buttonStyle(PrimaryToolbarButtonStyle(theme: theme))
 
             Button {
-                store.addEspansoSampleImport()
+                store.showImportSheet()
             } label: {
                 Label("Import", systemImage: "square.and.arrow.down")
             }

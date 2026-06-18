@@ -26,6 +26,10 @@ struct SettingsView: View {
         .frame(width: 620, height: 420)
         .padding()
         .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
+        .sheet(isPresented: $store.isImportSheetPresented) {
+            EspansoImportSheet()
+                .environmentObject(store)
+        }
         .onAppear {
             accentHexDraft = store.library.manifest.settings.accentColorHex
         }
@@ -199,11 +203,85 @@ struct SettingsView: View {
                 set: { store.library.manifest.settings.packageActionsRequireTrust = $0 }
             ))
 
-            ForEach(store.library.manifest.packages) { package in
-                LabeledContent(package.name, value: package.trust.rawValue)
+            if store.library.manifest.packages.isEmpty {
+                ContentUnavailableView("No Packages", systemImage: "shippingbox", description: Text("Import an Espanso package to manage trust and updates here."))
+            } else {
+                ForEach(store.library.manifest.packages) { package in
+                    PackageSettingsRow(package: package)
+                }
             }
         }
         .padding()
+    }
+}
+
+private struct PackageSettingsRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var package: PackageRecord
+
+    var body: some View {
+        Section(package.title) {
+            LabeledContent("Name", value: package.name)
+            if let version = package.version {
+                LabeledContent("Version", value: version)
+            }
+            if let author = package.author {
+                LabeledContent("Author", value: author)
+            }
+            LabeledContent("Source", value: sourceLabel)
+            LabeledContent("Trust", value: package.trust.rawValue)
+            LabeledContent("Snippets", value: "\(snippetCount)")
+
+            if !package.packageDescription.isEmpty {
+                Text(package.packageDescription)
+                    .foregroundStyle(.secondary)
+            }
+
+            if !package.warnings.isEmpty {
+                DisclosureGroup("Warnings (\(package.warnings.count))") {
+                    ForEach(package.warnings, id: \.self) { warning in
+                        Text(warning)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            HStack {
+                Button {
+                    store.previewPackageUpdate(package)
+                } label: {
+                    Label("Update", systemImage: "arrow.triangle.2.circlepath")
+                }
+
+                Button {
+                    store.trustPackage(package.id)
+                } label: {
+                    Label("Trust Package", systemImage: "checkmark.shield")
+                }
+                .disabled(package.trust == .trusted)
+
+                Button(role: .destructive) {
+                    store.uninstallPackage(package.id)
+                } label: {
+                    Label("Uninstall", systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    private var snippetCount: Int {
+        store.library.snippets.filter { $0.packageProvenance?.packageID == package.id }.count
+    }
+
+    private var sourceLabel: String {
+        switch package.source {
+        case let .espansoHub(name):
+            return "Espanso Hub: \(name)"
+        case let .git(url):
+            return "Git: \(url)"
+        case let .local(path):
+            return "Local: \(path)"
+        }
     }
 }
 

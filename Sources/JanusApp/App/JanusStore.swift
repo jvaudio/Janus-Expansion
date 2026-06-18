@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import JanusCore
+import UniformTypeIdentifiers
 
 @MainActor
 final class JanusStore: ObservableObject {
@@ -14,11 +16,17 @@ final class JanusStore: ObservableObject {
         }
     }
     @Published var selectedFolderID: UUID?
+    @Published var selectedPackageID: UUID?
     @Published var selectedSnippetID: UUID?
     @Published var searchText = ""
     @Published var syncStatus = "Not connected"
     @Published var permissionStatus = PermissionStatus()
     @Published var importWarnings: [String] = []
+    @Published var isImportSheetPresented = false
+    @Published var isImportingPackage = false
+    @Published var packageImportStatus = ""
+    @Published var pendingImportResult: EspansoImportResult?
+    @Published var pendingImportSourceLabel = ""
     @Published var expansionStatus = "Expansion monitor is idle"
     @Published var syncState: GitHubSyncState = .notConfigured
 
@@ -65,11 +73,12 @@ final class JanusStore: ObservableObject {
     var visibleSnippets: [Snippet] {
         library.snippets.filter { snippet in
             let folderMatches = selectedFolderID == nil || snippet.folderID == selectedFolderID
+            let packageMatches = selectedPackageID == nil || snippet.packageProvenance?.packageID == selectedPackageID
             let queryMatches = searchText.isEmpty
                 || snippet.title.localizedCaseInsensitiveContains(searchText)
                 || snippet.markdown.localizedCaseInsensitiveContains(searchText)
                 || snippet.triggers.contains { $0.value.localizedCaseInsensitiveContains(searchText) }
-            return folderMatches && queryMatches
+            return folderMatches && packageMatches && queryMatches
         }
         .sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -110,6 +119,21 @@ final class JanusStore: ObservableObject {
         )
         library.snippets.insert(snippet, at: 0)
         selectedSnippetID = snippet.id
+    }
+
+    func selectAllSnippets() {
+        selectedFolderID = nil
+        selectedPackageID = nil
+    }
+
+    func selectFolder(_ folderID: UUID) {
+        selectedFolderID = folderID
+        selectedPackageID = nil
+    }
+
+    func selectPackage(_ packageID: UUID) {
+        selectedPackageID = packageID
+        selectedFolderID = nil
     }
 
     func deleteSelectedSnippet() {
@@ -194,6 +218,180 @@ final class JanusStore: ObservableObject {
         let result = EspansoImporter.importMatches(from: yaml, packageName: "Sample Espanso Package")
         library.snippets.append(contentsOf: result.snippets)
         importWarnings = result.warnings
+    }
+
+    func showImportSheet() {
+        pendingImportResult = nil
+        pendingImportSourceLabel = ""
+        packageImportStatus = ""
+        isImportSheetPresented = true
+    }
+
+    func previewLocalEspansoImport() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Espanso YAML or Package"
+        panel.message = "Choose an Espanso .yml/.yaml file or a package folder containing package.yml."
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [
+            UTType(filenameExtension: "yml"),
+            UTType(filenameExtension: "yaml"),
+            .folder
+        ].compactMap { $0 }
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        isImportingPackage = true
+        packageImportStatus = "Reading \(url.lastPathComponent)..."
+
+        do {
+            let result = try EspansoPackageInstallService.importLocal(
+                url: url,
+                defaultPrefix: library.manifest.settings.defaultPrefix
+            )
+            pendingImportResult = result
+            pendingImportSourceLabel = url.lastPathComponent
+            importWarnings = result.warnings
+            packageImportStatus = "Preview ready"
+        } catch {
+            packageImportStatus = error.localizedDescription
+            pendingImportResult = nil
+        }
+
+        isImportingPackage = false
+    }
+
+    func previewGitEspansoPackage(url: String, packageName: String?) {
+        isImportingPackage = true
+        packageImportStatus = "Fetching Git package..."
+        pendingImportResult = nil
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await EspansoPackageInstallService.importGit(
+                    url: url,
+                    packageName: packageName,
+                    defaultPrefix: library.manifest.settings.defaultPrefix
+                )
+                await MainActor.run {
+                    self.pendingImportResult = result
+                    self.pendingImportSourceLabel = packageName?.isEmpty == false ? packageName ?? url : url
+                    self.importWarnings = result.warnings
+                    self.packageImportStatus = "Preview ready"
+                    self.isImportingPackage = false
+                }
+            } catch {
+                await MainActor.run {
+                    self.packageImportStatus = error.localizedDescription
+                    self.isImportingPackage = false
+                }
+            }
+        }
+    }
+
+    func previewHubEspansoPackage(name: String, version: String?) {
+        isImportingPackage = true
+        packageImportStatus = "Fetching Espanso Hub package..."
+        pendingImportResult = nil
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await EspansoPackageInstallService.importHub(
+                    name: name,
+                    version: version,
+                    defaultPrefix: library.manifest.settings.defaultPrefix
+                )
+                await MainActor.run {
+                    self.pendingImportResult = result
+                    self.pendingImportSourceLabel = name
+                    self.importWarnings = result.warnings
+                    self.packageImportStatus = "Preview ready"
+                    self.isImportingPackage = false
+                }
+            } catch {
+                await MainActor.run {
+                    self.packageImportStatus = error.localizedDescription
+                    self.isImportingPackage = false
+                }
+            }
+        }
+    }
+
+    func commitPendingEspansoImport() {
+        guard var result = pendingImportResult else { return }
+
+        if var package = result.packageRecord {
+            if let existing = library.manifest.packages.first(where: { $0.name == package.name && $0.source == package.source }) {
+                library.snippets.removeAll { $0.packageProvenance?.packageID == existing.id }
+                library.manifest.packages.removeAll { $0.id == existing.id }
+                result.warnings.insert("Replaced existing package \(existing.name).", at: 0)
+            }
+
+            package.warnings = result.warnings
+            library.manifest.packages.append(package)
+            selectedPackageID = package.id
+            selectedFolderID = nil
+        }
+
+        library.snippets.append(contentsOf: result.snippets)
+        selectedSnippetID = result.snippets.first?.id ?? selectedSnippetID
+        importWarnings = result.warnings
+        pendingImportResult = nil
+        pendingImportSourceLabel = ""
+        packageImportStatus = "Imported \(result.snippets.count) snippets"
+        isImportSheetPresented = false
+        expansionService.reconfigure()
+    }
+
+    func previewPackageUpdate(_ package: PackageRecord) {
+        isImportSheetPresented = true
+        pendingImportResult = nil
+        pendingImportSourceLabel = package.name
+
+        switch package.source {
+        case let .local(path):
+            let url = URL(fileURLWithPath: path)
+            isImportingPackage = true
+            packageImportStatus = "Reading \(url.lastPathComponent)..."
+            do {
+                pendingImportResult = try EspansoPackageInstallService.importLocal(
+                    url: url,
+                    defaultPrefix: library.manifest.settings.defaultPrefix
+                )
+                importWarnings = pendingImportResult?.warnings ?? []
+                packageImportStatus = "Preview ready"
+            } catch {
+                packageImportStatus = error.localizedDescription
+            }
+            isImportingPackage = false
+        case let .git(url):
+            previewGitEspansoPackage(url: url, packageName: package.name)
+        case let .espansoHub(name):
+            previewHubEspansoPackage(name: name, version: nil)
+        }
+    }
+
+    func uninstallPackage(_ packageID: UUID) {
+        library.manifest.packages.removeAll { $0.id == packageID }
+        library.snippets.removeAll { $0.packageProvenance?.packageID == packageID }
+        if selectedPackageID == packageID {
+            selectedPackageID = nil
+        }
+        selectedSnippetID = library.snippets.first?.id
+        expansionService.reconfigure()
+    }
+
+    func trustPackage(_ packageID: UUID) {
+        guard let index = library.manifest.packages.firstIndex(where: { $0.id == packageID }) else { return }
+        library.manifest.packages[index].trust = .trusted
+        for snippetIndex in library.snippets.indices where library.snippets[snippetIndex].packageProvenance?.packageID == packageID {
+            if library.snippets[snippetIndex].trust == .packageReviewRequired {
+                library.snippets[snippetIndex].trust = .trusted
+            }
+        }
+        expansionService.reconfigure()
     }
 
     func trustSelectedAction() {
