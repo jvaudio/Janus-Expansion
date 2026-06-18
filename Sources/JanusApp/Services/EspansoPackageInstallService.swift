@@ -20,19 +20,16 @@ enum EspansoPackageInstallService {
     }
 
     static func importGit(url: String, packageName: String?, defaultPrefix: String) async throws -> EspansoImportResult {
-        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedURL.isEmpty else {
-            throw EspansoPackageInstallError.invalidInput("Enter a Git repository URL.")
-        }
+        let remoteURL = try PackageSourcePolicy.normalizedRemoteURL(url)
 
         let repositoryURL = packageCacheURL
             .appendingPathComponent("Git", isDirectory: true)
-            .appendingPathComponent(safePathComponent(trimmedURL), isDirectory: true)
-        try await cloneOrUpdateRepository(remoteURL: trimmedURL, destinationURL: repositoryURL)
+            .appendingPathComponent(PackageSourcePolicy.cacheKey(for: remoteURL), isDirectory: true)
+        try await cloneOrUpdateRepository(remoteURL: remoteURL, destinationURL: repositoryURL)
         let packageURL = try locatePackage(in: repositoryURL, packageName: packageName)
         return try EspansoImporter.importPackage(
             at: packageURL,
-            source: .git(url: trimmedURL),
+            source: .git(url: remoteURL),
             defaultPrefix: defaultPrefix
         )
     }
@@ -78,6 +75,12 @@ enum EspansoPackageInstallService {
         )
 
         if FileManager.default.fileExists(atPath: destinationURL.appendingPathComponent(".git").path) {
+            let configuredRemote = try await runGit(["remote", "get-url", "origin"], in: destinationURL, allowFailure: true)
+            let configuredURL = configuredRemote.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard configuredRemote.exitCode == 0, configuredURL == remoteURL else {
+                throw EspansoPackageInstallError.invalidInput("Cached Git package remote does not match the requested URL.")
+            }
+
             try await runGit(["fetch", "--all", "--prune"], in: destinationURL)
             try await runGit(["reset", "--hard", "origin/HEAD"], in: destinationURL, allowFailure: true)
             try await runGit(["pull", "--ff-only"], in: destinationURL, allowFailure: true)
@@ -159,15 +162,6 @@ enum EspansoPackageInstallService {
         lhs.lastPathComponent.compare(rhs.lastPathComponent, options: .numeric) == .orderedAscending
     }
 
-    private static func safePathComponent(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "https://", with: "")
-            .replacingOccurrences(of: "http://", with: "")
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: ".", with: "-")
-    }
-
     @discardableResult
     private static func runGit(_ arguments: [String], in directory: URL, allowFailure: Bool = false) async throws -> CommandResult {
         try await Task.detached {
@@ -213,14 +207,27 @@ enum EspansoPackageInstallError: LocalizedError {
     case invalidInput(String)
     case notFound(String)
     case gitFailed(String, String)
+    case packageSourcePolicy(PackageSourcePolicyError)
 
     var errorDescription: String? {
         switch self {
         case let .invalidInput(message), let .notFound(message):
             return message
+        case let .packageSourcePolicy(error):
+            return error.localizedDescription
         case let .gitFailed(command, details):
             let cleaned = details.trimmingCharacters(in: .whitespacesAndNewlines)
             return cleaned.isEmpty ? "\(command) failed." : "\(command) failed. \(cleaned)"
+        }
+    }
+}
+
+private extension EspansoPackageInstallError {
+    init(_ error: Error) {
+        if let sourcePolicyError = error as? PackageSourcePolicyError {
+            self = .packageSourcePolicy(sourcePolicyError)
+        } else {
+            self = .invalidInput(error.localizedDescription)
         }
     }
 }

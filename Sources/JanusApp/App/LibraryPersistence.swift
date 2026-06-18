@@ -18,9 +18,11 @@ enum LibraryPersistence {
     static func save(_ library: JanusLibrary) throws {
         let directory = applicationSupportURL
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try protectDirectory(directory)
 
         let data = try encodedData(library)
-        try data.write(to: libraryURL, options: [.atomic])
+        try data.write(to: libraryURL, options: protectedWriteOptions)
+        try protectFile(libraryURL)
     }
 
     static var syncRepositoryURL: URL {
@@ -33,8 +35,12 @@ enum LibraryPersistence {
     }
 
     static func write(_ library: JanusLibrary, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try protectDirectory(url.deletingLastPathComponent())
+
         let data = try encodedData(library)
-        try data.write(to: url, options: [.atomic])
+        try data.write(to: url, options: protectedWriteOptions)
+        try protectFile(url)
     }
 
     static func encodedData(_ library: JanusLibrary) throws -> Data {
@@ -58,5 +64,17 @@ enum LibraryPersistence {
 
     private static var decoder: JSONDecoder {
         JSONDecoder()
+    }
+
+    private static var protectedWriteOptions: Data.WritingOptions {
+        [.atomic, .completeFileProtection]
+    }
+
+    private static func protectDirectory(_ url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+    }
+
+    private static func protectFile(_ url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

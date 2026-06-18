@@ -7,6 +7,7 @@ BUNDLE_ID="com.janusapp.Janus"
 MIN_SYSTEM_VERSION="14.0"
 SIGNING_IDENTITY_NAME="Janus Local Development Code Signing"
 SIGNING_IMPORT_PASSWORD="janus-local-dev"
+RELEASE_SIGNING_IDENTITY="${JANUS_RELEASE_SIGNING_IDENTITY:-Developer ID Application}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -19,6 +20,10 @@ INFO_PLIST="$APP_CONTENTS/Info.plist"
 ENTITLEMENTS_PLIST="$APP_CONTENTS/Janus.entitlements"
 APP_ICON_SOURCE="$ROOT_DIR/Resources/Janus.icns"
 APP_ICON_NAME="Janus.icns"
+
+is_release_mode() {
+  [[ "$MODE" == "--release" || "$MODE" == "release" ]]
+}
 
 init_signing_identity() {
   if security find-identity -p codesigning -v | grep -q "$SIGNING_IDENTITY_NAME"; then
@@ -66,13 +71,21 @@ CONFIG
     -out "$CERT_DIR/janus-local.p12"
 
   security import "$CERT_DIR/janus-local.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P "$SIGNING_IMPORT_PASSWORD" -A -T /usr/bin/codesign
-  security add-trusted-cert -d -r trustRoot -p codeSign -k "$HOME/Library/Keychains/login.keychain-db" "$CERT_DIR/janus-local.crt"
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1 || true
   echo "Created signing identity: $SIGNING_IDENTITY_NAME"
 }
 
 signing_identity() {
-  if security find-identity -p codesigning -v | grep -q "$SIGNING_IDENTITY_NAME"; then
+  if is_release_mode; then
+    if security find-identity -p codesigning -v | grep -q "$RELEASE_SIGNING_IDENTITY"; then
+      printf "%s" "$RELEASE_SIGNING_IDENTITY"
+      return 0
+    fi
+
+    echo "error: release signing identity not available: $RELEASE_SIGNING_IDENTITY" >&2
+    echo "Set JANUS_RELEASE_SIGNING_IDENTITY to a valid Developer ID Application identity." >&2
+    exit 4
+  elif security find-identity -p codesigning -v | grep -q "$SIGNING_IDENTITY_NAME"; then
     printf "%s" "$SIGNING_IDENTITY_NAME"
   elif [[ "${JANUS_ALLOW_ADHOC_SIGNING:-}" == "1" ]]; then
     echo "warning: using ad-hoc signing because JANUS_ALLOW_ADHOC_SIGNING=1" >&2
@@ -84,6 +97,44 @@ signing_identity() {
   fi
 }
 
+write_entitlements() {
+  if is_release_mode; then
+    cat >"$ENTITLEMENTS_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict/>
+</plist>
+PLIST
+    return 0
+  fi
+
+  cat >"$ENTITLEMENTS_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.get-task-allow</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+}
+
+verify_release() {
+  /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+  /usr/sbin/spctl --assess --type execute --verbose "$APP_BUNDLE"
+
+  if [[ -n "${JANUS_NOTARY_PROFILE:-}" ]]; then
+    ARCHIVE="$DIST_DIR/$APP_NAME.zip"
+    /usr/bin/ditto -c -k --keepParent "$APP_BUNDLE" "$ARCHIVE"
+    /usr/bin/xcrun notarytool submit "$ARCHIVE" --keychain-profile "$JANUS_NOTARY_PROFILE" --wait
+    /usr/bin/xcrun stapler staple "$APP_BUNDLE"
+  else
+    echo "warning: skipping notarization because JANUS_NOTARY_PROFILE is not set" >&2
+  fi
+}
+
 if [[ "$MODE" == "--init-signing" || "$MODE" == "init-signing" ]]; then
   init_signing_identity
   exit 0
@@ -91,8 +142,13 @@ fi
 
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 
-swift build
-BUILD_BINARY="$(swift build --show-bin-path)/$APP_NAME"
+if is_release_mode; then
+  swift build -c release
+  BUILD_BINARY="$(swift build -c release --show-bin-path)/$APP_NAME"
+else
+  swift build
+  BUILD_BINARY="$(swift build --show-bin-path)/$APP_NAME"
+fi
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS"
@@ -127,26 +183,30 @@ cat >"$INFO_PLIST" <<PLIST
 </plist>
 PLIST
 
-cat >"$ENTITLEMENTS_PLIST" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.security.get-task-allow</key>
-  <true/>
-</dict>
-</plist>
-PLIST
+write_entitlements
 
 SIGNING_IDENTITY="$(signing_identity)"
 
-/usr/bin/codesign \
-  --force \
-  --deep \
-  --sign "$SIGNING_IDENTITY" \
-  --identifier "$BUNDLE_ID" \
-  --entitlements "$ENTITLEMENTS_PLIST" \
-  "$APP_BUNDLE"
+if is_release_mode; then
+  /usr/bin/codesign \
+    --force \
+    --deep \
+    --options runtime \
+    --timestamp \
+    --sign "$SIGNING_IDENTITY" \
+    --identifier "$BUNDLE_ID" \
+    --entitlements "$ENTITLEMENTS_PLIST" \
+    "$APP_BUNDLE"
+  verify_release
+else
+  /usr/bin/codesign \
+    --force \
+    --deep \
+    --sign "$SIGNING_IDENTITY" \
+    --identifier "$BUNDLE_ID" \
+    --entitlements "$ENTITLEMENTS_PLIST" \
+    "$APP_BUNDLE"
+fi
 
 open_app() {
   /usr/bin/open -n "$APP_BUNDLE"
@@ -172,8 +232,11 @@ case "$MODE" in
     sleep 1
     pgrep -x "$APP_NAME" >/dev/null
     ;;
+  --release|release)
+    echo "Release app verified at $APP_BUNDLE"
+    ;;
   *)
-    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify]" >&2
+    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--release]" >&2
     exit 2
     ;;
 esac

@@ -95,6 +95,10 @@ public enum EspansoImportError: LocalizedError, Equatable {
 }
 
 public enum EspansoImporter {
+    private static let maximumImportDepth = 20
+    private static let maximumImportedFileCount = 100
+    private static let maximumRegexLength = 256
+
     public static func importMatches(
         from yaml: String,
         packageName: String? = nil,
@@ -112,7 +116,7 @@ public enum EspansoImporter {
                 sourcePath: "espanso",
                 baseURL: nil,
                 options: options,
-                context: ImportContext()
+                context: ImportContext(rootURL: nil)
             )
         } catch {
             return EspansoImportResult(snippets: [], warnings: [error.localizedDescription])
@@ -129,7 +133,7 @@ public enum EspansoImporter {
             sourcePath: url.lastPathComponent,
             baseURL: url.deletingLastPathComponent(),
             options: EspansoImportOptions(defaultPrefix: defaultPrefix),
-            context: ImportContext()
+            context: ImportContext(rootURL: canonicalDirectoryURL(url.deletingLastPathComponent()))
         )
     }
 
@@ -138,8 +142,9 @@ public enum EspansoImporter {
         source: PackageSource,
         defaultPrefix: String = ":"
     ) throws -> EspansoImportResult {
-        let manifestURL = directoryURL.appendingPathComponent("_manifest.yml")
-        let packageURL = directoryURL.appendingPathComponent("package.yml")
+        let rootURL = canonicalDirectoryURL(directoryURL)
+        let manifestURL = rootURL.appendingPathComponent("_manifest.yml")
+        let packageURL = rootURL.appendingPathComponent("package.yml")
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             throw EspansoImportError.invalidPackage("Missing _manifest.yml.")
         }
@@ -147,8 +152,8 @@ public enum EspansoImporter {
             throw EspansoImportError.invalidPackage("Missing package.yml.")
         }
 
-        let metadata = try parseMetadata(from: manifestURL, fallbackName: directoryURL.lastPathComponent)
-        let readmeMarkdown = readOptionalText(at: directoryURL.appendingPathComponent("README.md"))
+        let metadata = try parseMetadata(from: manifestURL, fallbackName: rootURL.lastPathComponent)
+        let readmeMarkdown = readOptionalText(at: rootURL.appendingPathComponent("README.md"))
         let packageID = UUID()
         let packageRecord = PackageRecord(
             id: packageID,
@@ -169,15 +174,16 @@ public enum EspansoImporter {
             packageID: packageID,
             packageName: metadata.name
         )
-        let context = ImportContext()
+        let context = ImportContext(rootURL: rootURL)
         var combined = try importMatchFile(at: packageURL, options: options, context: context)
 
-        let extraFiles = try yamlFiles(in: directoryURL)
+        let extraFiles = try yamlFiles(in: rootURL)
             .filter { url in
                 let name = url.lastPathComponent
                 return name != "package.yml" && name != "_manifest.yml" && !name.hasPrefix("_")
             }
         for file in extraFiles {
+            guard !context.hasVisited(file) else { continue }
             let result = try importMatchFile(at: file, options: options, context: context)
             combined.snippets.append(contentsOf: result.snippets)
             combined.warnings.append(contentsOf: result.warnings)
@@ -207,17 +213,34 @@ public enum EspansoImporter {
         options: EspansoImportOptions,
         context: ImportContext
     ) throws -> EspansoImportResult {
-        let canonicalPath = url.standardizedFileURL.path
+        guard context.depth < maximumImportDepth else {
+            return EspansoImportResult(snippets: [], warnings: ["Skipped \(url.lastPathComponent): maximum import depth exceeded."])
+        }
+
+        guard context.importedFileCount < maximumImportedFileCount else {
+            return EspansoImportResult(snippets: [], warnings: ["Skipped \(url.lastPathComponent): maximum imported file count exceeded."])
+        }
+
+        let canonicalURL = canonicalFileURL(url)
+        let canonicalPath = canonicalURL.path
+        if let warning = importSafetyWarning(for: canonicalURL, rootURL: context.rootURL, displayPath: url.path) {
+            return EspansoImportResult(snippets: [], warnings: [warning])
+        }
+
         guard !context.visitedFiles.contains(canonicalPath) else {
             return EspansoImportResult(snippets: [], warnings: ["Skipped cyclic import: \(url.lastPathComponent)."])
         }
         context.visitedFiles.insert(canonicalPath)
+        context.importedFileCount += 1
 
-        let yaml = try readText(at: url)
+        let yaml = try readText(at: canonicalURL)
+        context.depth += 1
+        defer { context.depth -= 1 }
+
         return try importMatchSet(
             yaml: yaml,
-            sourcePath: url.lastPathComponent,
-            baseURL: url.deletingLastPathComponent(),
+            sourcePath: canonicalURL.lastPathComponent,
+            baseURL: canonicalURL.deletingLastPathComponent(),
             options: options,
             context: context
         )
@@ -242,6 +265,11 @@ public enum EspansoImporter {
             }
 
             for importPath in imports {
+                guard !isAbsoluteImport(importPath) else {
+                    warnings.append("Skipped import \(importPath) referenced from \(sourcePath): absolute imports are not allowed.")
+                    continue
+                }
+
                 let importURL = URL(fileURLWithPath: importPath, relativeTo: baseURL).standardizedFileURL
                 guard FileManager.default.fileExists(atPath: importURL.path) else {
                     warnings.append("Missing import \(importPath) referenced from \(sourcePath).")
@@ -267,7 +295,13 @@ public enum EspansoImporter {
                 continue
             }
 
-            let triggers = importedTriggers(from: match, title: title, defaultPrefix: options.defaultPrefix)
+            let triggers = importedTriggers(
+                from: match,
+                title: title,
+                defaultPrefix: options.defaultPrefix,
+                sourcePath: sourcePath,
+                warnings: &warnings
+            )
             guard !triggers.isEmpty else {
                 warnings.append("Skipped \(title) from \(sourcePath): missing trigger or regex.")
                 continue
@@ -281,7 +315,7 @@ public enum EspansoImporter {
                 markdown: body,
                 insertionMode: isDynamic ? .action : insertionMode(for: match),
                 packageProvenance: provenance(options: options, sourcePath: sourcePath),
-                trust: isDynamic ? .packageReviewRequired : .trusted,
+                trust: initialTrust(isDynamic: isDynamic, options: options),
                 action: isDynamic ? ActionDefinition(kind: actionKind, source: yamlSource(for: match)) : nil
             )
             snippets.append(snippet)
@@ -322,9 +356,16 @@ public enum EspansoImporter {
     private static func importedTriggers(
         from match: [String: Any],
         title: String,
-        defaultPrefix: String
+        defaultPrefix: String,
+        sourcePath: String,
+        warnings: inout [String]
     ) -> [SnippetTrigger] {
         if let regex = stringValue(match["regex"]) {
+            guard isValidImportedRegex(regex) else {
+                warnings.append("Skipped \(title) from \(sourcePath): unsafe or invalid regex trigger.")
+                return []
+            }
+
             return [SnippetTrigger(kind: .regex, value: regex)]
         }
 
@@ -347,6 +388,31 @@ public enum EspansoImporter {
                 propagateCase: boolValue(match["propagate_case"])
             )
         }
+    }
+
+    private static func initialTrust(isDynamic: Bool, options: EspansoImportOptions) -> TrustState {
+        if isDynamic || options.packageName != nil || options.packageID != nil || options.source != nil {
+            return .packageReviewRequired
+        }
+
+        return .trusted
+    }
+
+    private static func isValidImportedRegex(_ pattern: String) -> Bool {
+        guard !pattern.isEmpty, pattern.count <= maximumRegexLength else {
+            return false
+        }
+
+        guard (try? NSRegularExpression(pattern: pattern)) != nil else {
+            return false
+        }
+
+        return !hasNestedQuantifier(pattern)
+    }
+
+    private static func hasNestedQuantifier(_ pattern: String) -> Bool {
+        let nestedQuantifierPattern = #"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]"#
+        return pattern.range(of: nestedQuantifierPattern, options: .regularExpression) != nil
     }
 
     private static func bodyValue(for match: [String: Any]) -> String? {
@@ -421,6 +487,48 @@ public enum EspansoImporter {
         .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
+    private static func isAbsoluteImport(_ value: String) -> Bool {
+        value.hasPrefix("/") || value.hasPrefix("~")
+    }
+
+    private static func importSafetyWarning(for url: URL, rootURL: URL?, displayPath: String) -> String? {
+        guard isYAMLFile(url) else {
+            return "Skipped import \(displayPath): imports must be .yml or .yaml files."
+        }
+
+        if let rootURL, !isContained(url, in: rootURL) {
+            return "Skipped import \(displayPath): imports must stay inside the package directory."
+        }
+
+        do {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey])
+            guard values.isRegularFile == true else {
+                return "Skipped import \(displayPath): imports must be regular files."
+            }
+        } catch {
+            return "Skipped import \(displayPath): file metadata could not be read."
+        }
+
+        return nil
+    }
+
+    private static func isYAMLFile(_ url: URL) -> Bool {
+        ["yml", "yaml"].contains(url.pathExtension.lowercased())
+    }
+
+    private static func isContained(_ url: URL, in rootURL: URL) -> Bool {
+        let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+        return url.path == rootURL.path || url.path.hasPrefix(rootPath)
+    }
+
+    private static func canonicalFileURL(_ url: URL) -> URL {
+        url.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    private static func canonicalDirectoryURL(_ url: URL) -> URL {
+        canonicalFileURL(url).standardizedFileURL
+    }
+
     private static func stringValue(_ value: Any?) -> String? {
         switch value {
         case let value as String:
@@ -472,5 +580,16 @@ public enum EspansoImporter {
 }
 
 private final class ImportContext {
+    let rootURL: URL?
     var visitedFiles = Set<String>()
+    var importedFileCount = 0
+    var depth = 0
+
+    init(rootURL: URL?) {
+        self.rootURL = rootURL
+    }
+
+    func hasVisited(_ url: URL) -> Bool {
+        visitedFiles.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
+    }
 }

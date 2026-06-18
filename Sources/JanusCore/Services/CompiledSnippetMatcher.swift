@@ -21,19 +21,34 @@ public struct CompiledSnippetMatcher: Sendable {
         var effectiveTrigger: String
     }
 
+    private struct RegexEntry: Sendable {
+        var entry: Entry
+        var regex: CompiledRegex
+    }
+
+    private final class CompiledRegex: @unchecked Sendable {
+        let value: NSRegularExpression
+
+        init(_ value: NSRegularExpression) {
+            self.value = value
+        }
+    }
+
     private let entries: [Entry]
-    private let regexEntries: [Entry]
+    private let regexEntries: [RegexEntry]
 
     public init(snippets: [Snippet], defaultPrefix: String) {
         var exact: [Entry] = []
-        var regex: [Entry] = []
+        var regex: [RegexEntry] = []
 
-        for snippet in snippets where snippet.trust != .disabled {
+        for snippet in snippets where snippet.trust == .trusted {
             for trigger in snippet.triggers {
                 let value = Self.effectiveTrigger(trigger, defaultPrefix: defaultPrefix)
                 let entry = Entry(snippet: snippet, trigger: trigger, effectiveTrigger: value)
                 if trigger.kind == .regex {
-                    regex.append(entry)
+                    if let compiled = try? NSRegularExpression(pattern: value) {
+                        regex.append(RegexEntry(entry: entry, regex: CompiledRegex(compiled)))
+                    }
                 } else {
                     exact.append(entry)
                 }
@@ -62,10 +77,10 @@ public struct CompiledSnippetMatcher: Sendable {
             )
         }
 
-        for entry in regexEntries where isAllowed(entry.snippet, focusedApplication: focusedApplication) {
-            guard let regex = try? NSRegularExpression(pattern: entry.effectiveTrigger) else { continue }
+        for regexEntry in regexEntries where isAllowed(regexEntry.entry.snippet, focusedApplication: focusedApplication) {
+            let entry = regexEntry.entry
             let range = NSRange(buffer.startIndex..<buffer.endIndex, in: buffer)
-            guard let match = regex.matches(in: buffer, range: range).last,
+            guard let match = regexEntry.regex.value.matches(in: buffer, range: range).last,
                   match.range.location + match.range.length == range.length,
                   let swiftRange = Range(match.range, in: buffer)
             else {

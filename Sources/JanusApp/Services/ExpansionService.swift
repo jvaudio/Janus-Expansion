@@ -17,10 +17,17 @@ final class ExpansionService: ObservableObject {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var eventMonitor: Any?
+    private var permissionRefreshTask: Task<Void, Never>?
     private var buffer = ""
     private var isExpanding = false
     private var libraryProvider: (() -> JanusLibrary)?
+    private var cachedMatcher: CompiledSnippetMatcher?
+    private var cachedMatcherSignature: Int?
     private let maxBufferLength = 128
+
+    deinit {
+        permissionRefreshTask?.cancel()
+    }
 
     func start(libraryProvider: @escaping () -> JanusLibrary) {
         self.libraryProvider = libraryProvider
@@ -43,6 +50,7 @@ final class ExpansionService: ObservableObject {
         }
 
         isMonitoring = eventTap != nil || eventMonitor != nil
+        startPermissionRefreshTask()
         lastExpansionStatus = isMonitoring
             ? monitorRunningStatus
             : "Expansion monitor could not start"
@@ -61,6 +69,8 @@ final class ExpansionService: ObservableObject {
         runLoopSource = nil
         eventTap = nil
         eventMonitor = nil
+        permissionRefreshTask?.cancel()
+        permissionRefreshTask = nil
         isMonitoring = false
         monitorSource = "None"
         buffer = ""
@@ -95,14 +105,13 @@ final class ExpansionService: ObservableObject {
 
     func reconfigure() {
         buffer = ""
+        cachedMatcher = nil
+        cachedMatcherSignature = nil
     }
 
     func runManualExpansionTest(library: JanusLibrary, triggerText: String = ":gm") {
         refreshPermissionStatus(prompt: false)
-        let matcher = CompiledSnippetMatcher(
-            snippets: library.snippets,
-            defaultPrefix: library.manifest.settings.defaultPrefix
-        )
+        let matcher = matcher(for: library)
 
         guard let match = matcher.match(buffer: triggerText, focusedApplication: FocusedApplication.current()) else {
             lastExpansionStatus = "Manual test did not match \(triggerText)"
@@ -162,7 +171,6 @@ final class ExpansionService: ObservableObject {
 
     private func handle(_ input: KeyboardInput, source: String) {
         guard !isExpanding else { return }
-        refreshPermissionStatus(prompt: false)
 
         guard let library = libraryProvider?(), library.manifest.settings.expansionEnabled else {
             buffer = ""
@@ -179,14 +187,11 @@ final class ExpansionService: ObservableObject {
             buffer = String(buffer.suffix(maxBufferLength))
         }
         observedKeyCount += 1
-        lastObservedInput = characters.debugDescription
-        lastExpansionStatus = "Observed \(characters.debugDescription) via \(source); buffer suffix \(buffer.suffix(16))"
+        lastObservedInput = redactedInputDescription(characters)
+        lastExpansionStatus = "Observed input via \(source)"
 
         let focusedApplication = FocusedApplication.current()
-        let matcher = CompiledSnippetMatcher(
-            snippets: library.snippets,
-            defaultPrefix: library.manifest.settings.defaultPrefix
-        )
+        let matcher = matcher(for: library)
 
         guard let match = matcher.match(buffer: buffer, focusedApplication: focusedApplication) else {
             return
@@ -316,6 +321,53 @@ final class ExpansionService: ObservableObject {
         let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
+    }
+
+    private func matcher(for library: JanusLibrary) -> CompiledSnippetMatcher {
+        let signature = matcherSignature(for: library)
+        if let cachedMatcher, cachedMatcherSignature == signature {
+            return cachedMatcher
+        }
+
+        let matcher = CompiledSnippetMatcher(
+            snippets: library.snippets,
+            defaultPrefix: library.manifest.settings.defaultPrefix
+        )
+        cachedMatcher = matcher
+        cachedMatcherSignature = signature
+        return matcher
+    }
+
+    private func matcherSignature(for library: JanusLibrary) -> Int {
+        var hasher = Hasher()
+        hasher.combine(library.manifest.settings.defaultPrefix)
+        hasher.combine(library.manifest.settings.expansionEnabled)
+        for snippet in library.snippets {
+            hasher.combine(snippet.id)
+            hasher.combine(snippet.updatedAt)
+            hasher.combine(snippet.trust)
+            hasher.combine(snippet.markdown)
+            hasher.combine(snippet.triggers)
+            hasher.combine(snippet.appScopes)
+        }
+        return hasher.finalize()
+    }
+
+    private func startPermissionRefreshTask() {
+        permissionRefreshTask?.cancel()
+        guard isMonitoring else { return }
+        permissionRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                await MainActor.run {
+                    self?.refreshPermissionStatus(prompt: false)
+                }
+            }
+        }
+    }
+
+    private func redactedInputDescription(_ input: String) -> String {
+        input.isEmpty ? "None" : "Redacted"
     }
 
     private var monitorRunningStatus: String {

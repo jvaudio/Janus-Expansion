@@ -33,10 +33,7 @@ enum GitHubSyncService {
     }
 
     static func sync(library: JanusLibrary, remoteURL: String) async throws -> JanusLibrary {
-        let remote = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !remote.isEmpty else {
-            throw GitHubSyncError.missingRemote
-        }
+        let remote = try PackageSourcePolicy.normalizedRemoteURL(remoteURL)
 
         let repositoryURL = LibraryPersistence.syncRepositoryURL
         try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
@@ -50,7 +47,7 @@ enum GitHubSyncService {
         let mergedLibrary: JanusLibrary
         if FileManager.default.fileExists(atPath: syncFileURL.path),
            let remoteLibrary = try? LibraryPersistence.load(from: syncFileURL) {
-            mergedLibrary = merge(local: library, remote: remoteLibrary, remoteURL: remote)
+            mergedLibrary = LibraryTrustSanitizer.merge(local: library, remote: remoteLibrary, remoteURL: remote)
         } else {
             mergedLibrary = library
         }
@@ -101,44 +98,6 @@ enum GitHubSyncService {
         if master.exitCode == 0 {
             try await runGit(["pull", "--rebase", "--autostash", "origin", "master"], in: repositoryURL)
         }
-    }
-
-    private static func merge(local: JanusLibrary, remote: JanusLibrary, remoteURL: String) -> JanusLibrary {
-        var merged = local
-        merged.manifest.settings.githubRemote = remoteURL
-        merged.manifest.folders = mergedByID(local.manifest.folders, remote.manifest.folders)
-        merged.manifest.tags = mergedByID(local.manifest.tags, remote.manifest.tags)
-        merged.manifest.packages = mergedByID(local.manifest.packages, remote.manifest.packages)
-        merged.manifest.appRules = mergedByID(local.manifest.appRules, remote.manifest.appRules)
-
-        let localByID = Dictionary(uniqueKeysWithValues: local.snippets.map { ($0.id, $0) })
-        let remoteByID = Dictionary(uniqueKeysWithValues: remote.snippets.map { ($0.id, $0) })
-        let allIDs = Set(localByID.keys).union(remoteByID.keys)
-        merged.snippets = allIDs.compactMap { id in
-            switch (localByID[id], remoteByID[id]) {
-            case let (localSnippet?, remoteSnippet?):
-                return localSnippet.updatedAt >= remoteSnippet.updatedAt ? localSnippet : remoteSnippet
-            case let (localSnippet?, nil):
-                return localSnippet
-            case let (nil, remoteSnippet?):
-                return remoteSnippet
-            case (nil, nil):
-                return nil
-            }
-        }
-        .sorted { $0.updatedAt > $1.updatedAt }
-
-        return merged
-    }
-
-    private static func mergedByID<T: Identifiable>(_ local: [T], _ remote: [T]) -> [T] where T.ID: Hashable {
-        var seen = Set<T.ID>()
-        var merged: [T] = []
-        for item in local + remote where !seen.contains(item.id) {
-            seen.insert(item.id)
-            merged.append(item)
-        }
-        return merged
     }
 
     private static func writeReadmeIfNeeded(at repositoryURL: URL) throws {
@@ -196,11 +155,14 @@ private struct CommandResult: Sendable {
 enum GitHubSyncError: LocalizedError {
     case missingRemote
     case gitFailed(String, String)
+    case packageSourcePolicy(PackageSourcePolicyError)
 
     var errorDescription: String? {
         switch self {
         case .missingRemote:
             return "Enter a GitHub repository URL before syncing."
+        case let .packageSourcePolicy(error):
+            return error.localizedDescription
         case let .gitFailed(command, details):
             let message = details.trimmingCharacters(in: .whitespacesAndNewlines)
             if message.isEmpty {
