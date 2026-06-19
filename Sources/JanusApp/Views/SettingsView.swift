@@ -20,6 +20,9 @@ struct SettingsView: View {
             theme
                 .tabItem { Label("Theme", systemImage: "paintpalette") }
 
+            channels
+                .tabItem { Label("Channels", systemImage: "person.2") }
+
             packages
                 .tabItem { Label("Packages", systemImage: "shippingbox") }
         }
@@ -243,6 +246,59 @@ struct SettingsView: View {
         }
         .padding()
     }
+
+    private var channels: some View {
+        Form {
+            Section("Subscriptions") {
+                Button {
+                    store.addTeamChannelSubscription()
+                } label: {
+                    Label("Subscribe to Team Channel", systemImage: "plus")
+                }
+
+                Text("Team channels are read-only subscriptions in this build. Personal snippets stay separate from shared channel updates.")
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(store.channelSummaries) { summary in
+                ChannelSettingsRow(summary: summary)
+            }
+        }
+        .padding()
+    }
+}
+
+private struct ChannelSettingsRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var summary: LibraryChannelSummary
+
+    var body: some View {
+        Section(summary.channel.name) {
+            LabeledContent("Kind", value: summary.channel.kind.label)
+            LabeledContent("Trust policy", value: summary.channel.trustPolicy.label)
+            LabeledContent("Edit rights", value: summary.channel.editRights.label)
+            LabeledContent("Update policy", value: summary.channel.updatePolicy.label)
+            LabeledContent("Snippets", value: "\(summary.snippetCount)")
+            LabeledContent("Review required", value: "\(summary.reviewRequiredCount)")
+
+            if let owner = summary.channel.owner {
+                LabeledContent("Owner", value: owner.contact.map { "\(owner.name) <\($0)>" } ?? owner.name)
+            }
+
+            if let provenance = summary.channel.provenanceNote, !provenance.isEmpty {
+                Text(provenance)
+                    .foregroundStyle(.secondary)
+            }
+
+            if summary.channel.kind != .personal {
+                Button(role: .destructive) {
+                    store.unsubscribeChannel(summary.channel.id)
+                } label: {
+                    Label("Unsubscribe", systemImage: "minus.circle")
+                }
+            }
+        }
+    }
 }
 
 private struct SyncPreviewSection: View {
@@ -406,6 +462,10 @@ private struct PackageSettingsRow: View {
                 LabeledContent("Author", value: author)
             }
             LabeledContent("Source", value: sourceLabel)
+            if let channel = packageChannel {
+                LabeledContent("Channel", value: channel.name)
+                LabeledContent("Channel trust", value: channel.trustPolicy.label)
+            }
             LabeledContent("Trust", value: package.trust.rawValue)
             LabeledContent("Snippets", value: "\(snippetCount)")
 
@@ -448,6 +508,11 @@ private struct PackageSettingsRow: View {
 
     private var snippetCount: Int {
         store.library.snippets.filter { $0.packageProvenance?.packageID == package.id }.count
+    }
+
+    private var packageChannel: LibraryChannel? {
+        guard let channelID = package.channelID else { return nil }
+        return store.library.manifest.channels.first { $0.id == channelID }
     }
 
     private var sourceLabel: String {

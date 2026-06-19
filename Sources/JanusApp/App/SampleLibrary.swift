@@ -5,6 +5,15 @@ enum SampleLibrary {
     static func make() -> JanusLibrary {
         let folders = SnippetFolder.defaults
         let tags = SnippetTag.defaults
+        let samplePackageID = UUID(uuidString: "00000000-0000-0000-0000-000000000401")!
+        let sampleChannelID = UUID(uuidString: "00000000-0000-0000-0000-000000000402")!
+        let samplePackage = PackageRecord(
+            id: samplePackageID,
+            channelID: sampleChannelID,
+            name: "sample-dynamic",
+            source: .espansoHub(name: "sample-dynamic")
+        )
+        let sampleChannel = LibraryChannelService.packageChannel(for: samplePackage)
 
         let snippets = [
             Snippet(
@@ -37,9 +46,10 @@ enum SampleLibrary {
                 title: "Package Shell Example",
                 folderID: folders[1].id,
                 triggers: [SnippetTrigger(kind: .prefix, value: "date", usesDefaultPrefix: true)],
+                channelID: sampleChannelID,
                 markdown: "{{current_date}}",
                 insertionMode: .action,
-                packageProvenance: PackageProvenance(packageName: "sample-dynamic"),
+                packageProvenance: PackageProvenance(packageID: samplePackageID, channelID: sampleChannelID, packageName: "sample-dynamic"),
                 trust: .packageReviewRequired,
                 action: ActionDefinition(kind: .shell, source: "date +%F", requestedCapabilities: [.shell])
             )
@@ -50,12 +60,11 @@ enum SampleLibrary {
                 settings: .default,
                 folders: folders,
                 tags: tags,
-                packages: [
-                    PackageRecord(name: "sample-dynamic", source: .espansoHub(name: "sample-dynamic"))
-                ],
+                packages: [samplePackage],
                 appRules: [
                     AppRule(name: "Disable Janus in Password Managers", scope: AppScopeRule(processNameRegex: "1Password|Keychain", isEnabled: false))
-                ]
+                ],
+                channels: [.personal, sampleChannel]
             ),
             snippets: snippets
         )

@@ -8,6 +8,7 @@ public enum LibraryTrustSanitizer {
         merged.manifest.tags = mergedByID(local.manifest.tags, remote.manifest.tags)
         merged.manifest.packages = mergedByID(local.manifest.packages, remote.manifest.packages)
         merged.manifest.appRules = mergedByID(local.manifest.appRules, remote.manifest.appRules)
+        merged.manifest.channels = mergedByID(local.manifest.channels, remote.manifest.channels)
 
         let localByID = Dictionary(uniqueKeysWithValues: local.snippets.map { ($0.id, $0) })
         let remoteByID = Dictionary(uniqueKeysWithValues: remote.snippets.map { ($0.id, $0) })

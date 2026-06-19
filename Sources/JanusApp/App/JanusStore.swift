@@ -17,6 +17,7 @@ final class JanusStore: ObservableObject {
     }
     @Published var selectedFolderID: UUID?
     @Published var selectedPackageID: UUID?
+    @Published var selectedChannelID: UUID?
     @Published var selectedSnippetID: UUID?
     @Published var searchText = ""
     @Published var syncStatus = "Not connected"
@@ -51,7 +52,7 @@ final class JanusStore: ObservableObject {
     private var selectionTransformFocusedApplication: FocusedApplication?
 
     init(library: JanusLibrary? = nil) {
-        self.library = library ?? LibraryPersistence.load() ?? SampleLibrary.make()
+        self.library = LibraryChannelService.normalizedLibrary(library ?? LibraryPersistence.load() ?? SampleLibrary.make())
         normalizeTriggers()
         persistenceEnabled = true
         saveLibrary()
@@ -95,17 +96,27 @@ final class JanusStore: ObservableObject {
         library.snippets.filter { snippet in
             let folderMatches = selectedFolderID == nil || snippet.folderID == selectedFolderID
             let packageMatches = selectedPackageID == nil || snippet.packageProvenance?.packageID == selectedPackageID
+            let channelMatches = selectedChannelID == nil || LibraryChannelService.channelID(for: snippet) == selectedChannelID
             let queryMatches = searchText.isEmpty
                 || snippet.title.localizedCaseInsensitiveContains(searchText)
                 || snippet.markdown.localizedCaseInsensitiveContains(searchText)
                 || snippet.triggers.contains { $0.value.localizedCaseInsensitiveContains(searchText) }
-            return folderMatches && packageMatches && queryMatches
+            return folderMatches && packageMatches && channelMatches && queryMatches
         }
         .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     var recentSnippets: [Snippet] {
         library.snippets.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var channelSummaries: [LibraryChannelSummary] {
+        LibraryChannelService.summaries(for: library)
+    }
+
+    var selectedChannel: LibraryChannel? {
+        guard let selectedChannelID else { return nil }
+        return library.manifest.channels.first { $0.id == selectedChannelID }
     }
 
     var quickInsertResults: [Snippet] {
@@ -191,15 +202,24 @@ final class JanusStore: ObservableObject {
     func selectAllSnippets() {
         selectedFolderID = nil
         selectedPackageID = nil
+        selectedChannelID = nil
     }
 
     func selectFolder(_ folderID: UUID) {
         selectedFolderID = folderID
         selectedPackageID = nil
+        selectedChannelID = nil
     }
 
     func selectPackage(_ packageID: UUID) {
         selectedPackageID = packageID
+        selectedFolderID = nil
+        selectedChannelID = nil
+    }
+
+    func selectChannel(_ channelID: UUID) {
+        selectedChannelID = channelID
+        selectedPackageID = nil
         selectedFolderID = nil
     }
 
@@ -431,16 +451,36 @@ final class JanusStore: ObservableObject {
         guard var result = pendingImportResult else { return }
 
         if var package = result.packageRecord {
+            let existing = library.manifest.packages.first { $0.name == package.name && $0.source == package.source }
+            let channelID = existing?.channelID ?? UUID()
             if let existing = library.manifest.packages.first(where: { $0.name == package.name && $0.source == package.source }) {
                 library.snippets.removeAll { $0.packageProvenance?.packageID == existing.id }
                 library.manifest.packages.removeAll { $0.id == existing.id }
+                if let existingChannelID = existing.channelID {
+                    library.manifest.channels.removeAll { $0.id == existingChannelID }
+                }
                 result.warnings.insert("Replaced existing package \(existing.name).", at: 0)
             }
 
+            package.channelID = channelID
             package.warnings = result.warnings
+            let channel = LibraryChannelService.packageChannel(for: package)
+            library.manifest.channels.removeAll { $0.id == channel.id }
+            library.manifest.channels.append(channel)
             library.manifest.packages.append(package)
+            result.snippets = result.snippets.map { snippet in
+                var copy = LibraryChannelService.applyTrustPolicy(channel, to: snippet)
+                copy.channelID = channel.id
+                if var provenance = copy.packageProvenance {
+                    provenance.packageID = package.id
+                    provenance.channelID = channel.id
+                    copy.packageProvenance = provenance
+                }
+                return copy
+            }
             selectedPackageID = package.id
             selectedFolderID = nil
+            selectedChannelID = nil
         }
 
         library.snippets.append(contentsOf: result.snippets)
@@ -487,8 +527,15 @@ final class JanusStore: ObservableObject {
     }
 
     func uninstallPackage(_ packageID: UUID) {
+        let package = library.manifest.packages.first { $0.id == packageID }
         library.manifest.packages.removeAll { $0.id == packageID }
         library.snippets.removeAll { $0.packageProvenance?.packageID == packageID }
+        if let channelID = package?.channelID {
+            library.manifest.channels.removeAll { $0.id == channelID }
+            if selectedChannelID == channelID {
+                selectedChannelID = nil
+            }
+        }
         if selectedPackageID == packageID {
             selectedPackageID = nil
         }
@@ -499,11 +546,52 @@ final class JanusStore: ObservableObject {
     func trustPackage(_ packageID: UUID) {
         guard let index = library.manifest.packages.firstIndex(where: { $0.id == packageID }) else { return }
         library.manifest.packages[index].trust = .trusted
+        if let channelID = library.manifest.packages[index].channelID,
+           let channelIndex = library.manifest.channels.firstIndex(where: { $0.id == channelID }) {
+            library.manifest.channels[channelIndex].trustPolicy = .inheritSnippetTrust
+        }
         for snippetIndex in library.snippets.indices where library.snippets[snippetIndex].packageProvenance?.packageID == packageID {
             if library.snippets[snippetIndex].trust == .packageReviewRequired {
                 library.snippets[snippetIndex].trust = .trusted
             }
         }
+        expansionService.reconfigure()
+    }
+
+    func addTeamChannelSubscription() {
+        let base = "Team Library"
+        let existingNames = Set(library.manifest.channels.map(\.name))
+        var name = base
+        var suffix = 2
+        while existingNames.contains(name) {
+            name = "\(base) \(suffix)"
+            suffix += 1
+        }
+
+        let channel = LibraryChannel(
+            name: name,
+            kind: .team,
+            trustPolicy: .reviewRequired,
+            editRights: .readOnly,
+            updatePolicy: .manual,
+            owner: LibraryChannelOwner(name: "Team"),
+            provenanceNote: "Read-only shared channel subscription."
+        )
+        library.manifest.channels.append(channel)
+        selectedChannelID = channel.id
+        selectedPackageID = nil
+        selectedFolderID = nil
+    }
+
+    func unsubscribeChannel(_ channelID: UUID) {
+        guard channelID != LibraryChannelService.personalChannelID else { return }
+        library.manifest.channels.removeAll { $0.id == channelID }
+        library.manifest.packages.removeAll { $0.channelID == channelID }
+        library.snippets.removeAll { LibraryChannelService.channelID(for: $0) == channelID }
+        if selectedChannelID == channelID {
+            selectedChannelID = nil
+        }
+        selectedSnippetID = library.snippets.first?.id
         expansionService.reconfigure()
     }
 

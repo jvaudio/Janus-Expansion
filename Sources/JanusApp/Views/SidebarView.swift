@@ -17,7 +17,7 @@ struct SidebarView: View {
                             title: "All Snippets",
                             icon: "line.3.horizontal",
                             count: store.library.snippets.count,
-                            isSelected: store.selectedFolderID == nil && store.selectedPackageID == nil,
+                            isSelected: store.selectedFolderID == nil && store.selectedPackageID == nil && store.selectedChannelID == nil,
                             theme: theme
                         ) {
                             store.selectAllSnippets()
@@ -44,6 +44,12 @@ struct SidebarView: View {
                     SidebarSection("Tags") {
                         ForEach(store.library.manifest.tags) { tag in
                             TagRow(tag: tag, theme: theme)
+                        }
+                    }
+
+                    SidebarSection("Channels") {
+                        ForEach(store.channelSummaries) { summary in
+                            ChannelRow(summary: summary, theme: theme)
                         }
                     }
 
@@ -79,6 +85,52 @@ struct SidebarView: View {
             }
         }
         .background(theme.pane)
+    }
+}
+
+private struct ChannelRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var summary: LibraryChannelSummary
+    var theme: JanusTheme
+
+    var body: some View {
+        Button {
+            store.selectChannel(summary.channel.id)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.callout)
+                    .foregroundStyle(theme.mutedText)
+                    .frame(width: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(summary.channel.name)
+                        .font(.callout.weight(store.selectedChannelID == summary.channel.id ? .semibold : .regular))
+                        .lineLimit(1)
+                    Text(summary.channel.kind.label)
+                        .font(.caption2)
+                        .foregroundStyle(theme.subtleText)
+                }
+                Spacer()
+                Text("\(summary.snippetCount)")
+                    .font(.caption)
+                    .foregroundStyle(theme.subtleText)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(store.selectedChannelID == summary.channel.id ? theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var icon: String {
+        switch summary.channel.kind {
+        case .personal:
+            return "person.crop.circle"
+        case .team:
+            return "person.2"
+        case .package:
+            return "shippingbox"
+        }
     }
 }
 

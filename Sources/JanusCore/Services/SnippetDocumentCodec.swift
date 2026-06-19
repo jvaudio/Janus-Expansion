@@ -8,6 +8,7 @@ public enum SnippetDocumentCodec {
         var tagIDs: [UUID]
         var triggers: [SnippetTrigger]
         var appScopes: [AppScopeRule]
+        var channelID: UUID?
         var insertionMode: InsertionMode
         var packageProvenance: PackageProvenance?
         var trust: TrustState
@@ -36,6 +37,7 @@ public enum SnippetDocumentCodec {
             tagIDs: snippet.tagIDs,
             triggers: snippet.triggers,
             appScopes: snippet.appScopes,
+            channelID: snippet.channelID,
             insertionMode: snippet.insertionMode,
             packageProvenance: snippet.packageProvenance,
             trust: snippet.trust,
@@ -67,6 +69,7 @@ public enum SnippetDocumentCodec {
             tagIDs: metadata.tagIDs,
             triggers: metadata.triggers,
             appScopes: metadata.appScopes,
+            channelID: metadata.channelID,
             markdown: markdown,
             insertionMode: metadata.insertionMode,
             packageProvenance: metadata.packageProvenance,

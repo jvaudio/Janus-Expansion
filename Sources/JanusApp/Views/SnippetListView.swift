@@ -57,6 +57,10 @@ struct SnippetListView: View {
             return package.title
         }
 
+        if let channel = store.selectedChannel {
+            return channel.name
+        }
+
         guard let selectedFolderID = store.selectedFolderID,
               let folder = store.library.manifest.folders.first(where: { $0.id == selectedFolderID })
         else {

@@ -83,6 +83,9 @@ struct InspectorView: View {
                 }
 
                 InspectorSection("Package Trust", theme: theme) {
+                    if let channel = channel(for: snippet) {
+                        TrustInfoRow(label: "Channel", value: "\(channel.name) · \(channel.trustPolicy.label)", theme: theme)
+                    }
                     TrustInfoRow(label: "Package", value: snippet.packageProvenance?.packageName ?? "Local", theme: theme)
                     HStack {
                         Text("Trust")
@@ -113,6 +116,11 @@ struct InspectorView: View {
             .padding(.vertical, 18)
         }
         .background(theme.pane)
+    }
+
+    private func channel(for snippet: Snippet) -> LibraryChannel? {
+        let channelID = LibraryChannelService.channelID(for: snippet)
+        return store.library.manifest.channels.first { $0.id == channelID }
     }
 }
 

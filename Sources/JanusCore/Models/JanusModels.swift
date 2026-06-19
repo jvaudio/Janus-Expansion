@@ -36,6 +36,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var tags: [SnippetTag]
     public var packages: [PackageRecord]
     public var appRules: [AppRule]
+    public var channels: [LibraryChannel]
 
     public init(
         schemaVersion: Int = 1,
@@ -43,7 +44,8 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         folders: [SnippetFolder] = SnippetFolder.defaults,
         tags: [SnippetTag] = SnippetTag.defaults,
         packages: [PackageRecord] = [],
-        appRules: [AppRule] = []
+        appRules: [AppRule] = [],
+        channels: [LibraryChannel] = [.personal]
     ) {
         self.schemaVersion = schemaVersion
         self.settings = settings
@@ -51,6 +53,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.tags = tags
         self.packages = packages
         self.appRules = appRules
+        self.channels = channels
     }
 
     public static let `default` = LibraryManifest()
@@ -62,6 +65,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         case tags
         case packages
         case appRules
+        case channels
     }
 
     public init(from decoder: Decoder) throws {
@@ -72,6 +76,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.tags = try container.decodeIfPresent([SnippetTag].self, forKey: .tags) ?? SnippetTag.defaults
         self.packages = try container.decodeIfPresent([PackageRecord].self, forKey: .packages) ?? []
         self.appRules = try container.decodeIfPresent([AppRule].self, forKey: .appRules) ?? []
+        self.channels = try container.decodeIfPresent([LibraryChannel].self, forKey: .channels) ?? [.personal]
     }
 }
 
@@ -159,6 +164,7 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
     public var tagIDs: [UUID]
     public var triggers: [SnippetTrigger]
     public var appScopes: [AppScopeRule]
+    public var channelID: UUID?
     public var markdown: String
     public var insertionMode: InsertionMode
     public var packageProvenance: PackageProvenance?
@@ -173,6 +179,7 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         tagIDs: [UUID] = [],
         triggers: [SnippetTrigger],
         appScopes: [AppScopeRule] = [],
+        channelID: UUID? = nil,
         markdown: String,
         insertionMode: InsertionMode = .plainText,
         packageProvenance: PackageProvenance? = nil,
@@ -186,6 +193,7 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         self.tagIDs = tagIDs
         self.triggers = triggers
         self.appScopes = appScopes
+        self.channelID = channelID
         self.markdown = markdown
         self.insertionMode = insertionMode
         self.packageProvenance = packageProvenance
@@ -314,8 +322,96 @@ public struct AppRule: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public enum LibraryChannelKind: String, Codable, CaseIterable, Sendable {
+    case personal
+    case team
+    case package
+}
+
+public enum LibraryChannelTrustPolicy: String, Codable, CaseIterable, Sendable {
+    case inheritSnippetTrust
+    case reviewRequired
+    case disabledByDefault
+}
+
+public enum LibraryChannelEditRights: String, Codable, CaseIterable, Sendable {
+    case readWrite
+    case readOnly
+}
+
+public enum LibraryChannelUpdatePolicy: String, Codable, CaseIterable, Sendable {
+    case manual
+    case pinned
+    case autoCheck
+}
+
+public struct LibraryChannelOwner: Codable, Equatable, Sendable {
+    public var name: String
+    public var contact: String?
+
+    public init(name: String, contact: String? = nil) {
+        self.name = name
+        self.contact = contact
+    }
+}
+
+public struct LibraryChannel: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var kind: LibraryChannelKind
+    public var source: PackageSource?
+    public var trustPolicy: LibraryChannelTrustPolicy
+    public var editRights: LibraryChannelEditRights
+    public var updatePolicy: LibraryChannelUpdatePolicy
+    public var scopeDefaults: [AppScopeRule]
+    public var owner: LibraryChannelOwner?
+    public var provenanceNote: String?
+    public var isSubscribed: Bool
+    public var subscribedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        kind: LibraryChannelKind,
+        source: PackageSource? = nil,
+        trustPolicy: LibraryChannelTrustPolicy = .reviewRequired,
+        editRights: LibraryChannelEditRights = .readOnly,
+        updatePolicy: LibraryChannelUpdatePolicy = .manual,
+        scopeDefaults: [AppScopeRule] = [],
+        owner: LibraryChannelOwner? = nil,
+        provenanceNote: String? = nil,
+        isSubscribed: Bool = true,
+        subscribedAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.source = source
+        self.trustPolicy = trustPolicy
+        self.editRights = editRights
+        self.updatePolicy = updatePolicy
+        self.scopeDefaults = scopeDefaults
+        self.owner = owner
+        self.provenanceNote = provenanceNote
+        self.isSubscribed = isSubscribed
+        self.subscribedAt = subscribedAt
+    }
+
+    public static let personal = LibraryChannel(
+        id: UUID(uuidString: "00000000-0000-0000-0000-000000000301")!,
+        name: "Personal",
+        kind: .personal,
+        trustPolicy: .inheritSnippetTrust,
+        editRights: .readWrite,
+        updatePolicy: .manual,
+        provenanceNote: "Local snippets owned by this Mac.",
+        subscribedAt: Date(timeIntervalSince1970: 0)
+    )
+}
+
 public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
+    public var channelID: UUID?
     public var name: String
     public var title: String
     public var packageDescription: String
@@ -330,6 +426,7 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: UUID = UUID(),
+        channelID: UUID? = nil,
         name: String,
         title: String? = nil,
         packageDescription: String = "",
@@ -343,6 +440,7 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
         trust: TrustState = .packageReviewRequired
     ) {
         self.id = id
+        self.channelID = channelID
         self.name = name
         self.title = title ?? name
         self.packageDescription = packageDescription
@@ -358,6 +456,7 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id
+        case channelID
         case name
         case title
         case packageDescription
@@ -374,6 +473,7 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.channelID = try container.decodeIfPresent(UUID.self, forKey: .channelID)
         self.name = try container.decode(String.self, forKey: .name)
         self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? name
         self.packageDescription = try container.decodeIfPresent(String.self, forKey: .packageDescription) ?? ""
@@ -396,11 +496,13 @@ public enum PackageSource: Codable, Equatable, Sendable {
 
 public struct PackageProvenance: Codable, Equatable, Sendable {
     public var packageID: UUID?
+    public var channelID: UUID?
     public var packageName: String
     public var sourcePath: String?
 
-    public init(packageID: UUID? = nil, packageName: String, sourcePath: String? = nil) {
+    public init(packageID: UUID? = nil, channelID: UUID? = nil, packageName: String, sourcePath: String? = nil) {
         self.packageID = packageID
+        self.channelID = channelID
         self.packageName = packageName
         self.sourcePath = sourcePath
     }

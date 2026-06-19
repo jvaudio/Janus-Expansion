@@ -13,6 +13,7 @@ struct SnippetDocumentCodecTests {
             title: "Greeting",
             tagIDs: [UUID(uuidString: "00000000-0000-0000-0000-000000000201")!],
             triggers: [SnippetTrigger(kind: .prefix, value: "gm", usesDefaultPrefix: true)],
+            channelID: UUID(uuidString: "00000000-0000-0000-0000-000000000302")!,
             markdown: "Good morning $|$",
             insertionMode: .markdown,
             updatedAt: date

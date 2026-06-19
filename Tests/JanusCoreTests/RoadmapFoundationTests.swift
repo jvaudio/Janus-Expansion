@@ -23,6 +23,7 @@ struct RoadmapFoundationTests {
 
         #expect(manifest.schemaVersion == 1)
         #expect(manifest.settings.defaultPrefix == ":")
+        #expect(manifest.channels == [.personal])
     }
 
     @Test("renders existing markdown through expansion renderer")

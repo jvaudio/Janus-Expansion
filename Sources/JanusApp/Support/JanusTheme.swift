@@ -61,3 +61,53 @@ extension AppearanceMode {
         }
     }
 }
+
+extension LibraryChannelKind {
+    var label: String {
+        switch self {
+        case .personal:
+            return "Personal"
+        case .team:
+            return "Team"
+        case .package:
+            return "Package"
+        }
+    }
+}
+
+extension LibraryChannelTrustPolicy {
+    var label: String {
+        switch self {
+        case .inheritSnippetTrust:
+            return "Inherit snippet trust"
+        case .reviewRequired:
+            return "Review required"
+        case .disabledByDefault:
+            return "Disabled by default"
+        }
+    }
+}
+
+extension LibraryChannelEditRights {
+    var label: String {
+        switch self {
+        case .readWrite:
+            return "Read/write"
+        case .readOnly:
+            return "Read-only"
+        }
+    }
+}
+
+extension LibraryChannelUpdatePolicy {
+    var label: String {
+        switch self {
+        case .manual:
+            return "Manual"
+        case .pinned:
+            return "Pinned"
+        case .autoCheck:
+            return "Auto-check"
+        }
+    }
+}
