@@ -23,7 +23,7 @@ struct SettingsView: View {
             packages
                 .tabItem { Label("Packages", systemImage: "shippingbox") }
         }
-        .frame(width: 620, height: 420)
+        .frame(width: 720, height: 560)
         .padding()
         .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
         .sheet(isPresented: $store.isImportSheetPresented) {
@@ -72,6 +72,12 @@ struct SettingsView: View {
                 ))
                 .textFieldStyle(.roundedBorder)
 
+                TextField("Branch", text: Binding(
+                    get: { store.library.manifest.settings.githubBranch },
+                    set: { store.updateGitHubBranch($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+
                 LabeledContent("Status", value: store.syncStatus)
                 LabeledContent("Indicator") {
                     HStack(spacing: 8) {
@@ -82,18 +88,42 @@ struct SettingsView: View {
                     }
                 }
 
+                HStack {
+                    Button {
+                        store.previewGitHubSync()
+                    } label: {
+                        Label(store.isPreviewingGitHubSync ? "Building Preview" : "Preview Sync", systemImage: "doc.text.magnifyingglass")
+                    }
+                    .disabled(store.isPreviewingGitHubSync)
+
+                    Button {
+                        store.startGitHubSync()
+                    } label: {
+                        Label("Apply Reviewed Sync", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(store.pendingGitHubSyncPreview?.hasBlockingConflicts ?? true)
+                }
+            }
+
+            if let preview = store.pendingGitHubSyncPreview {
+                SyncPreviewSection(preview: preview)
+            }
+
+            Section("Direct Sync") {
                 Button {
                     store.startGitHubSync()
                 } label: {
                     Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
                 }
+                Text("Direct sync is available for recovery and existing workflows. Preview first when remote changes are expected.")
+                    .foregroundStyle(.secondary)
             }
 
             Section("Setup") {
                 Text("1. Create a private GitHub repository for Janus, for example `janus-snippets`.")
                 Text("2. Paste the repository clone URL above. SSH URLs work if your SSH key is already added to GitHub. HTTPS URLs work if Git can use a cached GitHub credential or personal access token.")
                 Text("3. Before syncing from Janus, verify the URL in Terminal with `git ls-remote <repo-url>`. Janus disables interactive Git prompts, so credentials need to be available first.")
-                Text("4. Click Sync Now. Janus stores `library.json` in the repository, pulls remote changes, merges snippets by newest update time, commits, and pushes to `main`.")
+                Text("4. Preview Sync shows uploads, downloads, conflicts, and remote trust changes. Apply Reviewed Sync stores `library.json`, merges snippets by newest update time, commits, and pushes to the selected branch.")
                 Text("Do not put tokens in the remote URL. Use SSH, Git Credential Manager, or the macOS Git credential helper instead.")
                     .foregroundStyle(.secondary)
                 Link("GitHub authentication docs", destination: URL(string: "https://docs.github.com/en/authentication")!)
@@ -212,6 +242,153 @@ struct SettingsView: View {
             }
         }
         .padding()
+    }
+}
+
+private struct SyncPreviewSection: View {
+    var preview: GitHubSyncPreview
+
+    var body: some View {
+        Section("Sync Preview") {
+            LabeledContent("Branch", value: preview.branch)
+            LabeledContent("Local snippets", value: "\(preview.localSnippetCount)")
+            LabeledContent("Remote snippets", value: "\(preview.remoteSnippetCount)")
+            LabeledContent("Uploads", value: "\(preview.uploadCount)")
+            LabeledContent("Downloads", value: "\(preview.downloadCount)")
+            LabeledContent("Conflicts", value: "\(preview.conflictCount)")
+            LabeledContent("Review required", value: "\(preview.reviewRequiredCount)")
+
+            if preview.hasRemoteTrustChanges {
+                Label("Remote action, package, trust, regex, or app-scope changes will remain review-required after sync.", systemImage: "checkmark.shield")
+                    .foregroundStyle(.orange)
+            }
+
+            if preview.hasBlockingConflicts {
+                Label("Conflicting snippets need explicit resolution before reviewed sync can apply.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+            }
+
+            ForEach(preview.warnings, id: \.self) { warning in
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+
+            if preview.changes.isEmpty {
+                ContentUnavailableView("No Changes", systemImage: "checkmark.circle", description: Text("Local and remote libraries already match."))
+            } else {
+                ForEach(preview.changes.filter { $0.kind != .unchanged }) { change in
+                    SyncPreviewChangeRow(change: change)
+                }
+            }
+        }
+    }
+}
+
+private struct SyncPreviewChangeRow: View {
+    var change: GitHubSyncSnippetChange
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Label(kindLabel, systemImage: kindIcon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(kindColor)
+
+                Spacer()
+
+                if change.requiresReview {
+                    Label("Review", systemImage: "checkmark.shield")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            Text(change.title)
+                .font(.headline)
+
+            HStack(spacing: 12) {
+                if let localTitle = change.localTitle {
+                    Text("Local: \(localTitle)")
+                }
+                if let remoteTitle = change.remoteTitle {
+                    Text("Remote: \(remoteTitle)")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            if !triggerSummary.isEmpty {
+                Text(triggerSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if !change.reviewReasons.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(change.reviewReasons, id: \.self) { reason in
+                        Text(reason)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.orange)
+            }
+        }
+        .padding(.vertical, 5)
+    }
+
+    private var kindLabel: String {
+        switch change.kind {
+        case .uploadLocal:
+            return "Upload local"
+        case .downloadRemote:
+            return "Download remote"
+        case .unchanged:
+            return "Unchanged"
+        case .conflict:
+            return "Conflict"
+        }
+    }
+
+    private var kindIcon: String {
+        switch change.kind {
+        case .uploadLocal:
+            return "arrow.up.circle"
+        case .downloadRemote:
+            return "arrow.down.circle"
+        case .unchanged:
+            return "checkmark.circle"
+        case .conflict:
+            return "exclamationmark.triangle"
+        }
+    }
+
+    private var kindColor: Color {
+        switch change.kind {
+        case .uploadLocal:
+            return .blue
+        case .downloadRemote:
+            return .green
+        case .unchanged:
+            return .secondary
+        case .conflict:
+            return .red
+        }
+    }
+
+    private var triggerSummary: String {
+        let local = change.localTriggerSummary.joined(separator: ", ")
+        let remote = change.remoteTriggerSummary.joined(separator: ", ")
+
+        switch (local.isEmpty, remote.isEmpty) {
+        case (true, true):
+            return ""
+        case (false, true):
+            return "Local triggers: \(local)"
+        case (true, false):
+            return "Remote triggers: \(remote)"
+        case (false, false):
+            return "Triggers: \(local == remote ? local : "\(local) -> \(remote)")"
+        }
     }
 }
 

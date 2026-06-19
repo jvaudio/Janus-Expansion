@@ -32,16 +32,35 @@ enum GitHubSyncService {
         return false
     }
 
-    static func sync(library: JanusLibrary, remoteURL: String) async throws -> JanusLibrary {
+    static func preview(library: JanusLibrary, remoteURL: String, branch: String) async throws -> GitHubSyncPreview {
         let remote = try PackageSourcePolicy.normalizedRemoteURL(remoteURL)
+        let branch = try normalizedBranch(branch)
+        let repositoryURL = LibraryPersistence.syncRepositoryURL
+
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        try await ensureRepository(at: repositoryURL, branch: branch)
+        try await configureRemote(remote, at: repositoryURL)
+
+        let remoteLibrary = try await fetchRemoteLibrary(at: repositoryURL, branch: branch) ?? JanusLibrary()
+        return GitHubSyncPlanner.preview(
+            local: syncableCopy(of: library),
+            remote: syncableCopy(of: remoteLibrary),
+            remoteURL: remote,
+            branch: branch
+        )
+    }
+
+    static func sync(library: JanusLibrary, remoteURL: String, branch: String) async throws -> JanusLibrary {
+        let remote = try PackageSourcePolicy.normalizedRemoteURL(remoteURL)
+        let branch = try normalizedBranch(branch)
 
         let repositoryURL = LibraryPersistence.syncRepositoryURL
         try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
 
-        try await ensureRepository(at: repositoryURL)
+        try await ensureRepository(at: repositoryURL, branch: branch)
         try await configureRemote(remote, at: repositoryURL)
         try await configureIdentity(at: repositoryURL)
-        try await pullRemoteIfAvailable(at: repositoryURL)
+        try await pullRemoteIfAvailable(at: repositoryURL, branch: branch)
 
         let syncFileURL = repositoryURL.appendingPathComponent("library.json")
         let mergedLibrary: JanusLibrary
@@ -60,7 +79,7 @@ enum GitHubSyncService {
         if !status.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             try await runGit(["commit", "-m", "Sync Janus library"], in: repositoryURL)
         }
-        try await runGit(["push", "-u", "origin", "main"], in: repositoryURL)
+        try await runGit(["push", "-u", "origin", branch], in: repositoryURL)
 
         return mergedLibrary
     }
@@ -71,12 +90,12 @@ enum GitHubSyncService {
         return copy
     }
 
-    private static func ensureRepository(at repositoryURL: URL) async throws {
+    private static func ensureRepository(at repositoryURL: URL, branch: String) async throws {
         let gitDirectory = repositoryURL.appendingPathComponent(".git", isDirectory: true)
         if !FileManager.default.fileExists(atPath: gitDirectory.path) {
             try await runGit(["init"], in: repositoryURL)
         }
-        try await runGit(["checkout", "-B", "main"], in: repositoryURL)
+        try await runGit(["checkout", "-B", branch], in: repositoryURL)
     }
 
     private static func configureRemote(_ remoteURL: String, at repositoryURL: URL) async throws {
@@ -93,17 +112,52 @@ enum GitHubSyncService {
         try await runGit(["config", "user.email", "janus@local.invalid"], in: repositoryURL)
     }
 
-    private static func pullRemoteIfAvailable(at repositoryURL: URL) async throws {
-        let main = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", "main"], in: repositoryURL, allowFailure: true)
-        if main.exitCode == 0 {
-            try await runGit(["pull", "--rebase", "--autostash", "origin", "main"], in: repositoryURL)
-            return
+    private static func pullRemoteIfAvailable(at repositoryURL: URL, branch: String) async throws {
+        let remoteBranch = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", branch], in: repositoryURL, allowFailure: true)
+        if remoteBranch.exitCode == 0 {
+            try await runGit(["pull", "--rebase", "--autostash", "origin", branch], in: repositoryURL)
+        }
+    }
+
+    private static func fetchRemoteLibrary(at repositoryURL: URL, branch: String) async throws -> JanusLibrary? {
+        let remoteBranch = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", branch], in: repositoryURL, allowFailure: true)
+        guard remoteBranch.exitCode == 0 else {
+            return nil
         }
 
-        let master = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", "master"], in: repositoryURL, allowFailure: true)
-        if master.exitCode == 0 {
-            try await runGit(["pull", "--rebase", "--autostash", "origin", "master"], in: repositoryURL)
+        try await runGit(["fetch", "--quiet", "origin", branch], in: repositoryURL)
+        let libraryJSON = try await runGit(["show", "FETCH_HEAD:library.json"], in: repositoryURL, allowFailure: true)
+        guard libraryJSON.exitCode == 0,
+              let data = libraryJSON.standardOutput.data(using: .utf8)
+        else {
+            return nil
         }
+
+        return try JSONDecoder().decode(JanusLibrary.self, from: data)
+    }
+
+    private static func normalizedBranch(_ value: String) throws -> String {
+        let branch = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !branch.isEmpty,
+              !branch.hasPrefix("-"),
+              !branch.hasSuffix("/"),
+              !branch.hasSuffix("."),
+              !branch.contains(".."),
+              !branch.contains("@{"),
+              !branch.contains("\\"),
+              !branch.contains(" "),
+              !branch.contains("~"),
+              !branch.contains("^"),
+              !branch.contains(":"),
+              !branch.contains("?"),
+              !branch.contains("*"),
+              !branch.contains("["),
+              !branch.hasSuffix(".lock")
+        else {
+            throw GitHubSyncError.invalidBranch
+        }
+
+        return branch
     }
 
     private static func writeReadmeIfNeeded(at repositoryURL: URL) throws {
@@ -160,6 +214,7 @@ private struct CommandResult: Sendable {
 
 enum GitHubSyncError: LocalizedError {
     case missingRemote
+    case invalidBranch
     case gitFailed(String, String)
     case packageSourcePolicy(PackageSourcePolicyError)
 
@@ -167,6 +222,8 @@ enum GitHubSyncError: LocalizedError {
         switch self {
         case .missingRemote:
             return "Enter a GitHub repository URL before syncing."
+        case .invalidBranch:
+            return "Enter a valid Git branch name before syncing."
         case let .packageSourcePolicy(error):
             return error.localizedDescription
         case let .gitFailed(command, details):

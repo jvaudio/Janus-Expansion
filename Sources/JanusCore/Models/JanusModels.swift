@@ -79,6 +79,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var defaultPrefix: String
     public var expansionEnabled: Bool
     public var githubRemote: String?
+    public var githubBranch: String
     public var richPasteEnabled: Bool
     public var packageActionsRequireTrust: Bool
     public var appearanceMode: AppearanceMode
@@ -91,6 +92,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         defaultPrefix: String = ":",
         expansionEnabled: Bool = true,
         githubRemote: String? = nil,
+        githubBranch: String = "main",
         richPasteEnabled: Bool = true,
         packageActionsRequireTrust: Bool = true,
         appearanceMode: AppearanceMode = .system,
@@ -102,6 +104,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.defaultPrefix = defaultPrefix
         self.expansionEnabled = expansionEnabled
         self.githubRemote = githubRemote
+        self.githubBranch = githubBranch
         self.richPasteEnabled = richPasteEnabled
         self.packageActionsRequireTrust = packageActionsRequireTrust
         self.appearanceMode = appearanceMode
@@ -117,6 +120,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case defaultPrefix
         case expansionEnabled
         case githubRemote
+        case githubBranch
         case richPasteEnabled
         case packageActionsRequireTrust
         case appearanceMode
@@ -131,6 +135,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.defaultPrefix = try container.decodeIfPresent(String.self, forKey: .defaultPrefix) ?? ":"
         self.expansionEnabled = try container.decodeIfPresent(Bool.self, forKey: .expansionEnabled) ?? true
         self.githubRemote = try container.decodeIfPresent(String.self, forKey: .githubRemote)
+        self.githubBranch = try container.decodeIfPresent(String.self, forKey: .githubBranch) ?? "main"
         self.richPasteEnabled = try container.decodeIfPresent(Bool.self, forKey: .richPasteEnabled) ?? true
         self.packageActionsRequireTrust = try container.decodeIfPresent(Bool.self, forKey: .packageActionsRequireTrust) ?? true
         self.appearanceMode = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system

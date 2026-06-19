@@ -75,6 +75,36 @@ struct SecurityHardeningTests {
         #expect(merged.snippets.first?.trust == .trusted)
     }
 
+    @Test("remote trust changes require review")
+    func remoteTrustDeltasRequireReview() {
+        let id = UUID()
+        let local = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Local Text",
+                triggers: [SnippetTrigger(kind: .prefix, value: "txt", usesDefaultPrefix: true)],
+                markdown: "local",
+                trust: .untrusted,
+                updatedAt: Date(timeIntervalSince1970: 10)
+            )
+        ])
+        let remote = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Remote Text",
+                triggers: [SnippetTrigger(kind: .prefix, value: "txt", usesDefaultPrefix: true)],
+                markdown: "remote",
+                trust: .trusted,
+                updatedAt: Date(timeIntervalSince1970: 20)
+            )
+        ])
+
+        let merged = LibraryTrustSanitizer.merge(local: local, remote: remote, remoteURL: "https://example.com/repo.git")
+
+        #expect(merged.snippets.first?.title == "Remote Text")
+        #expect(merged.snippets.first?.trust == .packageReviewRequired)
+    }
+
     @Test("package source policy allows HTTPS and SSH but rejects local transports")
     func validatesPackageRemoteURLs() throws {
         #expect(try PackageSourcePolicy.normalizedRemoteURL(" https://github.com/org/repo.git ") == "https://github.com/org/repo.git")

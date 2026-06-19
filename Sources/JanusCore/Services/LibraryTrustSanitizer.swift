@@ -34,6 +34,12 @@ public enum LibraryTrustSanitizer {
     }
 
     private static func sanitizedRemoteSnippet(_ remote: Snippet, matchingLocal local: Snippet?) -> Snippet {
+        if let local, local.trust != remote.trust {
+            var sanitized = remote
+            sanitized.trust = .packageReviewRequired
+            return sanitized
+        }
+
         guard requiresTrustBoundary(remote) else {
             return remote
         }

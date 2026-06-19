@@ -51,6 +51,7 @@ struct SnippetDocumentCodecTests {
         #expect(settings.usageTrackingEnabled)
         #expect(settings.snippetSuggestionsEnabled)
         #expect(settings.dismissedSuggestionIDs.isEmpty)
+        #expect(settings.githubBranch == "main")
     }
 
     @Test("decodes old libraries without usage metrics")

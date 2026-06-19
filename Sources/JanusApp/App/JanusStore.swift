@@ -28,6 +28,8 @@ final class JanusStore: ObservableObject {
     @Published var pendingImportResult: EspansoImportResult?
     @Published var pendingImportSourceLabel = ""
     @Published var pendingPackageUpdateDiff: PackageUpdateDiff?
+    @Published var pendingGitHubSyncPreview: GitHubSyncPreview?
+    @Published var isPreviewingGitHubSync = false
     @Published var expansionStatus = "Expansion monitor is idle"
     @Published var syncState: GitHubSyncState = .notConfigured
     @Published var isDiagnosticsPresented = false
@@ -217,6 +219,13 @@ final class JanusStore: ObservableObject {
         library.manifest.settings.githubRemote = remote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? nil
             : remote.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingGitHubSyncPreview = nil
+    }
+
+    func updateGitHubBranch(_ branch: String) {
+        let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
+        library.manifest.settings.githubBranch = trimmed.isEmpty ? "main" : trimmed
+        pendingGitHubSyncPreview = nil
     }
 
     func updateAppearanceMode(_ mode: AppearanceMode) {
@@ -234,23 +243,53 @@ final class JanusStore: ObservableObject {
 
     func startGitHubSync() {
         let remoteURL = library.manifest.settings.githubRemote ?? ""
+        let branch = library.manifest.settings.githubBranch
         let localLibrary = library
         syncStatus = "Syncing..."
         syncState = .syncing
 
-        Task { [weak self, localLibrary, remoteURL] in
+        Task { [weak self, localLibrary, remoteURL, branch] in
             do {
-                let syncedLibrary = try await GitHubSyncService.sync(library: localLibrary, remoteURL: remoteURL)
+                let syncedLibrary = try await GitHubSyncService.sync(library: localLibrary, remoteURL: remoteURL, branch: branch)
                 await MainActor.run {
                     guard let self else { return }
                     self.isApplyingSyncedLibrary = true
                     self.library = syncedLibrary
                     self.isApplyingSyncedLibrary = false
+                    self.pendingGitHubSyncPreview = nil
                     self.syncStatus = "Synced with GitHub"
                     self.syncState = .synced
                 }
             } catch {
                 await MainActor.run {
+                    self?.syncStatus = error.localizedDescription
+                    self?.syncState = .error(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func previewGitHubSync() {
+        let remoteURL = library.manifest.settings.githubRemote ?? ""
+        let branch = library.manifest.settings.githubBranch
+        let localLibrary = library
+        isPreviewingGitHubSync = true
+        syncStatus = "Building sync preview..."
+        syncState = .checking
+
+        Task { [weak self, localLibrary, remoteURL, branch] in
+            do {
+                let preview = try await GitHubSyncService.preview(library: localLibrary, remoteURL: remoteURL, branch: branch)
+                await MainActor.run {
+                    self?.pendingGitHubSyncPreview = preview
+                    self?.isPreviewingGitHubSync = false
+                    self?.syncStatus = preview.hasBlockingConflicts ? "Resolve sync conflicts before applying" : "Sync preview ready"
+                    self?.syncState = preview.hasBlockingConflicts ? .error("Resolve sync conflicts before applying") : .unsynced
+                }
+            } catch {
+                await MainActor.run {
+                    self?.pendingGitHubSyncPreview = nil
+                    self?.isPreviewingGitHubSync = false
                     self?.syncStatus = error.localizedDescription
                     self?.syncState = .error(error.localizedDescription)
                 }
