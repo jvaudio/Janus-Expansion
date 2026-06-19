@@ -17,7 +17,7 @@ struct QuickInsertView: View {
                 }
             }
 
-            TextField("Search snippets, triggers, tags, packages...", text: $store.quickInsertSearch)
+            TextField("Search snippets, triggers, tags, folders, packages...", text: $store.quickInsertSearch)
                 .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
 
@@ -63,6 +63,11 @@ private struct QuickInsertRow: View {
                     .lineLimit(2)
 
                 HStack(spacing: 6) {
+                    Label(insertionModeLabel, systemImage: insertionModeIcon)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
                     ForEach(snippet.triggers.prefix(3)) { trigger in
                         Text(CompiledSnippetMatcher.effectiveTrigger(
                             trigger,
@@ -74,10 +79,26 @@ private struct QuickInsertRow: View {
                         .background(Color.accentColor.opacity(0.14), in: Capsule())
                     }
 
+                    if let folderName {
+                        Label(folderName, systemImage: "folder")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
                     if let package = snippet.packageProvenance?.packageName {
                         Label(package, systemImage: "shippingbox")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    if let provenanceLabel {
+                        Label(provenanceLabel, systemImage: "link")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
 
                     if !snippet.appScopes.isEmpty {
@@ -108,6 +129,60 @@ private struct QuickInsertRow: View {
             defaultPrefix: store.library.manifest.settings.defaultPrefix
         ).text
             .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    private var folderName: String? {
+        guard let folderID = snippet.folderID else { return nil }
+        return store.library.manifest.folders.first { $0.id == folderID }?.name
+    }
+
+    private var provenanceLabel: String? {
+        if let sourcePath = snippet.packageProvenance?.sourcePath, !sourcePath.isEmpty {
+            return sourcePath
+        }
+
+        guard let packageID = snippet.packageProvenance?.packageID,
+              let package = store.library.manifest.packages.first(where: { $0.id == packageID })
+        else { return nil }
+
+        return sourceLabel(package.source)
+    }
+
+    private var insertionModeLabel: String {
+        switch snippet.insertionMode {
+        case .plainText:
+            return "Plain"
+        case .markdown:
+            return "Markdown"
+        case .richText:
+            return "Rich"
+        case .action:
+            return "Action"
+        }
+    }
+
+    private var insertionModeIcon: String {
+        switch snippet.insertionMode {
+        case .plainText:
+            return "text.alignleft"
+        case .markdown:
+            return "text.badge.checkmark"
+        case .richText:
+            return "doc.richtext"
+        case .action:
+            return "play.square"
+        }
+    }
+
+    private func sourceLabel(_ source: PackageSource) -> String {
+        switch source {
+        case .espansoHub(let name):
+            return "Hub: \(name)"
+        case .git(let url):
+            return "Git: \(url)"
+        case .local(let path):
+            return path
+        }
     }
 
     private func appScopeLabel(_ evaluation: AppScopeEvaluation) -> String {

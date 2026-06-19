@@ -126,33 +126,7 @@ final class JanusStore: ObservableObject {
     }
 
     var quickInsertResults: [Snippet] {
-        let query = quickInsertSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let snippets = library.snippets.filter { snippet in
-            guard snippet.trust == .trusted, snippet.insertionMode != .action else {
-                return query.isEmpty
-            }
-
-            guard !query.isEmpty else { return true }
-            return snippet.title.localizedCaseInsensitiveContains(query)
-                || snippet.markdown.localizedCaseInsensitiveContains(query)
-                || snippet.triggers.contains { trigger in
-                    CompiledSnippetMatcher.effectiveTrigger(
-                        trigger,
-                        defaultPrefix: library.manifest.settings.defaultPrefix
-                    ).localizedCaseInsensitiveContains(query)
-                }
-                || snippet.packageProvenance?.packageName.localizedCaseInsensitiveContains(query) == true
-                || snippet.tagIDs.contains { tagID in
-                    library.manifest.tags.first(where: { $0.id == tagID })?.name.localizedCaseInsensitiveContains(query) == true
-                }
-        }
-
-        return snippets.sorted {
-            if $0.trust == $1.trust {
-                return $0.updatedAt > $1.updatedAt
-            }
-            return $0.trust == .trusted
-        }
+        SnippetSearchService.search(library: library, query: quickInsertSearch)
     }
 
     var conflictReport: ConflictReport {
