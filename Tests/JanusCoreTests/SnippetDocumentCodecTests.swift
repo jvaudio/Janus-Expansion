@@ -53,6 +53,7 @@ struct SnippetDocumentCodecTests {
         #expect(settings.snippetSuggestionsEnabled)
         #expect(settings.dismissedSuggestionIDs.isEmpty)
         #expect(settings.githubBranch == "main")
+        #expect(!settings.aiAssistance.isEnabled)
     }
 
     @Test("decodes old libraries without usage metrics")
@@ -77,6 +78,7 @@ struct SnippetDocumentCodecTests {
 
         #expect(library.usageMetrics.isEmpty)
         #expect(library.manifest.settings.usageTrackingEnabled)
+        #expect(library.manifest.aiDrafts.isEmpty)
     }
 
     @Test("decodes old actions without key macro fields")

@@ -25,6 +25,7 @@ struct RoadmapFoundationTests {
         #expect(manifest.settings.defaultPrefix == ":")
         #expect(manifest.channels == [.personal])
         #expect(manifest.reviewRecords.isEmpty)
+        #expect(manifest.aiDrafts.isEmpty)
     }
 
     @Test("renders existing markdown through expansion renderer")

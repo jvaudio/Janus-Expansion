@@ -39,6 +39,11 @@ struct JanusApp: App {
                 }
                 .keyboardShortcut("t", modifiers: [.option])
 
+                Button("AI Drafting") {
+                    store.showAIDrafting()
+                }
+                .keyboardShortcut("a", modifiers: [.option])
+
                 Button(store.library.manifest.settings.expansionEnabled ? "Pause Expansion" : "Resume Expansion") {
                     store.toggleExpansion()
                 }
@@ -62,6 +67,11 @@ struct JanusApp: App {
 
             Button("Transform Selection") {
                 store.showSelectionTransform()
+                NSApp.activate(ignoringOtherApps: true)
+            }
+
+            Button("AI Drafting") {
+                store.showAIDrafting()
                 NSApp.activate(ignoringOtherApps: true)
             }
 

@@ -38,6 +38,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var appRules: [AppRule]
     public var channels: [LibraryChannel]
     public var reviewRecords: [SnippetReviewRecord]
+    public var aiDrafts: [AIDraftRecord]
 
     public init(
         schemaVersion: Int = 1,
@@ -47,7 +48,8 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         packages: [PackageRecord] = [],
         appRules: [AppRule] = [],
         channels: [LibraryChannel] = [.personal],
-        reviewRecords: [SnippetReviewRecord] = []
+        reviewRecords: [SnippetReviewRecord] = [],
+        aiDrafts: [AIDraftRecord] = []
     ) {
         self.schemaVersion = schemaVersion
         self.settings = settings
@@ -57,6 +59,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.appRules = appRules
         self.channels = channels
         self.reviewRecords = reviewRecords
+        self.aiDrafts = aiDrafts
     }
 
     public static let `default` = LibraryManifest()
@@ -70,6 +73,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         case appRules
         case channels
         case reviewRecords
+        case aiDrafts
     }
 
     public init(from decoder: Decoder) throws {
@@ -82,6 +86,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.appRules = try container.decodeIfPresent([AppRule].self, forKey: .appRules) ?? []
         self.channels = try container.decodeIfPresent([LibraryChannel].self, forKey: .channels) ?? [.personal]
         self.reviewRecords = try container.decodeIfPresent([SnippetReviewRecord].self, forKey: .reviewRecords) ?? []
+        self.aiDrafts = try container.decodeIfPresent([AIDraftRecord].self, forKey: .aiDrafts) ?? []
     }
 }
 
@@ -97,6 +102,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var usageTrackingEnabled: Bool
     public var snippetSuggestionsEnabled: Bool
     public var dismissedSuggestionIDs: [String]
+    public var aiAssistance: AIAssistanceSettings
 
     public init(
         defaultPrefix: String = ":",
@@ -109,7 +115,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         accentColorHex: String = "#7C6DFF",
         usageTrackingEnabled: Bool = true,
         snippetSuggestionsEnabled: Bool = true,
-        dismissedSuggestionIDs: [String] = []
+        dismissedSuggestionIDs: [String] = [],
+        aiAssistance: AIAssistanceSettings = .disabled
     ) {
         self.defaultPrefix = defaultPrefix
         self.expansionEnabled = expansionEnabled
@@ -122,6 +129,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.usageTrackingEnabled = usageTrackingEnabled
         self.snippetSuggestionsEnabled = snippetSuggestionsEnabled
         self.dismissedSuggestionIDs = dismissedSuggestionIDs
+        self.aiAssistance = aiAssistance
     }
 
     public static let `default` = JanusSettings()
@@ -138,6 +146,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case usageTrackingEnabled
         case snippetSuggestionsEnabled
         case dismissedSuggestionIDs
+        case aiAssistance
     }
 
     public init(from decoder: Decoder) throws {
@@ -153,6 +162,40 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.usageTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .usageTrackingEnabled) ?? true
         self.snippetSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .snippetSuggestionsEnabled) ?? true
         self.dismissedSuggestionIDs = try container.decodeIfPresent([String].self, forKey: .dismissedSuggestionIDs) ?? []
+        self.aiAssistance = try container.decodeIfPresent(AIAssistanceSettings.self, forKey: .aiAssistance) ?? .disabled
+    }
+}
+
+public struct AIAssistanceSettings: Codable, Equatable, Sendable {
+    public var isEnabled: Bool
+    public var providerName: String
+    public var modelName: String
+    public var endpointDescription: String
+    public var apiKeyReference: String?
+
+    public init(
+        isEnabled: Bool = false,
+        providerName: String = "",
+        modelName: String = "",
+        endpointDescription: String = "",
+        apiKeyReference: String? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.providerName = providerName
+        self.modelName = modelName
+        self.endpointDescription = endpointDescription
+        self.apiKeyReference = apiKeyReference
+    }
+
+    public static let disabled = AIAssistanceSettings()
+}
+
+public extension AIAssistanceSettings {
+    var isConfigured: Bool {
+        isEnabled
+            && !providerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && apiKeyReference?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
 }
 
@@ -484,6 +527,67 @@ public struct SnippetReviewRecord: Codable, Equatable, Identifiable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.resolvedAt = resolvedAt
+    }
+}
+
+public enum AIDraftKind: String, Codable, CaseIterable, Sendable {
+    case snippetDraft
+    case rewriteSelection
+    case summarizeSelection
+    case variants
+    case triggerSuggestions
+}
+
+public enum AIDraftStatus: String, Codable, CaseIterable, Sendable {
+    case reviewRequired
+    case saved
+    case inserted
+    case dismissed
+}
+
+public struct AIDraftRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var kind: AIDraftKind
+    public var status: AIDraftStatus
+    public var sourceSnippetID: UUID?
+    public var prompt: String
+    public var inputPreview: String
+    public var generatedTitle: String
+    public var generatedMarkdown: String
+    public var suggestedTriggers: [String]
+    public var providerName: String
+    public var modelName: String
+    public var createdAt: Date
+    public var reviewedAt: Date?
+
+    public init(
+        id: UUID = UUID(),
+        kind: AIDraftKind,
+        status: AIDraftStatus = .reviewRequired,
+        sourceSnippetID: UUID? = nil,
+        prompt: String,
+        inputPreview: String = "",
+        generatedTitle: String,
+        generatedMarkdown: String,
+        suggestedTriggers: [String] = [],
+        providerName: String,
+        modelName: String,
+        createdAt: Date = Date(),
+        reviewedAt: Date? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.status = status
+        self.sourceSnippetID = sourceSnippetID
+        self.prompt = prompt
+        self.inputPreview = inputPreview
+        self.generatedTitle = generatedTitle
+        self.generatedMarkdown = generatedMarkdown
+        self.suggestedTriggers = suggestedTriggers
+        self.providerName = providerName
+        self.modelName = modelName
+        self.createdAt = createdAt
+        self.reviewedAt = reviewedAt
     }
 }
 

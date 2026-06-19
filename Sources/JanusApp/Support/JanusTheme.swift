@@ -152,3 +152,35 @@ extension SnippetReviewStatus {
         }
     }
 }
+
+extension AIDraftKind {
+    var label: String {
+        switch self {
+        case .snippetDraft:
+            return "Snippet"
+        case .rewriteSelection:
+            return "Rewrite"
+        case .summarizeSelection:
+            return "Summary"
+        case .variants:
+            return "Variants"
+        case .triggerSuggestions:
+            return "Triggers"
+        }
+    }
+}
+
+extension AIDraftStatus {
+    var label: String {
+        switch self {
+        case .reviewRequired:
+            return "Review"
+        case .saved:
+            return "Saved"
+        case .inserted:
+            return "Inserted"
+        case .dismissed:
+            return "Dismissed"
+        }
+    }
+}

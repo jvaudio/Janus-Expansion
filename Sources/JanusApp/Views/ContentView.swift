@@ -75,6 +75,10 @@ struct ContentView: View {
             SelectionTransformView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.isAIDraftingPresented) {
+            AIDraftingView()
+                .environmentObject(store)
+        }
         .sheet(isPresented: Binding(
             get: { store.isExpansionFormPresented },
             set: { isPresented in
@@ -162,6 +166,15 @@ private struct JanusTopToolbar: View {
             }
             .buttonStyle(JanusToolbarButtonStyle(theme: theme))
             .help("Transform Selection")
+
+            Button {
+                store.showAIDrafting()
+            } label: {
+                Image(systemName: "sparkles")
+                    .frame(width: 18)
+            }
+            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
+            .help("AI Drafting")
 
             Button {
                 store.showDiagnostics()

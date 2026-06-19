@@ -39,9 +39,14 @@ final class JanusStore: ObservableObject {
     @Published var isSnippetTestPresented = false
     @Published var isExpansionFormPresented = false
     @Published var isSelectionTransformPresented = false
+    @Published var isAIDraftingPresented = false
     @Published var quickInsertSearch = ""
     @Published var selectionTransformSourceText = ""
     @Published var selectionTransformStatus = "No selection captured"
+    @Published var aiDraftPrompt = ""
+    @Published var aiDraftInput = ""
+    @Published var aiDraftKind: AIDraftKind = .snippetDraft
+    @Published var aiDraftStatus = "AI assistance is off"
 
     let expansionService = ExpansionService()
     private var persistenceEnabled = false
@@ -171,6 +176,12 @@ final class JanusStore: ObservableObject {
 
     var pendingReviewRecords: [SnippetReviewRecord] {
         SnippetReviewService.pendingRecords(in: library)
+    }
+
+    var pendingAIDrafts: [AIDraftRecord] {
+        library.manifest.aiDrafts
+            .filter { $0.status == .reviewRequired }
+            .sorted { $0.createdAt > $1.createdAt }
     }
 
     var activeTriggerSummary: String {
@@ -716,6 +727,84 @@ final class JanusStore: ObservableObject {
             self.isSelectionTransformPresented = true
             self.syncExpansionServiceStatus()
         }
+    }
+
+    func showAIDrafting() {
+        aiDraftStatus = library.manifest.settings.aiAssistance.isEnabled
+            ? "Review AI output before saving or inserting"
+            : "AI assistance is off"
+        if let snippet = selectedSnippet {
+            aiDraftInput = snippet.markdown
+        }
+        isAIDraftingPresented = true
+    }
+
+    func setAIAssistanceEnabled(_ enabled: Bool) {
+        library.manifest.settings.aiAssistance.isEnabled = enabled
+        aiDraftStatus = enabled ? "AI assistance requires provider setup" : "AI assistance is off"
+    }
+
+    func updateAIProviderName(_ value: String) {
+        library.manifest.settings.aiAssistance.providerName = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func updateAIModelName(_ value: String) {
+        library.manifest.settings.aiAssistance.modelName = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func updateAIEndpointDescription(_ value: String) {
+        library.manifest.settings.aiAssistance.endpointDescription = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func updateAIKeyReference(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        library.manifest.settings.aiAssistance.apiKeyReference = trimmed.isEmpty ? nil : trimmed
+    }
+
+    func createAIDraft() {
+        let request = AIDraftRequest(
+            kind: aiDraftKind,
+            prompt: aiDraftPrompt,
+            inputText: aiDraftInput,
+            sourceSnippetID: selectedSnippetID,
+            defaultPrefix: library.manifest.settings.defaultPrefix
+        )
+
+        switch AIAssistanceService.createDraft(request: request, settings: library.manifest.settings.aiAssistance) {
+        case let .ready(draft):
+            library.manifest.aiDrafts.insert(draft, at: 0)
+            aiDraftStatus = "Draft ready for review"
+        case let .blocked(message):
+            aiDraftStatus = message
+        }
+    }
+
+    func dismissAIDraft(_ draftID: UUID) {
+        updateAIDraft(draftID, status: .dismissed)
+    }
+
+    func saveAIDraftAsSnippet(_ draftID: UUID) {
+        guard let draft = library.manifest.aiDrafts.first(where: { $0.id == draftID }) else { return }
+        let snippet = AIAssistanceService.snippet(from: draft, defaultPrefix: library.manifest.settings.defaultPrefix)
+        library.snippets.insert(snippet, at: 0)
+        selectedSnippetID = snippet.id
+        updateAIDraft(draftID, status: .saved)
+        aiDraftStatus = "Saved AI draft as snippet"
+        expansionService.reconfigure()
+    }
+
+    func insertAIDraft(_ draftID: UUID) {
+        guard let draft = library.manifest.aiDrafts.first(where: { $0.id == draftID }) else { return }
+        let snippet = AIAssistanceService.snippet(from: draft, defaultPrefix: library.manifest.settings.defaultPrefix)
+        expansionService.insertSnippet(snippet, prefersRichPaste: library.manifest.settings.richPasteEnabled)
+        updateAIDraft(draftID, status: .inserted)
+        aiDraftStatus = "Inserted reviewed AI draft"
+        syncExpansionServiceStatus()
+    }
+
+    private func updateAIDraft(_ draftID: UUID, status: AIDraftStatus) {
+        guard let index = library.manifest.aiDrafts.firstIndex(where: { $0.id == draftID }) else { return }
+        library.manifest.aiDrafts[index] = AIAssistanceService.mark(library.manifest.aiDrafts[index], status: status)
     }
 
     func insertQuickSnippet(_ snippet: Snippet) {

@@ -23,6 +23,9 @@ struct SettingsView: View {
             channels
                 .tabItem { Label("Channels", systemImage: "person.2") }
 
+            ai
+                .tabItem { Label("AI", systemImage: "sparkles") }
+
             packages
                 .tabItem { Label("Packages", systemImage: "shippingbox") }
         }
@@ -262,6 +265,50 @@ struct SettingsView: View {
 
             ForEach(store.channelSummaries) { summary in
                 ChannelSettingsRow(summary: summary)
+            }
+        }
+        .padding()
+    }
+
+    private var ai: some View {
+        Form {
+            Section("AI Assistance") {
+                Toggle("Enable AI-assisted drafting", isOn: Binding(
+                    get: { store.library.manifest.settings.aiAssistance.isEnabled },
+                    set: { store.setAIAssistanceEnabled($0) }
+                ))
+
+                TextField("Provider", text: Binding(
+                    get: { store.library.manifest.settings.aiAssistance.providerName },
+                    set: { store.updateAIProviderName($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+
+                TextField("Model", text: Binding(
+                    get: { store.library.manifest.settings.aiAssistance.modelName },
+                    set: { store.updateAIModelName($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+
+                TextField("Endpoint description", text: Binding(
+                    get: { store.library.manifest.settings.aiAssistance.endpointDescription },
+                    set: { store.updateAIEndpointDescription($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+
+                TextField("Keychain or environment reference", text: Binding(
+                    get: { store.library.manifest.settings.aiAssistance.apiKeyReference ?? "" },
+                    set: { store.updateAIKeyReference($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+
+                LabeledContent("Status", value: store.library.manifest.settings.aiAssistance.isConfigured ? "Configured" : "Incomplete")
+            }
+
+            Section("Review Boundary") {
+                Text("AI drafts are user-invoked, stored separately from snippets, and require review before saving or inserting.")
+                Text("Deterministic expansion, template rendering, and trigger matching do not depend on AI.")
+                    .foregroundStyle(.secondary)
             }
         }
         .padding()
