@@ -102,12 +102,10 @@ struct InspectorView: View {
 
                 if let action = snippet.action {
                     InspectorSection("Action Source", theme: theme) {
+                        ActionReviewCard(snippet: snippet, action: action, theme: theme)
                         Text(action.source)
                             .font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
-                        Text("Actions remain disabled until trusted. Execution should run in the constrained action service.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -115,6 +113,71 @@ struct InspectorView: View {
             .padding(.vertical, 18)
         }
         .background(theme.pane)
+    }
+}
+
+private struct ActionReviewCard: View {
+    var snippet: Snippet
+    var action: ActionDefinition
+    var theme: JanusTheme
+
+    var body: some View {
+        let summary = ActionExecutionService.reviewSummary(for: snippet)
+
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label(action.kind.rawValue, systemImage: "bolt.shield")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text(summary.validation.status.rawValue)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(statusColor(summary.validation.status))
+            }
+
+            if summary.requestedCapabilities.isEmpty {
+                Text("No elevated capabilities requested.")
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedText)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(summary.requestedCapabilities, id: \.self) { capability in
+                        Text(capability.rawValue)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.orange.opacity(0.16), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            Text(summary.validation.message)
+                .font(.caption)
+                .foregroundStyle(theme.mutedText)
+
+            if summary.isImported {
+                Text("Imported actions stay review-required until explicitly trusted.")
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedText)
+            }
+        }
+        .padding(10)
+        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(theme.border, lineWidth: 1)
+        }
+    }
+
+    private func statusColor(_ status: ActionExecutionStatus) -> Color {
+        switch status {
+        case .succeeded:
+            return .green
+        case .denied:
+            return .orange
+        case .failed, .timedOut:
+            return .red
+        }
     }
 }
 

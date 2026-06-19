@@ -22,11 +22,17 @@ public enum ActionExecutionService {
             return ActionExecutionResult(status: .failed, message: "Snippet is not an action.")
         }
 
-        guard request.snippet.trust == .trusted else {
+        if request.policy.requiresTrustedSnippet, request.snippet.trust != .trusted {
             return ActionExecutionResult(status: .denied, message: "Action requires explicit trust before execution.")
         }
 
-        let requested = request.snippet.action?.requestedCapabilities ?? []
+        if request.policy.requiresTrustedPackage,
+           request.snippet.packageProvenance != nil,
+           request.snippet.trust != .trusted {
+            return ActionExecutionResult(status: .denied, message: "Imported action requires explicit package trust before execution.")
+        }
+
+        let requested = requestedCapabilities(for: request.snippet)
         let deniedCapabilities = requested.filter { !request.policy.allowedCapabilities.contains($0) }
         guard deniedCapabilities.isEmpty else {
             let names = deniedCapabilities.map(\.rawValue).sorted().joined(separator: ", ")
@@ -40,5 +46,87 @@ public enum ActionExecutionService {
         }
 
         return ActionExecutionResult(status: .succeeded, message: "Action is trusted and ready for constrained execution.")
+    }
+
+    public static func reviewSummary(for snippet: Snippet, policy: ActionExecutionPolicy = ActionExecutionPolicy()) -> ActionReviewSummary {
+        let capabilities = requestedCapabilities(for: snippet)
+        let validation = validate(ActionExecutionRequest(snippet: snippet, policy: policy))
+        return ActionReviewSummary(
+            snippetID: snippet.id,
+            actionKind: snippet.action?.kind,
+            requestedCapabilities: capabilities,
+            validation: validation,
+            isImported: snippet.packageProvenance != nil
+        )
+    }
+
+    public static func requestedCapabilities(for snippet: Snippet) -> [ActionCapability] {
+        guard let action = snippet.action else { return [] }
+        if !action.requestedCapabilities.isEmpty {
+            return stable(action.requestedCapabilities)
+        }
+        return inferredCapabilities(for: action)
+    }
+
+    public static func inferredCapabilities(for action: ActionDefinition) -> [ActionCapability] {
+        var capabilities: [ActionCapability] = []
+
+        switch action.kind {
+        case .shell:
+            capabilities.append(.shell)
+        case .script:
+            capabilities.append(.appleScript)
+        case .javaScript:
+            capabilities.append(.javaScript)
+        case .keyMacro:
+            capabilities.append(.keyEvents)
+        case .form, .variable:
+            break
+        }
+
+        let source = action.source.lowercased()
+        if source.contains("clipboard") || source.contains("pasteboard") {
+            capabilities.append(.clipboardRead)
+        }
+        if source.contains("selection") || source.contains("selected_text") {
+            capabilities.append(.selectionRead)
+        }
+        if source.contains("http://") || source.contains("https://") || source.contains("curl ") || source.contains("wget ") {
+            capabilities.append(.network)
+        }
+        if source.contains("write") || source.contains("touch ") || source.contains("mkdir ") || source.contains("rm ") || source.contains("mv ") {
+            capabilities.append(.fileWrite)
+        }
+        if source.contains("read") || source.contains("cat ") || source.contains("open ") {
+            capabilities.append(.fileRead)
+        }
+
+        return stable(capabilities)
+    }
+
+    private static func stable(_ capabilities: [ActionCapability]) -> [ActionCapability] {
+        Array(Set(capabilities)).sorted { $0.rawValue < $1.rawValue }
+    }
+}
+
+public struct ActionReviewSummary: Codable, Equatable, Sendable {
+    public var snippetID: UUID
+    public var actionKind: ActionKind?
+    public var requestedCapabilities: [ActionCapability]
+    public var validation: ActionExecutionResult
+    public var isImported: Bool
+
+    public init(
+        snippetID: UUID,
+        actionKind: ActionKind?,
+        requestedCapabilities: [ActionCapability],
+        validation: ActionExecutionResult,
+        isImported: Bool
+    ) {
+        self.snippetID = snippetID
+        self.actionKind = actionKind
+        self.requestedCapabilities = requestedCapabilities
+        self.validation = validation
+        self.isImported = isImported
     }
 }

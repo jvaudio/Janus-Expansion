@@ -41,7 +41,7 @@ enum SampleLibrary {
                 insertionMode: .action,
                 packageProvenance: PackageProvenance(packageName: "sample-dynamic"),
                 trust: .packageReviewRequired,
-                action: ActionDefinition(kind: .shell, source: "date +%F")
+                action: ActionDefinition(kind: .shell, source: "date +%F", requestedCapabilities: [.shell])
             )
         ]
 

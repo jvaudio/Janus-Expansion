@@ -309,6 +309,16 @@ public enum EspansoImporter {
 
             let isDynamic = hasDynamicBehavior(match: match, globalVars: globalVars, body: body)
             let actionKind = actionKind(for: match, isDynamic: isDynamic)
+            let actionSource = yamlSource(for: match)
+            let action = isDynamic
+                ? ActionDefinition(
+                    kind: actionKind,
+                    source: actionSource,
+                    requestedCapabilities: ActionExecutionService.inferredCapabilities(
+                        for: ActionDefinition(kind: actionKind, source: actionSource)
+                    )
+                )
+                : nil
             let snippet = Snippet(
                 title: title,
                 triggers: triggers,
@@ -316,7 +326,7 @@ public enum EspansoImporter {
                 insertionMode: isDynamic ? .action : insertionMode(for: match),
                 packageProvenance: provenance(options: options, sourcePath: sourcePath),
                 trust: initialTrust(isDynamic: isDynamic, options: options),
-                action: isDynamic ? ActionDefinition(kind: actionKind, source: yamlSource(for: match)) : nil
+                action: action
             )
             snippets.append(snippet)
         }
