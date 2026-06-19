@@ -44,6 +44,16 @@ struct JanusApp: App {
                 }
                 .keyboardShortcut("a", modifiers: [.option])
 
+                Button("Rewrite Selection with AI") {
+                    store.showAIDraftingFromSelection(kind: .rewriteSelection)
+                }
+                .keyboardShortcut("r", modifiers: [.option, .shift])
+
+                Button("Summarize Selection with AI") {
+                    store.showAIDraftingFromSelection(kind: .summarizeSelection)
+                }
+                .keyboardShortcut("s", modifiers: [.option, .shift])
+
                 Button(store.library.manifest.settings.expansionEnabled ? "Pause Expansion" : "Resume Expansion") {
                     store.toggleExpansion()
                 }
@@ -72,6 +82,16 @@ struct JanusApp: App {
 
             Button("AI Drafting") {
                 store.showAIDrafting()
+                NSApp.activate(ignoringOtherApps: true)
+            }
+
+            Button("Rewrite Selection with AI") {
+                store.showAIDraftingFromSelection(kind: .rewriteSelection)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+
+            Button("Summarize Selection with AI") {
+                store.showAIDraftingFromSelection(kind: .summarizeSelection)
                 NSApp.activate(ignoringOtherApps: true)
             }
 

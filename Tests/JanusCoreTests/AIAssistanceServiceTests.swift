@@ -47,6 +47,48 @@ struct AIAssistanceServiceTests {
         #expect(draft.suggestedTriggers == [":fue"])
     }
 
+    @Test("creates selected text rewrite and summary drafts for review")
+    func createsSelectedTextDrafts() {
+        let settings = AIAssistanceSettings(
+            isEnabled: true,
+            providerName: "Local Provider",
+            modelName: "draft-model",
+            apiKeyReference: "JANUS_AI_KEY"
+        )
+        let rewrite = AIAssistanceService.createDraft(
+            request: AIDraftRequest(
+                kind: .rewriteSelection,
+                prompt: "Rewrite clearly",
+                inputText: "This is selected text that needs a cleaner version.",
+                sourceSnippetID: nil
+            ),
+            settings: settings
+        )
+        let summary = AIAssistanceService.createDraft(
+            request: AIDraftRequest(
+                kind: .summarizeSelection,
+                prompt: "Summarize this",
+                inputText: "First detail. Second detail. Final takeaway.",
+                sourceSnippetID: nil
+            ),
+            settings: settings
+        )
+
+        guard case let .ready(rewriteDraft) = rewrite,
+              case let .ready(summaryDraft) = summary
+        else {
+            Issue.record("Expected ready selected text drafts")
+            return
+        }
+
+        #expect(rewriteDraft.status == .reviewRequired)
+        #expect(rewriteDraft.sourceSnippetID == nil)
+        #expect(rewriteDraft.inputPreview == "This is selected text that needs a cleaner version.")
+        #expect(rewriteDraft.generatedMarkdown.contains("Rewrite clearly"))
+        #expect(rewriteDraft.generatedMarkdown.contains("This is selected text"))
+        #expect(summaryDraft.generatedMarkdown == "Summary: First detail. Second detail. Final takeaway.")
+    }
+
     @Test("saving a draft creates an explicit snippet")
     func savingDraftCreatesSnippet() {
         let draft = AIDraftRecord(
