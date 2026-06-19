@@ -22,7 +22,8 @@ struct TemplateRendererTests {
         let rendered = ExpansionRenderer.render(snippet: snippet, context: context)
 
         #expect(rendered.text == "App Preview com.example.app copied clip selected sel on 2024-01-01")
-        #expect(rendered.warnings.isEmpty)
+        #expect(rendered.warnings.contains("Clipboard text was read from the expansion context."))
+        #expect(rendered.warnings.contains("Selected text was read from the expansion context."))
     }
 
     @Test("reports required form fields until mock value is supplied")
@@ -263,6 +264,25 @@ struct TemplateRendererTests {
         #expect(rendered.html?.contains("<h1>Hello</h1>") == true)
         #expect(rendered.html?.contains("<ul><li><strong>Bold</strong> item</li></ul>") == true)
         #expect(rendered.html?.contains("<p>Plain <em>text</em></p>") == true)
+    }
+
+    @Test("uses rendered text as markdown payload")
+    func usesRenderedTextAsMarkdownPayload() {
+        let snippet = Snippet(
+            title: "Dynamic Markdown",
+            triggers: [SnippetTrigger(kind: .prefix, value: "md", usesDefaultPrefix: true)],
+            markdown: "# {{field:title:Title}}",
+            insertionMode: .markdown
+        )
+
+        let rendered = ExpansionRenderer.render(
+            snippet: snippet,
+            context: ExpansionContext(mockedValues: ["title": "Rendered Title"])
+        )
+
+        #expect(rendered.text == "# Rendered Title")
+        #expect(rendered.markdown == "# Rendered Title")
+        #expect(rendered.html == nil)
     }
 
     @Test("does not render HTML for plain snippets")

@@ -3,6 +3,10 @@ import ApplicationServices
 import Carbon.HIToolbox
 import JanusCore
 
+private extension NSPasteboard.PasteboardType {
+    static let markdown = NSPasteboard.PasteboardType("net.daringfireball.markdown")
+}
+
 @MainActor
 final class ExpansionService: ObservableObject {
     @Published private(set) var isMonitoring = false
@@ -615,15 +619,20 @@ final class ExpansionService: ObservableObject {
     }
 
     private func write(_ rendered: RenderedInsertion, to pasteboard: NSPasteboard, prefersRichPaste: Bool) {
-        guard prefersRichPaste, let html = rendered.html else {
+        guard prefersRichPaste else {
             pasteboard.setString(rendered.text, forType: .string)
             return
         }
 
         let item = NSPasteboardItem()
         item.setString(rendered.text, forType: .string)
-        item.setString(html, forType: .html)
-        if let rtfData = rtfData(fromHTML: html) {
+        if let markdown = rendered.markdown {
+            item.setString(markdown, forType: .markdown)
+        }
+        if let html = rendered.html {
+            item.setString(html, forType: .html)
+        }
+        if let rtfData = rendered.rtfData ?? rendered.html.flatMap(rtfData(fromHTML:)) {
             item.setData(rtfData, forType: .rtf)
         }
         pasteboard.writeObjects([item])

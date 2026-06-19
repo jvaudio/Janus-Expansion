@@ -160,10 +160,9 @@ public enum ExpansionRenderer {
                 stack: stack + [snippet.id]
             )
         }
-        let markdown = snippet.insertionMode == .markdown || snippet.insertionMode == .richText
-            ? snippet.markdown.replacingOccurrences(of: CursorHint.marker, with: "")
+        rendered.markdown = snippet.insertionMode == .markdown || snippet.insertionMode == .richText
+            ? rendered.text
             : nil
-        rendered.markdown = markdown
         if snippet.insertionMode == .richText, context.pasteMode == .richText || context.pasteMode == .html || context.pasteMode == .rtf {
             rendered.html = MarkdownHTMLRenderer.render(rendered.text)
         }

@@ -382,12 +382,14 @@ public enum TemplateRenderer {
             case .clipboard:
                 if let clipboardText = context.clipboardText {
                     text += clipboardText
+                    warnings.append("Clipboard text was read from the expansion context.")
                 } else {
                     warnings.append("Clipboard text is not available in the expansion context.")
                 }
             case .selection:
                 if let selectedText = context.selectedText {
                     text += selectedText
+                    warnings.append("Selected text was read from the expansion context.")
                 } else {
                     warnings.append("Selected text is not available in the expansion context.")
                 }
