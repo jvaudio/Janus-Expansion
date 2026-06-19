@@ -146,6 +146,12 @@ public enum TemplateParser {
             case let .formField(field):
                 appendUnique(field)
             case let .optionalSection(section):
+                appendUnique(FormFieldDefinition(
+                    id: section.id,
+                    label: section.label,
+                    kind: .optionalSection,
+                    isRequired: false
+                ))
                 for field in formFields(in: section.tokens) {
                     appendUnique(field)
                 }
@@ -180,13 +186,8 @@ public enum TemplateParser {
         if directive == "app.name" || directive == "app.bundle" {
             return .variable(directive)
         }
-        if directive == "date" {
-            return .date(DateTokenDefinition())
-        }
-        if directive.hasPrefix("date:") {
-            let format = String(directive.dropFirst("date:".count))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return .date(DateTokenDefinition(format: format.isEmpty ? "yyyy-MM-dd" : format))
+        if directive == "date" || directive.hasPrefix("date:") || directive.hasPrefix("date+") || directive.hasPrefix("date-") {
+            return dateToken(for: directive)
         }
         if directive.hasPrefix("var:") {
             let name = String(directive.dropFirst("var:".count))
@@ -194,18 +195,11 @@ public enum TemplateParser {
             return name.isEmpty ? nil : .variable(name)
         }
         if directive.hasPrefix("field:") {
-            let raw = String(directive.dropFirst("field:".count))
-            let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
-            guard let id = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
-                return nil
-            }
-            let label = parts.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return .formField(FormFieldDefinition(
-                id: id,
-                label: label?.isEmpty == false ? label! : id,
-                kind: .singleLine,
-                isRequired: true
-            ))
+            return formFieldToken(for: String(directive.dropFirst("field:".count)))
+        }
+        if directive.hasPrefix("optional:") || directive.hasPrefix("section:") {
+            let prefix = directive.hasPrefix("optional:") ? "optional:" : "section:"
+            return optionalSectionToken(for: String(directive.dropFirst(prefix.count)))
         }
         if directive.hasPrefix("random:") {
             let choices = String(directive.dropFirst("random:".count))
@@ -226,6 +220,104 @@ public enum TemplateParser {
         }
 
         return nil
+    }
+
+    private static func dateToken(for directive: String) -> SnippetToken? {
+        guard directive.hasPrefix("date") else { return nil }
+        let remainder = String(directive.dropFirst("date".count))
+        guard !remainder.isEmpty else {
+            return .date(DateTokenDefinition())
+        }
+
+        if remainder.hasPrefix(":") {
+            let format = String(remainder.dropFirst())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return .date(DateTokenDefinition(format: format.isEmpty ? "yyyy-MM-dd" : format))
+        }
+
+        guard let sign = remainder.first, sign == "+" || sign == "-" else {
+            return nil
+        }
+
+        let digits = remainder.dropFirst().prefix { $0.isNumber }
+        guard let days = Int(digits), !digits.isEmpty else {
+            return nil
+        }
+
+        let offset = sign == "-" ? -days : days
+        let formatStart = remainder.index(remainder.startIndex, offsetBy: 1 + digits.count)
+        let formatRemainder = String(remainder[formatStart...])
+        let format = formatRemainder.hasPrefix(":")
+            ? String(formatRemainder.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        return .date(DateTokenDefinition(
+            format: format.isEmpty ? "yyyy-MM-dd" : format,
+            relativeOffsetDays: offset
+        ))
+    }
+
+    private static func formFieldToken(for raw: String) -> SnippetToken? {
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard let id = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+            return nil
+        }
+
+        let label = parts.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind = parts.count >= 3 ? fieldKind(for: parts[2]) : .singleLine
+        let options = parts.count >= 4 ? fieldOptions(from: parts[3]) : []
+
+        return .formField(FormFieldDefinition(
+            id: id,
+            label: label?.isEmpty == false ? label! : id,
+            kind: kind,
+            options: options,
+            isRequired: true
+        ))
+    }
+
+    private static func optionalSectionToken(for raw: String) -> SnippetToken? {
+        let parts = raw.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard let id = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+            return nil
+        }
+
+        let label = parts.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = parts.dropFirst(2).first ?? ""
+
+        return .optionalSection(OptionalSectionDefinition(
+            id: id,
+            label: label?.isEmpty == false ? label! : id,
+            tokens: parse(body).tokens
+        ))
+    }
+
+    private static func fieldKind(for value: String) -> FormFieldKind {
+        let normalized = value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .filter { $0.isLetter || $0.isNumber }
+
+        switch normalized {
+        case "multiline", "textarea", "longtext":
+            return .multiLine
+        case "dropdown", "select", "choice":
+            return .dropdown
+        case "multiselect", "multiple", "checkboxes":
+            return .multiSelect
+        case "date", "datepicker":
+            return .date
+        case "optional", "optionalsection":
+            return .optionalSection
+        default:
+            return .singleLine
+        }
+    }
+
+    private static func fieldOptions(from value: String) -> [String] {
+        value
+            .split(separator: "|")
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 }
 
@@ -277,6 +369,13 @@ public enum TemplateRenderer {
                     text += rendered.text
                     warnings.append(contentsOf: rendered.warnings)
                     appendRequiredFormIDs(rendered.requiredFormIDs)
+                } else if context.mockedValues[section.id] == "false" {
+                    break
+                } else {
+                    if !requiredFormIDs.contains(section.id) {
+                        requiredFormIDs.append(section.id)
+                    }
+                    warnings.append("Optional section \(section.label) requires a choice.")
                 }
             case let .date(definition):
                 text += formattedDate(definition, context: context)

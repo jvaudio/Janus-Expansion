@@ -33,7 +33,7 @@ struct ExpansionFormView: View {
                     }
                     Spacer()
                     Button {
-                        store.submitExpansionForm(values: values)
+                        store.submitExpansionForm(values: submittedValues(for: request.fields))
                         dismiss()
                     } label: {
                         Label("Insert", systemImage: "text.cursor")
@@ -85,7 +85,18 @@ struct ExpansionFormView: View {
 
     private func isComplete(_ fields: [FormFieldDefinition]) -> Bool {
         fields.allSatisfy { field in
-            !field.isRequired || values[field.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            if field.kind == .optionalSection {
+                return true
+            }
+            return !field.isRequired || values[field.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+    }
+
+    private func submittedValues(for fields: [FormFieldDefinition]) -> [String: String] {
+        fields.reduce(into: values) { submitted, field in
+            if field.kind == .optionalSection, submitted[field.id] == nil {
+                submitted[field.id] = "false"
+            }
         }
     }
 }

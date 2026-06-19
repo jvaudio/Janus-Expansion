@@ -91,6 +91,84 @@ struct TemplateRendererTests {
         #expect(fields.map(\.id) == ["name"])
     }
 
+    @Test("parses typed fill in fields")
+    func parsesTypedFillInFields() {
+        let markdown = """
+        {{field:summary:Summary:multiLine}}
+        {{field:status:Status:dropdown:Open|Closed}}
+        {{field:channels:Channels:multiSelect:Email|Phone}}
+        {{field:due:Due Date:date}}
+        """
+        let fields = TemplateParser.formFields(in: markdown)
+        let rendered = ExpansionRenderer.render(
+            snippet: Snippet(
+                title: "Typed Fields",
+                triggers: [SnippetTrigger(kind: .prefix, value: "typed", usesDefaultPrefix: true)],
+                markdown: markdown
+            ),
+            context: ExpansionContext(mockedValues: [
+                "summary": "Follow up",
+                "status": "Open",
+                "channels": "Email, Phone",
+                "due": "2026-06-19"
+            ])
+        )
+
+        #expect(fields.map(\.id) == ["summary", "status", "channels", "due"])
+        #expect(fields.map(\.kind) == [.multiLine, .dropdown, .multiSelect, .date])
+        #expect(fields[1].options == ["Open", "Closed"])
+        #expect(fields[2].options == ["Email", "Phone"])
+        #expect(rendered.text.contains("Follow up"))
+        #expect(rendered.text.contains("2026-06-19"))
+        #expect(rendered.requiredFormIDs.isEmpty)
+    }
+
+    @Test("renders optional sections from explicit choices")
+    func rendersOptionalSectionsFromExplicitChoices() {
+        let snippet = Snippet(
+            title: "Optional",
+            triggers: [SnippetTrigger(kind: .prefix, value: "optional", usesDefaultPrefix: true)],
+            markdown: "Base{{optional:details:Include Details: with details}}"
+        )
+
+        let missing = ExpansionRenderer.render(snippet: snippet)
+        let enabled = ExpansionRenderer.render(
+            snippet: snippet,
+            context: ExpansionContext(mockedValues: ["details": "true"])
+        )
+        let disabled = ExpansionRenderer.render(
+            snippet: snippet,
+            context: ExpansionContext(mockedValues: ["details": "false"])
+        )
+        let fields = TemplateParser.formFields(in: snippet.markdown)
+
+        #expect(fields.first?.id == "details")
+        #expect(fields.first?.kind == .optionalSection)
+        #expect(missing.requiredFormIDs == ["details"])
+        #expect(missing.warnings.contains("Optional section Include Details requires a choice."))
+        #expect(enabled.text == "Base with details")
+        #expect(disabled.text == "Base")
+    }
+
+    @Test("renders relative date tokens")
+    func rendersRelativeDateTokens() {
+        let snippet = Snippet(
+            title: "Relative Date",
+            triggers: [SnippetTrigger(kind: .prefix, value: "date", usesDefaultPrefix: true)],
+            markdown: "Due {{date+7:yyyy-MM-dd}} Previous {{date-1:yyyy-MM-dd}}"
+        )
+
+        let rendered = ExpansionRenderer.render(
+            snippet: snippet,
+            context: ExpansionContext(
+                currentDate: Date(timeIntervalSince1970: 1_704_110_400),
+                localeIdentifier: "en_US_POSIX"
+            )
+        )
+
+        #expect(rendered.text == "Due 2024-01-08 Previous 2023-12-31")
+    }
+
     @Test("renders trusted nested snippets by trigger")
     func rendersNestedSnippetsByTrigger() {
         let signature = Snippet(
