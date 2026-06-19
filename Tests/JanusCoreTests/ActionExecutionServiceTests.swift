@@ -354,12 +354,16 @@ struct ActionExecutionServiceTests {
             markdown: "{{result}}",
             insertionMode: .action,
             trust: .trusted,
-            action: ActionDefinition(kind: .script, source: #"return "hello applescript""#)
+            action: ActionDefinition(
+                kind: .script,
+                source: #"return "hello applescript""#,
+                timeoutSeconds: 10
+            )
         )
 
         let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
             snippet: snippet,
-            policy: ActionExecutionPolicy(allowedCapabilities: [.appleScript])
+            policy: ActionExecutionPolicy(allowedCapabilities: [.appleScript], timeoutSeconds: 10)
         ))
 
         #expect(record.result.status == .succeeded)
@@ -388,6 +392,26 @@ struct ActionExecutionServiceTests {
 
         #expect(record.result.status == .denied)
         #expect(record.result.message.contains("Key macro execution is not enabled"))
+    }
+
+    @Test("denies malformed key macros")
+    func deniesMalformedKeyMacros() {
+        let snippet = Snippet(
+            title: "Bad Macro",
+            triggers: [SnippetTrigger(kind: .prefix, value: "bad", usesDefaultPrefix: true)],
+            markdown: "",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .keyMacro, source: "{ nope")
+        )
+
+        let result = ActionExecutionService.validate(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(allowedCapabilities: [.keyEvents])
+        ))
+
+        #expect(result.status == .denied)
+        #expect(result.message.contains("could not be parsed"))
     }
 
     @Test("denies unsafe JavaScript even with capability grant")

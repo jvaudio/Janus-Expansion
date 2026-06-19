@@ -348,7 +348,7 @@ private struct ActionReviewCard: View {
         case .shell, .script, .javaScript:
             return "Grant is recorded. This action can run through the constrained executor."
         case .keyMacro:
-            return "Grant is recorded. Key macro emission remains disabled until the app executor is enabled."
+            return "Grant is recorded. Key macro events can be emitted by the app executor."
         case .form, .variable:
             return "Grant is recorded. This action type remains disabled until its executor is enabled."
         }
@@ -363,7 +363,7 @@ private struct ActionReviewCard: View {
         case .javaScript:
             return "Sandboxed JavaScript enabled"
         case .keyMacro:
-            return "Key events disabled"
+            return "Key events enabled"
         case .form, .variable:
             return "Disabled"
         }

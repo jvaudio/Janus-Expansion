@@ -91,8 +91,10 @@ public enum ActionExecutionService {
         }
 
         if let action = request.snippet.action,
-           action.kind == .keyMacro,
-           let definition = KeyMacroSemantics.definition(for: action) {
+           action.kind == .keyMacro {
+            guard let definition = KeyMacroSemantics.definition(for: action) else {
+                return ActionExecutionResult(status: .denied, message: "Key macro could not be parsed.")
+            }
             let analysis = KeyMacroSemantics.analyze(definition)
             if analysis.risk == .reviewRequired, !request.policy.allowsReviewedHighRiskKeyMacros {
                 return ActionExecutionResult(status: .denied, message: "Key macro requires review before execution.")
