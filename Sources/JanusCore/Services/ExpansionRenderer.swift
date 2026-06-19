@@ -87,8 +87,120 @@ public enum ExpansionRenderer {
             ? snippet.markdown.replacingOccurrences(of: CursorHint.marker, with: "")
             : nil
         rendered.markdown = markdown
+        if snippet.insertionMode == .richText, context.pasteMode == .richText || context.pasteMode == .html || context.pasteMode == .rtf {
+            rendered.html = MarkdownHTMLRenderer.render(rendered.text)
+        }
         rendered.warnings.append(contentsOf: parsed.issues.map(\.message))
 
         return rendered
+    }
+}
+
+public enum MarkdownHTMLRenderer {
+    public static func render(_ markdown: String) -> String {
+        let blocks = markdown.components(separatedBy: "\n")
+        var html: [String] = []
+        var unorderedItems: [String] = []
+        var orderedItems: [String] = []
+
+        func flushLists() {
+            if !unorderedItems.isEmpty {
+                html.append("<ul>\(unorderedItems.joined())</ul>")
+                unorderedItems.removeAll()
+            }
+            if !orderedItems.isEmpty {
+                html.append("<ol>\(orderedItems.joined())</ol>")
+                orderedItems.removeAll()
+            }
+        }
+
+        for line in blocks {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else {
+                flushLists()
+                continue
+            }
+
+            if let heading = headingLevelAndText(trimmed) {
+                flushLists()
+                html.append("<h\(heading.level)>\(inlineHTML(heading.text))</h\(heading.level)>")
+                continue
+            }
+
+            if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
+                orderedItems.removeAll()
+                let checked = trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ")
+                let body = String(trimmed.dropFirst(6))
+                unorderedItems.append("<li>\(checked ? "[x] " : "[ ] ")\(inlineHTML(body))</li>")
+                continue
+            }
+
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                orderedItems.removeAll()
+                unorderedItems.append("<li>\(inlineHTML(String(trimmed.dropFirst(2))))</li>")
+                continue
+            }
+
+            if let ordered = orderedListText(trimmed) {
+                unorderedItems.removeAll()
+                orderedItems.append("<li>\(inlineHTML(ordered))</li>")
+                continue
+            }
+
+            flushLists()
+            html.append("<p>\(inlineHTML(trimmed))</p>")
+        }
+
+        flushLists()
+        return "<!doctype html><html><body>\(html.joined())</body></html>"
+    }
+
+    private static func headingLevelAndText(_ line: String) -> (level: Int, text: String)? {
+        let hashes = line.prefix { $0 == "#" }.count
+        guard hashes > 0, hashes <= 6, line.dropFirst(hashes).hasPrefix(" ") else {
+            return nil
+        }
+        return (hashes, String(line.dropFirst(hashes + 1)))
+    }
+
+    private static func orderedListText(_ line: String) -> String? {
+        guard let dot = line.firstIndex(of: ".") else { return nil }
+        let prefix = line[..<dot]
+        guard !prefix.isEmpty, prefix.allSatisfy(\.isNumber) else { return nil }
+        let afterDot = line[line.index(after: dot)...]
+        guard afterDot.hasPrefix(" ") else { return nil }
+        return String(afterDot.dropFirst())
+    }
+
+    private static func inlineHTML(_ markdown: String) -> String {
+        var html = escape(markdown)
+        html = replacePairs(in: html, delimiter: "**", open: "<strong>", close: "</strong>")
+        html = replacePairs(in: html, delimiter: "`", open: "<code>", close: "</code>")
+        html = replacePairs(in: html, delimiter: "_", open: "<em>", close: "</em>")
+        return html
+    }
+
+    private static func replacePairs(in text: String, delimiter: String, open: String, close: String) -> String {
+        var parts = text.components(separatedBy: delimiter)
+        guard parts.count > 2 else { return text }
+        var result = parts.removeFirst()
+        var isOpen = true
+        for part in parts {
+            result += isOpen ? open : close
+            result += part
+            isOpen.toggle()
+        }
+        if !isOpen {
+            result += close
+        }
+        return result
+    }
+
+    private static func escape(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

@@ -470,7 +470,7 @@ final class JanusStore: ObservableObject {
     func insertQuickSnippet(_ snippet: Snippet) {
         isQuickInsertPresented = false
         selectedSnippetID = snippet.id
-        expansionService.insertSnippet(snippet)
+        expansionService.insertSnippet(snippet, prefersRichPaste: library.manifest.settings.richPasteEnabled)
         isExpansionFormPresented = expansionService.pendingFormRequest != nil
         syncExpansionServiceStatus()
     }

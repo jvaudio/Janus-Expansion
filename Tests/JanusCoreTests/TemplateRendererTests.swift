@@ -90,4 +90,41 @@ struct TemplateRendererTests {
         #expect(rendered.requiredFormIDs == ["name"])
         #expect(fields.map(\.id) == ["name"])
     }
+
+    @Test("renders HTML for rich text snippets")
+    func rendersHTMLForRichText() {
+        let snippet = Snippet(
+            title: "Rich",
+            triggers: [SnippetTrigger(kind: .prefix, value: "rich", usesDefaultPrefix: true)],
+            markdown: "# Hello\n- **Bold** item\nPlain _text_",
+            insertionMode: .richText
+        )
+
+        let rendered = ExpansionRenderer.render(
+            snippet: snippet,
+            context: ExpansionContext(pasteMode: .richText)
+        )
+
+        #expect(rendered.html?.contains("<h1>Hello</h1>") == true)
+        #expect(rendered.html?.contains("<ul><li><strong>Bold</strong> item</li></ul>") == true)
+        #expect(rendered.html?.contains("<p>Plain <em>text</em></p>") == true)
+    }
+
+    @Test("does not render HTML for plain snippets")
+    func plainSnippetsStayPlainOnly() {
+        let snippet = Snippet(
+            title: "Plain",
+            triggers: [SnippetTrigger(kind: .prefix, value: "plain", usesDefaultPrefix: true)],
+            markdown: "**Plain**",
+            insertionMode: .plainText
+        )
+
+        let rendered = ExpansionRenderer.render(
+            snippet: snippet,
+            context: ExpansionContext(pasteMode: .richText)
+        )
+
+        #expect(rendered.text == "**Plain**")
+        #expect(rendered.html == nil)
+    }
 }

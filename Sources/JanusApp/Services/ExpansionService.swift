@@ -161,10 +161,15 @@ final class ExpansionService: ObservableObject {
 
         lastExpansionStatus = "Manual test matched \(match.matchedText); posting expansion"
         emitMatch(match, focusedApplication: FocusedApplication.current(), message: lastExpansionStatus)
-        expand(match, focusedApplication: FocusedApplication.current(), shouldDeleteTypedTrigger: false)
+        expand(
+            match,
+            focusedApplication: FocusedApplication.current(),
+            shouldDeleteTypedTrigger: false,
+            prefersRichPaste: library.manifest.settings.richPasteEnabled
+        )
     }
 
-    func insertSnippet(_ snippet: Snippet) {
+    func insertSnippet(_ snippet: Snippet, prefersRichPaste: Bool) {
         let trigger = snippet.triggers.first ?? SnippetTrigger(kind: .exact, value: snippet.title)
         let focusedApplication = FocusedApplication.current()
         let pasteboard = NSPasteboard.general
@@ -173,7 +178,7 @@ final class ExpansionService: ObservableObject {
             context: ExpansionContext(
                 focusedApplication: focusedApplication,
                 clipboardText: pasteboard.string(forType: .string),
-                pasteMode: snippet.insertionMode == .richText ? .richText : .plainText,
+                pasteMode: prefersRichPaste && snippet.insertionMode == .richText ? .richText : .plainText,
                 trustState: snippet.trust,
                 packageProvenance: snippet.packageProvenance
             )
@@ -185,7 +190,7 @@ final class ExpansionService: ObservableObject {
             insertion: rendered.normalizedInsertion
         )
         lastExpansionStatus = "Quick insert selected \(snippet.title)"
-        expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: false)
+        expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: false, prefersRichPaste: prefersRichPaste)
     }
 
     func submitPendingForm(values: [String: String]) {
@@ -204,7 +209,8 @@ final class ExpansionService: ObservableObject {
                 request.match,
                 focusedApplication: request.focusedApplication,
                 shouldDeleteTypedTrigger: request.shouldDeleteTypedTrigger,
-                mockedValues: values
+                mockedValues: values,
+                prefersRichPaste: request.prefersRichPaste
             )
         }
     }
@@ -310,7 +316,7 @@ final class ExpansionService: ObservableObject {
 
         lastExpansionStatus = "Matched \(match.matchedText); expanding \(match.snippet.title)"
         emitMatch(match, focusedApplication: focusedApplication, message: lastExpansionStatus)
-        expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: true)
+        expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: true, prefersRichPaste: library.manifest.settings.richPasteEnabled)
     }
 
     private func shouldTrack(_ input: KeyboardInput) -> Bool {
@@ -346,7 +352,8 @@ final class ExpansionService: ObservableObject {
         _ match: MatchResult,
         focusedApplication: FocusedApplication?,
         shouldDeleteTypedTrigger: Bool,
-        mockedValues: [String: String] = [:]
+        mockedValues: [String: String] = [:],
+        prefersRichPaste: Bool = true
     ) {
         guard match.snippet.insertionMode != .action else {
             lastExpansionStatus = "Action snippets require explicit execution support"
@@ -370,7 +377,7 @@ final class ExpansionService: ObservableObject {
             context: ExpansionContext(
                 focusedApplication: focusedApplication,
                 clipboardText: pasteboard.string(forType: .string),
-                pasteMode: match.snippet.insertionMode == .richText ? .richText : .plainText,
+                pasteMode: prefersRichPaste && match.snippet.insertionMode == .richText ? .richText : .plainText,
                 mockedValues: mockedValues,
                 trustState: match.snippet.trust,
                 packageProvenance: match.snippet.packageProvenance
@@ -381,6 +388,7 @@ final class ExpansionService: ObservableObject {
                 match: match,
                 focusedApplication: focusedApplication,
                 shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
+                prefersRichPaste: prefersRichPaste,
                 fields: TemplateParser.formFields(in: match.snippet.markdown)
                     .filter { rendered.requiredFormIDs.contains($0.id) }
             )
@@ -408,7 +416,7 @@ final class ExpansionService: ObservableObject {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
             pasteboard.clearContents()
-            pasteboard.setString(insertion.text, forType: .string)
+            self.write(rendered, to: pasteboard, prefersRichPaste: prefersRichPaste)
             self.emit(
                 kind: .pasteStarted,
                 message: "Paste started for \(match.snippet.title).",
@@ -498,6 +506,41 @@ final class ExpansionService: ObservableObject {
         for _ in 0..<count {
             postKey(keyCode: CGKeyCode(kVK_LeftArrow), source: source)
         }
+    }
+
+    private func write(_ rendered: RenderedInsertion, to pasteboard: NSPasteboard, prefersRichPaste: Bool) {
+        guard prefersRichPaste, let html = rendered.html else {
+            pasteboard.setString(rendered.text, forType: .string)
+            return
+        }
+
+        let item = NSPasteboardItem()
+        item.setString(rendered.text, forType: .string)
+        item.setString(html, forType: .html)
+        if let rtfData = rtfData(fromHTML: html) {
+            item.setData(rtfData, forType: .rtf)
+        }
+        pasteboard.writeObjects([item])
+    }
+
+    private func rtfData(fromHTML html: String) -> Data? {
+        guard let data = html.data(using: .utf8),
+              let attributed = try? NSAttributedString(
+                data: data,
+                options: [
+                    .documentType: NSAttributedString.DocumentType.html,
+                    .characterEncoding: String.Encoding.utf8.rawValue
+                ],
+                documentAttributes: nil
+              )
+        else {
+            return nil
+        }
+
+        return try? attributed.data(
+            from: NSRange(location: 0, length: attributed.length),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        )
     }
 
     private func postKey(keyCode: CGKeyCode, source: CGEventSource) {
@@ -703,6 +746,7 @@ struct PendingExpansionForm: Identifiable {
     var match: MatchResult
     var focusedApplication: FocusedApplication?
     var shouldDeleteTypedTrigger: Bool
+    var prefersRichPaste: Bool
     var fields: [FormFieldDefinition]
 }
 
