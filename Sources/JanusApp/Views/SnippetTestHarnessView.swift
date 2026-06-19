@@ -73,6 +73,8 @@ struct SnippetTestHarnessView: View {
         }
         .padding(20)
         .frame(width: 900, height: 600)
+        .onboardingAnchor(.snippetTest)
+        .accessibilityLabel("Snippet Test Harness sheet")
         .onAppear {
             if let snippet = store.selectedSnippet {
                 previewTrust = snippet.trust

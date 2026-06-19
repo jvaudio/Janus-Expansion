@@ -77,6 +77,8 @@ struct AIDraftingView: View {
         }
         .padding(18)
         .frame(width: 720, height: 640)
+        .onboardingAnchor(.aiDrafting)
+        .accessibilityLabel("AI Drafting sheet")
     }
 
     private func statusText(_ settings: AIAssistanceSettings) -> String {

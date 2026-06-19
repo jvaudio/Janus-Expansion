@@ -46,6 +46,7 @@ struct SnippetListView: View {
             .scrollContentBackground(.hidden)
         }
         .background(theme.background)
+        .accessibilityLabel("Snippet list")
         .safeAreaInset(edge: .bottom) {
             ConflictStrip(report: store.conflictReport, theme: theme)
         }

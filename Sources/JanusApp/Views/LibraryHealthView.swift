@@ -167,6 +167,8 @@ struct LibraryHealthView: View {
         }
         .padding(20)
         .frame(width: 760, height: 600)
+        .onboardingAnchor(.libraryHealth)
+        .accessibilityLabel("Library Health sheet")
     }
 
     private func snippetTitle(for issue: LibraryHealthIssue) -> String? {

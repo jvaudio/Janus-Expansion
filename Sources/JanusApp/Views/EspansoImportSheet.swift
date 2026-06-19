@@ -57,6 +57,8 @@ struct EspansoImportSheet: View {
         }
         .padding(22)
         .frame(width: 680, height: 560)
+        .onboardingAnchor(.importEspanso)
+        .accessibilityLabel("Import Espanso sheet")
     }
 
     @ViewBuilder

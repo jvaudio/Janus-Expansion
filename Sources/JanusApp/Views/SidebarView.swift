@@ -31,6 +31,8 @@ struct SidebarView: View {
                         ) {
                             store.showLibraryHealth()
                         }
+                        .onboardingAnchor(.libraryHealth)
+                        .accessibilityLabel("Library Health")
                     }
 
                     SidebarSection("Folders", trailingSystemImage: "plus") {
@@ -79,12 +81,15 @@ struct SidebarView: View {
                         .padding(.vertical, 11)
                 }
                 .buttonStyle(.plain)
+                .onboardingAnchor(.settings)
+                .accessibilityLabel("Settings")
             }
             .overlay(alignment: .top) {
                 Rectangle().fill(theme.border).frame(height: 1)
             }
         }
         .background(theme.pane)
+        .accessibilityLabel("Library sidebar")
     }
 }
 

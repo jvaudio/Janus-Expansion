@@ -6,13 +6,24 @@ import SwiftUI
 struct JanusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = JanusStore()
+    @StateObject private var onboarding = OnboardingCoordinator()
+    @AppStorage("janus.onboarding.state") private var onboardingStateData = ""
 
     var body: some Scene {
         WindowGroup("Janus") {
             ContentView()
                 .environmentObject(store)
+                .environmentObject(onboarding)
                 .frame(minWidth: 1040, minHeight: 680)
                 .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
+                .onAppear {
+                    onboarding.loadIfNeeded(from: onboardingStateData)
+                    onboarding.startIfNeeded()
+                    onboardingStateData = onboarding.serializedState
+                }
+                .onChange(of: onboarding.serializedState) { _, newValue in
+                    onboardingStateData = newValue
+                }
         }
         .commands {
             SidebarCommands()
@@ -58,6 +69,17 @@ struct JanusApp: App {
                     store.toggleExpansion()
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .help) {
+                Button("Onboarding Tour") {
+                    onboarding.startManualTour()
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                Button("Reset Onboarding") {
+                    onboarding.resetOnboarding()
+                    onboardingStateData = onboarding.serializedState
+                    NSApp.activate(ignoringOtherApps: true)
+                }
             }
         }
 

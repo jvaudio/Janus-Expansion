@@ -31,6 +31,8 @@ struct SettingsView: View {
         }
         .frame(width: 720, height: 560)
         .padding()
+        .onboardingAnchor(.settings)
+        .accessibilityLabel("Janus Settings")
         .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
         .sheet(isPresented: $store.isImportSheetPresented) {
             EspansoImportSheet()

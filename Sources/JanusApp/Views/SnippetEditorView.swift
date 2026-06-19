@@ -44,7 +44,9 @@ struct SnippetEditorView: View {
                     .labelsHidden()
                     .tint(theme.accent)
                     .frame(maxWidth: 420)
+                    .accessibilityLabel("Snippet insertion mode")
                 }
+                .onboardingAnchor(.insertionMode)
             }
             .padding(.horizontal, 30)
             .padding(.vertical, 22)
@@ -52,24 +54,31 @@ struct SnippetEditorView: View {
 
             Rectangle().fill(theme.border).frame(height: 1)
 
-            if snippet.insertionMode == .markdown || snippet.insertionMode == .richText {
-                WYSIWYGMarkdownEditor(
-                    markdown: Binding(
-                        get: { snippet.markdown },
-                        set: { value in store.updateSelectedSnippet { $0.markdown = value } }
-                    ),
-                    mode: snippet.insertionMode
-                )
-            } else {
-                TextEditor(text: Binding(
-                get: { snippet.markdown },
-                set: { value in store.updateSelectedSnippet { $0.markdown = value } }
-                ))
-                .font(.system(.body, design: .monospaced))
-                .scrollContentBackground(.hidden)
-                .padding(24)
+            Group {
+                if snippet.insertionMode == .markdown || snippet.insertionMode == .richText {
+                    WYSIWYGMarkdownEditor(
+                        markdown: Binding(
+                            get: { snippet.markdown },
+                            set: { value in store.updateSelectedSnippet { $0.markdown = value } }
+                        ),
+                        mode: snippet.insertionMode
+                    )
+                    .accessibilityLabel("WYSIWYG snippet editor")
+                } else {
+                    TextEditor(text: Binding(
+                    get: { snippet.markdown },
+                    set: { value in store.updateSelectedSnippet { $0.markdown = value } }
+                    ))
+                    .font(.system(.body, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .padding(24)
+                    .accessibilityLabel("Snippet text editor")
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onboardingAnchor(.wysiwygEditor)
         }
+        .accessibilityLabel("Snippet editor")
     }
 
     private func label(for mode: InsertionMode) -> String {

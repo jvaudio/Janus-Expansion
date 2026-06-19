@@ -26,12 +26,14 @@ struct InspectorView: View {
                     }
                     .buttonStyle(InspectorButtonStyle(theme: theme))
                 }
+                .onboardingAnchor(.triggers)
 
                 InspectorSection("Tags", theme: theme) {
                     ForEach(store.library.manifest.tags) { tag in
                         TagToggleRow(tag: tag, snippet: snippet, theme: theme)
                     }
                 }
+                .onboardingAnchor(.tags)
 
                 InspectorSection("Preview", theme: theme) {
                     Button {
@@ -41,6 +43,8 @@ struct InspectorView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(InspectorButtonStyle(theme: theme))
+                    .onboardingAnchor(.snippetTest)
+                    .accessibilityLabel("Test Snippet")
                 }
 
                 InspectorSection("App Scope", theme: theme) {
@@ -81,6 +85,7 @@ struct InspectorView: View {
                         .buttonStyle(InspectorButtonStyle(theme: theme))
                     }
                 }
+                .onboardingAnchor(.appScope)
 
                 InspectorSection("Package Trust", theme: theme) {
                     if let channel = channel(for: snippet) {
@@ -102,6 +107,7 @@ struct InspectorView: View {
                         }
                     }
                 }
+                .onboardingAnchor(.packageTrust)
 
                 InspectorSection("Review", theme: theme) {
                     let records = store.reviewRecords(for: snippet.id)
@@ -163,6 +169,7 @@ struct InspectorView: View {
             .padding(.vertical, 18)
         }
         .background(theme.pane)
+        .accessibilityLabel("Snippet inspector")
     }
 
     private func channel(for snippet: Snippet) -> LibraryChannel? {

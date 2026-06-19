@@ -35,6 +35,8 @@ struct QuickInsertView: View {
         }
         .padding(18)
         .frame(width: 620, height: 520)
+        .onboardingAnchor(.quickInsert)
+        .accessibilityLabel("Quick Insert sheet")
         .onAppear {
             searchFocused = true
         }

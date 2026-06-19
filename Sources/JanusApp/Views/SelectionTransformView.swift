@@ -85,6 +85,8 @@ struct SelectionTransformView: View {
         }
         .padding(18)
         .frame(width: 760, height: 600)
+        .onboardingAnchor(.selectionTransform)
+        .accessibilityLabel("Transform Selection sheet")
     }
 
     private var previewResult: (text: String, error: String?) {

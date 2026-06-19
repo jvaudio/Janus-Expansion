@@ -68,6 +68,8 @@ struct ExpansionDiagnosticsView: View {
         }
         .padding(20)
         .frame(width: 720, height: 560)
+        .onboardingAnchor(.expansionControls)
+        .accessibilityLabel("Expansion Diagnostics sheet")
     }
 
     private func diagnosticRow(_ label: String, _ value: String) -> some View {
