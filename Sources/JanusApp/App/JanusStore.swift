@@ -568,7 +568,16 @@ final class JanusStore: ObservableObject {
 
     func rollbackPackage(_ packageID: UUID) {
         guard let snapshot = packageRollbackSnapshot(for: packageID) else { return }
-        captureRollbackSnapshot(for: packageID)
+        restorePackage(from: snapshot)
+    }
+
+    func rollbackPackage(snapshotID: UUID) {
+        guard let snapshot = library.manifest.packageRollbackSnapshots.first(where: { $0.id == snapshotID }) else { return }
+        restorePackage(from: snapshot)
+    }
+
+    private func restorePackage(from snapshot: PackageRollbackSnapshot) {
+        captureRollbackSnapshot(for: snapshot.package.id)
         library.manifest.packages.removeAll { $0.id == snapshot.package.id }
         library.manifest.packages.append(snapshot.package)
 

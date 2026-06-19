@@ -84,6 +84,66 @@ struct RoadmapFoundationTests {
 
         #expect(diff.changed.count == 1)
         #expect(diff.hasUnsafeChanges)
+        #expect(diff.changed.first?.reviewReasons.contains("Action") == true)
+        #expect(diff.changed.first?.reviewReasons.contains("Regex") == true)
+        #expect(diff.changed.first?.reviewReasons.contains("Dynamic") == true)
+    }
+
+    @Test("package update diff flags added dynamic and scoped snippets")
+    func packageUpdateDiffFlagsAddedDynamicAndScopedSnippets() {
+        let added = Snippet(
+            title: "Scoped Dynamic",
+            triggers: [SnippetTrigger(kind: .prefix, value: "scoped", usesDefaultPrefix: true)],
+            appScopes: [AppScopeRule(bundleIdentifier: "com.example.editor")],
+            markdown: "Hello {{field:name:Name}} from {{clipboard}}",
+            packageProvenance: PackageProvenance(packageID: UUID(), packageName: "pkg", sourcePath: "package.yml"),
+            trust: .packageReviewRequired
+        )
+
+        let diff = PackageUpdateDiff.compare(installed: [], imported: [added], defaultPrefix: ":")
+
+        #expect(diff.added.count == 1)
+        #expect(diff.hasUnsafeChanges)
+        #expect(diff.added.first?.introducesDynamicContent == true)
+        #expect(diff.added.first?.introducesAppScope == true)
+        #expect(diff.added.first?.reviewReasons == ["Review", "Dynamic", "Scope"])
+    }
+
+    @Test("package update diff ignores volatile import identity")
+    func packageUpdateDiffIgnoresVolatileImportIdentity() {
+        let installed = Snippet(
+            id: UUID(),
+            title: "Package",
+            triggers: [SnippetTrigger(kind: .prefix, value: "pkg", usesDefaultPrefix: true)],
+            markdown: "Same content",
+            packageProvenance: PackageProvenance(
+                packageID: UUID(),
+                channelID: UUID(),
+                packageName: "pkg",
+                sourcePath: "package.yml"
+            ),
+            updatedAt: Date(timeIntervalSince1970: 100)
+        )
+        let imported = Snippet(
+            id: UUID(),
+            title: "Package",
+            triggers: installed.triggers,
+            markdown: installed.markdown,
+            packageProvenance: PackageProvenance(
+                packageID: UUID(),
+                channelID: UUID(),
+                packageName: "pkg",
+                sourcePath: "package.yml"
+            ),
+            updatedAt: Date(timeIntervalSince1970: 200)
+        )
+
+        let diff = PackageUpdateDiff.compare(installed: [installed], imported: [imported], defaultPrefix: ":")
+
+        #expect(diff.added.isEmpty)
+        #expect(diff.removed.isEmpty)
+        #expect(diff.changed.isEmpty)
+        #expect(!diff.hasUnsafeChanges)
     }
 
     @Test("package rollback snapshots preserve package channel and snippets")
@@ -129,6 +189,64 @@ struct RoadmapFoundationTests {
         #expect(PackageRollbackService.latestSnapshot(for: packageID, in: snapshots)?.package.isPinned == true)
         #expect(PackageRollbackService.latestSnapshot(for: packageID, in: snapshots)?.channel?.updatePolicy == .pinned)
         #expect(PackageRollbackService.latestSnapshot(for: packageID, in: snapshots)?.snippets.first?.markdown == "Take as directed.")
+    }
+
+    @Test("package rollback snapshots keep history per package")
+    func packageRollbackSnapshotsKeepHistoryPerPackage() {
+        let packageID = UUID()
+        let package = PackageRecord(id: packageID, name: "medical", source: .espansoHub(name: "medical"))
+        let first = PackageRollbackService.snapshot(
+            package: package,
+            channel: nil,
+            snippets: [
+                Snippet(
+                    title: "Dose",
+                    triggers: [SnippetTrigger(kind: .prefix, value: "dose", usesDefaultPrefix: true)],
+                    markdown: "Old dose"
+                )
+            ],
+            capturedAt: Date(timeIntervalSince1970: 100)
+        )
+        let second = PackageRollbackService.snapshot(
+            package: package,
+            channel: nil,
+            snippets: [
+                Snippet(
+                    title: "Dose",
+                    triggers: [SnippetTrigger(kind: .prefix, value: "dose", usesDefaultPrefix: true)],
+                    markdown: "Newer dose"
+                )
+            ],
+            capturedAt: Date(timeIntervalSince1970: 200)
+        )
+        var snapshots: [PackageRollbackSnapshot] = []
+
+        PackageRollbackService.upsert(first, into: &snapshots)
+        PackageRollbackService.upsert(second, into: &snapshots)
+
+        #expect(snapshots.count == 2)
+        #expect(snapshots.map(\.id).count == Set(snapshots.map(\.id)).count)
+        #expect(PackageRollbackService.latestSnapshot(for: packageID, in: snapshots)?.snippets.first?.markdown == "Newer dose")
+    }
+
+    @Test("decodes old package rollback snapshots without snapshot ids")
+    func decodesOldPackageRollbackSnapshotsWithoutSnapshotIDs() throws {
+        let json = """
+        {
+          "package": {
+            "id": "00000000-0000-0000-0000-000000000901",
+            "name": "medical",
+            "source": { "espansoHub": { "name": "medical" } }
+          },
+          "snippets": []
+        }
+        """.data(using: .utf8)!
+
+        let snapshot = try JSONDecoder().decode(PackageRollbackSnapshot.self, from: json)
+
+        #expect(snapshot.id != snapshot.package.id)
+        #expect(snapshot.package.name == "medical")
+        #expect(snapshot.snippets.isEmpty)
     }
 
     @Test("pinned package channels use pinned update policy")

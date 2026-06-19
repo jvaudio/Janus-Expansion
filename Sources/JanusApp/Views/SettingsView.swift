@@ -629,7 +629,7 @@ private struct PackageRollbackSnapshotRow: View {
             .foregroundStyle(.secondary)
 
             Button {
-                store.rollbackPackage(snapshot.package.id)
+                store.rollbackPackage(snapshotID: snapshot.id)
             } label: {
                 Label("Restore Package", systemImage: "arrow.uturn.backward")
             }

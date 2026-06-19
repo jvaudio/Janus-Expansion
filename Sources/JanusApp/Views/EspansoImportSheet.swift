@@ -234,34 +234,63 @@ private struct PackageDiffSummary: View {
             }
 
             if diff.hasUnsafeChanges {
-                Label("Review required: this update changes trust, actions, regex triggers, app scopes, or adds review-required snippets.", systemImage: "checkmark.shield")
+                Label("Review required: this update changes trust, actions, dynamic templates, regex triggers, app scopes, or provenance.", systemImage: "checkmark.shield")
                     .font(.caption)
                     .foregroundStyle(.orange)
+            }
+
+            if !diff.added.isEmpty {
+                PackageSnippetChangeList(title: "Added", snippets: Array(diff.added.prefix(6)))
             }
 
             ForEach(diff.changed.prefix(6)) { change in
                 HStack {
                     Text(change.after.title)
                     Spacer()
-                    if change.trustChanged {
-                        Text("Trust")
+                    ForEach(change.reviewReasons.isEmpty ? ["Content"] : change.reviewReasons, id: \.self) { reason in
+                        Text(reason)
                     }
-                    if change.actionChanged {
-                        Text("Action")
-                    }
-                    if change.regexChanged {
-                        Text("Regex")
-                    }
-                    if change.appScopeChanged {
-                        Text("Scope")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            if !diff.removed.isEmpty {
+                PackageSnippetChangeList(title: "Removed", snippets: Array(diff.removed.prefix(6)))
+            }
+        }
+        .padding(10)
+        .background(Color.orange.opacity(diff.hasUnsafeChanges ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+private struct PackageSnippetChangeList: View {
+    var title: String
+    var snippets: [PackageSnippetChange]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+
+            ForEach(snippets) { snippet in
+                HStack {
+                    Text(snippet.title)
+                        .lineLimit(1)
+                    Spacer()
+                    if snippet.reviewReasons.isEmpty {
+                        Text(snippet.triggerSummary.joined(separator: ", "))
+                            .lineLimit(1)
+                    } else {
+                        ForEach(snippet.reviewReasons, id: \.self) { reason in
+                            Text(reason)
+                        }
                     }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
         }
-        .padding(10)
-        .background(Color.orange.opacity(diff.hasUnsafeChanges ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 
