@@ -95,7 +95,11 @@ private struct QuickInsertRow: View {
     }
 
     private var preview: String {
-        ExpansionRenderer.render(snippet: snippet).text
+        ExpansionRenderer.render(
+            snippet: snippet,
+            library: store.library,
+            defaultPrefix: store.library.manifest.settings.defaultPrefix
+        ).text
             .replacingOccurrences(of: "\n", with: " ")
     }
 }

@@ -80,9 +80,86 @@ public struct RenderedInsertion: Codable, Equatable, Sendable {
 }
 
 public enum ExpansionRenderer {
-    public static func render(snippet: Snippet, context: ExpansionContext = .preview) -> RenderedInsertion {
+    public static func render(
+        snippet: Snippet,
+        context: ExpansionContext = .preview,
+        library: JanusLibrary? = nil,
+        defaultPrefix: String = ":"
+    ) -> RenderedInsertion {
+        render(
+            snippet: snippet,
+            context: context,
+            library: library,
+            defaultPrefix: defaultPrefix,
+            stack: []
+        )
+    }
+
+    public static func formFields(
+        snippet: Snippet,
+        library: JanusLibrary? = nil,
+        defaultPrefix: String = ":"
+    ) -> [FormFieldDefinition] {
+        formFields(
+            snippet: snippet,
+            library: library,
+            defaultPrefix: defaultPrefix,
+            stack: []
+        )
+    }
+
+    private static func render(
+        snippet: Snippet,
+        context: ExpansionContext,
+        library: JanusLibrary?,
+        defaultPrefix: String,
+        stack: [UUID]
+    ) -> RenderedInsertion {
+        guard !stack.contains(snippet.id) else {
+            return RenderedInsertion(
+                text: "",
+                warnings: ["Nested snippet recursion denied for \(snippet.title)."]
+            )
+        }
+
         let parsed = TemplateParser.parse(snippet.markdown)
-        var rendered = TemplateRenderer.render(tokens: parsed.tokens, context: context)
+        var rendered = TemplateRenderer.render(tokens: parsed.tokens, context: context) { reference in
+            guard let library else {
+                return RenderedInsertion(
+                    text: "",
+                    warnings: ["Nested snippet \(nestedDescription(reference)) requires library rendering support."]
+                )
+            }
+
+            guard let nested = resolve(reference, in: library, defaultPrefix: defaultPrefix) else {
+                return RenderedInsertion(
+                    text: "",
+                    warnings: ["Nested snippet \(nestedDescription(reference)) was not found."]
+                )
+            }
+
+            guard nested.trust == .trusted else {
+                return RenderedInsertion(
+                    text: "",
+                    warnings: ["Nested snippet \(nested.title) requires trust before rendering."]
+                )
+            }
+
+            guard nested.insertionMode != .action else {
+                return RenderedInsertion(
+                    text: "",
+                    warnings: ["Nested snippet \(nested.title) is an action and cannot render inside another snippet."]
+                )
+            }
+
+            return render(
+                snippet: nested,
+                context: context,
+                library: library,
+                defaultPrefix: defaultPrefix,
+                stack: stack + [snippet.id]
+            )
+        }
         let markdown = snippet.insertionMode == .markdown || snippet.insertionMode == .richText
             ? snippet.markdown.replacingOccurrences(of: CursorHint.marker, with: "")
             : nil
@@ -93,6 +170,77 @@ public enum ExpansionRenderer {
         rendered.warnings.append(contentsOf: parsed.issues.map(\.message))
 
         return rendered
+    }
+
+    private static func resolve(
+        _ reference: NestedSnippetReference,
+        in library: JanusLibrary,
+        defaultPrefix: String
+    ) -> Snippet? {
+        if let snippetID = reference.snippetID {
+            return library.snippets.first { $0.id == snippetID }
+        }
+
+        guard let trigger = reference.trigger else { return nil }
+        return library.snippets.first { snippet in
+            snippet.triggers.contains { snippetTrigger in
+                snippetTrigger.value == trigger
+                    || CompiledSnippetMatcher.effectiveTrigger(snippetTrigger, defaultPrefix: defaultPrefix) == trigger
+            }
+        }
+    }
+
+    private static func nestedDescription(_ reference: NestedSnippetReference) -> String {
+        reference.trigger ?? reference.snippetID?.uuidString ?? "reference"
+    }
+
+    private static func formFields(
+        snippet: Snippet,
+        library: JanusLibrary?,
+        defaultPrefix: String,
+        stack: [UUID]
+    ) -> [FormFieldDefinition] {
+        guard !stack.contains(snippet.id) else { return [] }
+        let parsed = TemplateParser.parse(snippet.markdown)
+        var fields = TemplateParser.formFields(in: parsed.tokens)
+
+        func appendUnique(_ nestedFields: [FormFieldDefinition]) {
+            for field in nestedFields where !fields.contains(where: { $0.id == field.id }) {
+                fields.append(field)
+            }
+        }
+
+        for reference in nestedReferences(in: parsed.tokens) {
+            guard let library,
+                  let nested = resolve(reference, in: library, defaultPrefix: defaultPrefix),
+                  nested.trust == .trusted,
+                  nested.insertionMode != .action
+            else {
+                continue
+            }
+
+            appendUnique(formFields(
+                snippet: nested,
+                library: library,
+                defaultPrefix: defaultPrefix,
+                stack: stack + [snippet.id]
+            ))
+        }
+
+        return fields
+    }
+
+    private static func nestedReferences(in tokens: [SnippetToken]) -> [NestedSnippetReference] {
+        tokens.flatMap { token -> [NestedSnippetReference] in
+            switch token {
+            case let .nestedSnippet(reference):
+                return [reference]
+            case let .optionalSection(section):
+                return nestedReferences(in: section.tokens)
+            default:
+                return []
+            }
+        }
     }
 }
 

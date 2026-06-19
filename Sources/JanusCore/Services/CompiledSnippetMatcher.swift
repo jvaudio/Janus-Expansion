@@ -36,6 +36,8 @@ public struct CompiledSnippetMatcher: Sendable {
 
     private let entries: [Entry]
     private let regexEntries: [RegexEntry]
+    private let snippets: [Snippet]
+    private let defaultPrefix: String
 
     public init(snippets: [Snippet], defaultPrefix: String) {
         var exact: [Entry] = []
@@ -57,6 +59,8 @@ public struct CompiledSnippetMatcher: Sendable {
 
         self.entries = exact.sorted { $0.effectiveTrigger.count > $1.effectiveTrigger.count }
         self.regexEntries = regex
+        self.snippets = snippets
+        self.defaultPrefix = defaultPrefix
     }
 
     public func match(buffer: String, focusedApplication: FocusedApplication?) -> MatchResult? {
@@ -75,7 +79,9 @@ public struct CompiledSnippetMatcher: Sendable {
                 matchedText: entry.effectiveTrigger,
                 insertion: ExpansionRenderer.render(
                     snippet: entry.snippet,
-                    context: ExpansionContext(focusedApplication: focusedApplication)
+                    context: ExpansionContext(focusedApplication: focusedApplication),
+                    library: renderLibrary,
+                    defaultPrefix: defaultPrefix
                 ).normalizedInsertion
             )
         }
@@ -96,7 +102,9 @@ public struct CompiledSnippetMatcher: Sendable {
                 matchedText: String(buffer[swiftRange]),
                 insertion: ExpansionRenderer.render(
                     snippet: entry.snippet,
-                    context: ExpansionContext(focusedApplication: focusedApplication)
+                    context: ExpansionContext(focusedApplication: focusedApplication),
+                    library: renderLibrary,
+                    defaultPrefix: defaultPrefix
                 ).normalizedInsertion
             )
         }
@@ -122,6 +130,13 @@ public struct CompiledSnippetMatcher: Sendable {
         guard buffer.count > trigger.count else { return true }
         let index = buffer.index(buffer.endIndex, offsetBy: -trigger.count - 1)
         return !buffer[index].isLetter && !buffer[index].isNumber
+    }
+
+    private var renderLibrary: JanusLibrary {
+        JanusLibrary(
+            manifest: LibraryManifest(settings: JanusSettings(defaultPrefix: defaultPrefix)),
+            snippets: snippets
+        )
     }
 
     private func isAllowed(_ snippet: Snippet, focusedApplication: FocusedApplication?) -> Bool {

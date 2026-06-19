@@ -91,6 +91,83 @@ struct TemplateRendererTests {
         #expect(fields.map(\.id) == ["name"])
     }
 
+    @Test("renders trusted nested snippets by trigger")
+    func rendersNestedSnippetsByTrigger() {
+        let signature = Snippet(
+            title: "Signature",
+            triggers: [SnippetTrigger(kind: .prefix, value: "sig", usesDefaultPrefix: true)],
+            markdown: "Regards,\nJanus"
+        )
+        let reply = Snippet(
+            title: "Reply",
+            triggers: [SnippetTrigger(kind: .prefix, value: "reply", usesDefaultPrefix: true)],
+            markdown: "Hello\n{{snippet:sig}}"
+        )
+        let library = JanusLibrary(snippets: [reply, signature])
+
+        let rendered = ExpansionRenderer.render(
+            snippet: reply,
+            library: library,
+            defaultPrefix: ":"
+        )
+
+        #expect(rendered.text == "Hello\nRegards,\nJanus")
+        #expect(rendered.warnings.isEmpty)
+    }
+
+    @Test("denies recursive nested snippets")
+    func deniesRecursiveNestedSnippets() {
+        let first = Snippet(
+            title: "First",
+            triggers: [SnippetTrigger(kind: .prefix, value: "first", usesDefaultPrefix: true)],
+            markdown: "First {{snippet:second}}"
+        )
+        let second = Snippet(
+            title: "Second",
+            triggers: [SnippetTrigger(kind: .prefix, value: "second", usesDefaultPrefix: true)],
+            markdown: "Second {{snippet:first}}"
+        )
+        let library = JanusLibrary(snippets: [first, second])
+
+        let rendered = ExpansionRenderer.render(
+            snippet: first,
+            library: library,
+            defaultPrefix: ":"
+        )
+
+        #expect(rendered.text == "First Second ")
+        #expect(rendered.warnings.contains("Nested snippet recursion denied for First."))
+    }
+
+    @Test("discovers required form fields inside nested snippets")
+    func discoversNestedFormFields() {
+        let child = Snippet(
+            title: "Child",
+            triggers: [SnippetTrigger(kind: .prefix, value: "child", usesDefaultPrefix: true)],
+            markdown: "Hello {{field:name:Name}}"
+        )
+        let parent = Snippet(
+            title: "Parent",
+            triggers: [SnippetTrigger(kind: .prefix, value: "parent", usesDefaultPrefix: true)],
+            markdown: "{{snippet:child}}"
+        )
+        let library = JanusLibrary(snippets: [parent, child])
+
+        let rendered = ExpansionRenderer.render(
+            snippet: parent,
+            library: library,
+            defaultPrefix: ":"
+        )
+        let fields = ExpansionRenderer.formFields(
+            snippet: parent,
+            library: library,
+            defaultPrefix: ":"
+        )
+
+        #expect(rendered.requiredFormIDs == ["name"])
+        #expect(fields.map(\.id) == ["name"])
+    }
+
     @Test("renders HTML for rich text snippets")
     func rendersHTMLForRichText() {
         let snippet = Snippet(

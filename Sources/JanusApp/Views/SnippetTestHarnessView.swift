@@ -40,7 +40,7 @@ struct SnippetTestHarnessView: View {
                     .formStyle(.grouped)
                     .frame(width: 280)
 
-                    SnippetRenderedPreview(snippet: snippet, context: context)
+                    SnippetRenderedPreview(snippet: snippet, context: context, library: store.library)
                 }
             } else {
                 ContentUnavailableView("No Snippet", systemImage: "doc.text", description: Text("Select a snippet to test it."))
@@ -80,10 +80,16 @@ struct SnippetTestHarnessView: View {
 private struct SnippetRenderedPreview: View {
     var snippet: Snippet
     var context: ExpansionContext
+    var library: JanusLibrary
 
     var body: some View {
         let parsed = TemplateParser.parse(snippet.markdown)
-        let rendered = ExpansionRenderer.render(snippet: snippet, context: context)
+        let rendered = ExpansionRenderer.render(
+            snippet: snippet,
+            context: context,
+            library: library,
+            defaultPrefix: library.manifest.settings.defaultPrefix
+        )
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {

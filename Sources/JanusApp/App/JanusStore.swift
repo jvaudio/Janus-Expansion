@@ -470,6 +470,10 @@ final class JanusStore: ObservableObject {
             let existing = library.manifest.packages.first { $0.name == package.name && $0.source == package.source }
             let channelID = existing?.channelID ?? UUID()
             if let existing = library.manifest.packages.first(where: { $0.name == package.name && $0.source == package.source }) {
+                captureRollbackSnapshot(for: existing.id)
+                package.id = existing.id
+                package.isPinned = existing.isPinned
+                package.pinnedVersion = existing.isPinned ? (existing.pinnedVersion ?? existing.version) : nil
                 library.snippets.removeAll { $0.packageProvenance?.packageID == existing.id }
                 library.manifest.packages.removeAll { $0.id == existing.id }
                 if let existingChannelID = existing.channelID {
@@ -479,6 +483,9 @@ final class JanusStore: ObservableObject {
             }
 
             package.channelID = channelID
+            if package.isPinned, package.pinnedVersion == nil {
+                package.pinnedVersion = package.version
+            }
             package.warnings = result.warnings
             let channel = LibraryChannelService.packageChannel(for: package)
             library.manifest.channels.removeAll { $0.id == channel.id }
@@ -517,6 +524,13 @@ final class JanusStore: ObservableObject {
         pendingPackageUpdateDiff = nil
         pendingUpdatePackageID = package.id
         pendingImportSourceLabel = package.name
+        importWarnings = []
+
+        guard !package.isPinned else {
+            isImportingPackage = false
+            packageImportStatus = "Package is pinned at \(package.pinnedVersion ?? package.version ?? "the installed version"). Unpin it before checking for updates."
+            return
+        }
 
         switch package.source {
         case let .local(path):
@@ -544,6 +558,7 @@ final class JanusStore: ObservableObject {
 
     func uninstallPackage(_ packageID: UUID) {
         let package = library.manifest.packages.first { $0.id == packageID }
+        captureRollbackSnapshot(for: packageID)
         library.manifest.packages.removeAll { $0.id == packageID }
         library.snippets.removeAll { $0.packageProvenance?.packageID == packageID }
         if let channelID = package?.channelID {
@@ -556,6 +571,45 @@ final class JanusStore: ObservableObject {
             selectedPackageID = nil
         }
         selectedSnippetID = library.snippets.first?.id
+        expansionService.reconfigure()
+    }
+
+    func setPackagePinned(_ packageID: UUID, isPinned: Bool) {
+        guard let index = library.manifest.packages.firstIndex(where: { $0.id == packageID }) else { return }
+        library.manifest.packages[index].isPinned = isPinned
+        library.manifest.packages[index].pinnedVersion = isPinned ? library.manifest.packages[index].version : nil
+
+        if let channelID = library.manifest.packages[index].channelID,
+           let channelIndex = library.manifest.channels.firstIndex(where: { $0.id == channelID }) {
+            library.manifest.channels[channelIndex].updatePolicy = isPinned ? .pinned : .manual
+        }
+    }
+
+    func packageRollbackSnapshot(for packageID: UUID) -> PackageRollbackSnapshot? {
+        PackageRollbackService.latestSnapshot(
+            for: packageID,
+            in: library.manifest.packageRollbackSnapshots
+        )
+    }
+
+    func rollbackPackage(_ packageID: UUID) {
+        guard let snapshot = packageRollbackSnapshot(for: packageID) else { return }
+        captureRollbackSnapshot(for: packageID)
+        library.manifest.packages.removeAll { $0.id == snapshot.package.id }
+        library.manifest.packages.append(snapshot.package)
+
+        if let channel = snapshot.channel {
+            library.manifest.channels.removeAll { $0.id == channel.id }
+            library.manifest.channels.append(channel)
+        }
+
+        library.snippets.removeAll { $0.packageProvenance?.packageID == snapshot.package.id }
+        library.snippets.append(contentsOf: snapshot.snippets)
+        selectedPackageID = snapshot.package.id
+        selectedFolderID = nil
+        selectedChannelID = nil
+        selectedSnippetID = snapshot.snippets.first?.id ?? library.snippets.first?.id
+        packageImportStatus = "Restored \(snapshot.package.title) from rollback snapshot."
         expansionService.reconfigure()
     }
 
@@ -697,6 +751,10 @@ final class JanusStore: ObservableObject {
     func pendingReviewCount(for package: PackageRecord) -> Int {
         guard let channelID = package.channelID else { return 0 }
         return pendingReviewCount(for: channelID)
+    }
+
+    func rollbackSnapshotCount(for packageID: UUID) -> Int {
+        library.manifest.packageRollbackSnapshots.filter { $0.package.id == packageID }.count
     }
 
     func showDiagnostics() {
@@ -1090,6 +1148,22 @@ final class JanusStore: ObservableObject {
             return nil
         }
         return packageUpdateDiff(for: package, imported: imported)
+    }
+
+    private func captureRollbackSnapshot(for packageID: UUID) {
+        guard let package = library.manifest.packages.first(where: { $0.id == packageID }) else { return }
+        let channel = package.channelID.flatMap { channelID in
+            library.manifest.channels.first { $0.id == channelID }
+        }
+        let snippets = library.snippets.filter { $0.packageProvenance?.packageID == packageID }
+        guard !snippets.isEmpty else { return }
+
+        let snapshot = PackageRollbackService.snapshot(
+            package: package,
+            channel: channel,
+            snippets: snippets
+        )
+        PackageRollbackService.upsert(snapshot, into: &library.manifest.packageRollbackSnapshots)
     }
 
     private func saveLibrary() {

@@ -179,6 +179,7 @@ final class ExpansionService: ObservableObject {
         let trigger = snippet.triggers.first ?? SnippetTrigger(kind: .exact, value: snippet.title)
         let focusedApplication = FocusedApplication.current()
         let pasteboard = NSPasteboard.general
+        let library = libraryProvider?()
         let rendered = ExpansionRenderer.render(
             snippet: snippet,
             context: ExpansionContext(
@@ -187,7 +188,9 @@ final class ExpansionService: ObservableObject {
                 pasteMode: prefersRichPaste && snippet.insertionMode == .richText ? .richText : .plainText,
                 trustState: snippet.trust,
                 packageProvenance: snippet.packageProvenance
-            )
+            ),
+            library: library,
+            defaultPrefix: library?.manifest.settings.defaultPrefix ?? ":"
         )
         let match = MatchResult(
             snippet: snippet,
@@ -445,6 +448,7 @@ final class ExpansionService: ObservableObject {
 
         isExpanding = true
         let pasteboard = NSPasteboard.general
+        let library = libraryProvider?()
         let rendered = ExpansionRenderer.render(
             snippet: match.snippet,
             context: ExpansionContext(
@@ -454,7 +458,9 @@ final class ExpansionService: ObservableObject {
                 mockedValues: mockedValues,
                 trustState: match.snippet.trust,
                 packageProvenance: match.snippet.packageProvenance
-            )
+            ),
+            library: library,
+            defaultPrefix: library?.manifest.settings.defaultPrefix ?? ":"
         )
         if !rendered.requiredFormIDs.isEmpty {
             pendingFormRequest = PendingExpansionForm(
@@ -462,7 +468,11 @@ final class ExpansionService: ObservableObject {
                 focusedApplication: focusedApplication,
                 shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
                 prefersRichPaste: prefersRichPaste,
-                fields: TemplateParser.formFields(in: match.snippet.markdown)
+                fields: ExpansionRenderer.formFields(
+                    snippet: match.snippet,
+                    library: library,
+                    defaultPrefix: library?.manifest.settings.defaultPrefix ?? ":"
+                )
                     .filter { rendered.requiredFormIDs.contains($0.id) }
             )
             buffer = ""

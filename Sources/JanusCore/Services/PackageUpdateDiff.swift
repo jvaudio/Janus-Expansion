@@ -116,14 +116,60 @@ public struct PackageUpdateDiff: Equatable, Sendable {
     }
 }
 
-public struct PackageRollbackSnapshot: Codable, Equatable, Sendable {
+public struct PackageRollbackSnapshot: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID { package.id }
     public var package: PackageRecord
+    public var channel: LibraryChannel?
     public var snippets: [Snippet]
     public var capturedAt: Date
 
-    public init(package: PackageRecord, snippets: [Snippet], capturedAt: Date = Date()) {
+    public init(
+        package: PackageRecord,
+        channel: LibraryChannel? = nil,
+        snippets: [Snippet],
+        capturedAt: Date = Date()
+    ) {
         self.package = package
+        self.channel = channel
         self.snippets = snippets
         self.capturedAt = capturedAt
+    }
+}
+
+public enum PackageRollbackService {
+    public static func snapshot(
+        package: PackageRecord,
+        channel: LibraryChannel?,
+        snippets: [Snippet],
+        capturedAt: Date = Date()
+    ) -> PackageRollbackSnapshot {
+        PackageRollbackSnapshot(
+            package: package,
+            channel: channel,
+            snippets: snippets,
+            capturedAt: capturedAt
+        )
+    }
+
+    public static func latestSnapshot(
+        for packageID: UUID,
+        in snapshots: [PackageRollbackSnapshot]
+    ) -> PackageRollbackSnapshot? {
+        snapshots
+            .filter { $0.package.id == packageID }
+            .sorted { $0.capturedAt > $1.capturedAt }
+            .first
+    }
+
+    public static func upsert(
+        _ snapshot: PackageRollbackSnapshot,
+        into snapshots: inout [PackageRollbackSnapshot],
+        limit: Int = 20
+    ) {
+        snapshots.removeAll { $0.package.id == snapshot.package.id }
+        snapshots.insert(snapshot, at: 0)
+        if snapshots.count > limit {
+            snapshots.removeLast(snapshots.count - limit)
+        }
     }
 }

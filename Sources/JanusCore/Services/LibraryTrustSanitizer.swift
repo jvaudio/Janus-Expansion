@@ -11,6 +11,7 @@ public enum LibraryTrustSanitizer {
         merged.manifest.channels = mergedByID(local.manifest.channels, remote.manifest.channels)
         merged.manifest.reviewRecords = mergedByID(local.manifest.reviewRecords, remote.manifest.reviewRecords)
         merged.manifest.aiDrafts = mergedByID(local.manifest.aiDrafts, remote.manifest.aiDrafts)
+        merged.manifest.packageRollbackSnapshots = mergedByID(local.manifest.packageRollbackSnapshots, remote.manifest.packageRollbackSnapshots)
 
         let localByID = Dictionary(uniqueKeysWithValues: local.snippets.map { ($0.id, $0) })
         let remoteByID = Dictionary(uniqueKeysWithValues: remote.snippets.map { ($0.id, $0) })

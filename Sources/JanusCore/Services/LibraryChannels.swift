@@ -99,7 +99,7 @@ public enum LibraryChannelService {
             source: package.source,
             trustPolicy: package.trust == .trusted ? .inheritSnippetTrust : .reviewRequired,
             editRights: .readOnly,
-            updatePolicy: .manual,
+            updatePolicy: package.isPinned ? .pinned : .manual,
             owner: package.author.map { LibraryChannelOwner(name: $0) },
             provenanceNote: "Imported package \(package.name).",
             subscribedAt: Date(timeIntervalSince1970: 0)

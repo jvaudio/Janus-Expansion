@@ -98,6 +98,27 @@ struct SnippetDocumentCodecTests {
         #expect(action.requestedCapabilities.isEmpty)
     }
 
+    @Test("decodes old packages without pin fields")
+    func decodesOldPackageDefaults() throws {
+        let json = """
+        {
+          "name": "medical",
+          "title": "Medical",
+          "source": {
+            "espansoHub": {
+              "name": "medical"
+            }
+          },
+          "version": "1.0.0"
+        }
+        """.data(using: .utf8)!
+
+        let package = try JSONDecoder().decode(PackageRecord.self, from: json)
+
+        #expect(!package.isPinned)
+        #expect(package.pinnedVersion == nil)
+    }
+
     @Test("validates and normalizes theme hex colors")
     func validatesThemeHex() {
         #expect(ThemeColorValidator.normalizedHex("#7C6DFF") == "#7C6DFF")

@@ -26,6 +26,7 @@ struct RoadmapFoundationTests {
         #expect(manifest.channels == [.personal])
         #expect(manifest.reviewRecords.isEmpty)
         #expect(manifest.aiDrafts.isEmpty)
+        #expect(manifest.packageRollbackSnapshots.isEmpty)
     }
 
     @Test("renders existing markdown through expansion renderer")
@@ -83,6 +84,66 @@ struct RoadmapFoundationTests {
 
         #expect(diff.changed.count == 1)
         #expect(diff.hasUnsafeChanges)
+    }
+
+    @Test("package rollback snapshots preserve package channel and snippets")
+    func packageRollbackSnapshotPreservesState() {
+        let packageID = UUID()
+        let channelID = UUID()
+        let package = PackageRecord(
+            id: packageID,
+            channelID: channelID,
+            name: "medical",
+            source: .espansoHub(name: "medical"),
+            version: "1.0.0",
+            trust: .trusted,
+            isPinned: true,
+            pinnedVersion: "1.0.0"
+        )
+        let channel = LibraryChannel(
+            id: channelID,
+            name: "Medical",
+            kind: .package,
+            source: package.source,
+            trustPolicy: .inheritSnippetTrust,
+            editRights: .readOnly,
+            updatePolicy: .pinned
+        )
+        let snippet = Snippet(
+            title: "Dose",
+            triggers: [SnippetTrigger(kind: .prefix, value: "dose", usesDefaultPrefix: true)],
+            markdown: "Take as directed.",
+            packageProvenance: PackageProvenance(packageID: packageID, channelID: channelID, packageName: package.name)
+        )
+        let older = PackageRollbackService.snapshot(
+            package: package,
+            channel: channel,
+            snippets: [snippet],
+            capturedAt: Date(timeIntervalSince1970: 100)
+        )
+        var snapshots: [PackageRollbackSnapshot] = []
+
+        PackageRollbackService.upsert(older, into: &snapshots)
+
+        #expect(snapshots.count == 1)
+        #expect(PackageRollbackService.latestSnapshot(for: packageID, in: snapshots)?.package.isPinned == true)
+        #expect(PackageRollbackService.latestSnapshot(for: packageID, in: snapshots)?.channel?.updatePolicy == .pinned)
+        #expect(PackageRollbackService.latestSnapshot(for: packageID, in: snapshots)?.snippets.first?.markdown == "Take as directed.")
+    }
+
+    @Test("pinned package channels use pinned update policy")
+    func pinnedPackageChannelsUsePinnedPolicy() {
+        let package = PackageRecord(
+            name: "medical",
+            source: .espansoHub(name: "medical"),
+            version: "1.0.0",
+            isPinned: true,
+            pinnedVersion: "1.0.0"
+        )
+
+        let channel = LibraryChannelService.packageChannel(for: package)
+
+        #expect(channel.updatePolicy == .pinned)
     }
 
     @Test("action policy denies ungranted capabilities")

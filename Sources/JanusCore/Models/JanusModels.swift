@@ -39,6 +39,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var channels: [LibraryChannel]
     public var reviewRecords: [SnippetReviewRecord]
     public var aiDrafts: [AIDraftRecord]
+    public var packageRollbackSnapshots: [PackageRollbackSnapshot]
 
     public init(
         schemaVersion: Int = 1,
@@ -49,7 +50,8 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         appRules: [AppRule] = [],
         channels: [LibraryChannel] = [.personal],
         reviewRecords: [SnippetReviewRecord] = [],
-        aiDrafts: [AIDraftRecord] = []
+        aiDrafts: [AIDraftRecord] = [],
+        packageRollbackSnapshots: [PackageRollbackSnapshot] = []
     ) {
         self.schemaVersion = schemaVersion
         self.settings = settings
@@ -60,6 +62,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.channels = channels
         self.reviewRecords = reviewRecords
         self.aiDrafts = aiDrafts
+        self.packageRollbackSnapshots = packageRollbackSnapshots
     }
 
     public static let `default` = LibraryManifest()
@@ -74,6 +77,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         case channels
         case reviewRecords
         case aiDrafts
+        case packageRollbackSnapshots
     }
 
     public init(from decoder: Decoder) throws {
@@ -87,6 +91,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.channels = try container.decodeIfPresent([LibraryChannel].self, forKey: .channels) ?? [.personal]
         self.reviewRecords = try container.decodeIfPresent([SnippetReviewRecord].self, forKey: .reviewRecords) ?? []
         self.aiDrafts = try container.decodeIfPresent([AIDraftRecord].self, forKey: .aiDrafts) ?? []
+        self.packageRollbackSnapshots = try container.decodeIfPresent([PackageRollbackSnapshot].self, forKey: .packageRollbackSnapshots) ?? []
     }
 }
 
@@ -605,6 +610,8 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
     public var readmeMarkdown: String?
     public var warnings: [String]
     public var trust: TrustState
+    public var isPinned: Bool
+    public var pinnedVersion: String?
 
     public init(
         id: UUID = UUID(),
@@ -619,7 +626,9 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
         homepage: String? = nil,
         readmeMarkdown: String? = nil,
         warnings: [String] = [],
-        trust: TrustState = .packageReviewRequired
+        trust: TrustState = .packageReviewRequired,
+        isPinned: Bool = false,
+        pinnedVersion: String? = nil
     ) {
         self.id = id
         self.channelID = channelID
@@ -634,6 +643,8 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
         self.readmeMarkdown = readmeMarkdown
         self.warnings = warnings
         self.trust = trust
+        self.isPinned = isPinned
+        self.pinnedVersion = pinnedVersion
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -650,6 +661,8 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
         case readmeMarkdown
         case warnings
         case trust
+        case isPinned
+        case pinnedVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -667,6 +680,8 @@ public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {
         self.readmeMarkdown = try container.decodeIfPresent(String.self, forKey: .readmeMarkdown)
         self.warnings = try container.decodeIfPresent([String].self, forKey: .warnings) ?? []
         self.trust = try container.decodeIfPresent(TrustState.self, forKey: .trust) ?? .packageReviewRequired
+        self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.pinnedVersion = try container.decodeIfPresent(String.self, forKey: .pinnedVersion)
     }
 }
 

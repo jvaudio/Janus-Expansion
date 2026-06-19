@@ -230,11 +230,21 @@ public enum TemplateParser {
 }
 
 public enum TemplateRenderer {
-    public static func render(tokens: [SnippetToken], context: ExpansionContext = .preview) -> RenderedInsertion {
+    public static func render(
+        tokens: [SnippetToken],
+        context: ExpansionContext = .preview,
+        nestedSnippetRenderer: ((NestedSnippetReference) -> RenderedInsertion)? = nil
+    ) -> RenderedInsertion {
         var text = ""
         var cursorOffset: Int?
         var warnings: [String] = []
         var requiredFormIDs: [String] = []
+
+        func appendRequiredFormIDs(_ ids: [String]) {
+            for id in ids where !requiredFormIDs.contains(id) {
+                requiredFormIDs.append(id)
+            }
+        }
 
         for token in tokens {
             switch token {
@@ -259,10 +269,14 @@ public enum TemplateRenderer {
                 }
             case let .optionalSection(section):
                 if context.mockedValues[section.id] == "true" {
-                    let rendered = render(tokens: section.tokens, context: context)
+                    let rendered = render(
+                        tokens: section.tokens,
+                        context: context,
+                        nestedSnippetRenderer: nestedSnippetRenderer
+                    )
                     text += rendered.text
                     warnings.append(contentsOf: rendered.warnings)
-                    requiredFormIDs.append(contentsOf: rendered.requiredFormIDs)
+                    appendRequiredFormIDs(rendered.requiredFormIDs)
                 }
             case let .date(definition):
                 text += formattedDate(definition, context: context)
@@ -279,7 +293,17 @@ public enum TemplateRenderer {
                     warnings.append("Selected text is not available in the expansion context.")
                 }
             case let .nestedSnippet(reference):
-                warnings.append("Nested snippet \(reference.trigger ?? reference.snippetID?.uuidString ?? "reference") requires library rendering support.")
+                if let nestedSnippetRenderer {
+                    let nested = nestedSnippetRenderer(reference)
+                    if cursorOffset == nil, let nestedCursorOffset = nested.cursorOffset {
+                        cursorOffset = text.count + nestedCursorOffset
+                    }
+                    text += nested.text
+                    warnings.append(contentsOf: nested.warnings)
+                    appendRequiredFormIDs(nested.requiredFormIDs)
+                } else {
+                    warnings.append("Nested snippet \(reference.trigger ?? reference.snippetID?.uuidString ?? "reference") requires library rendering support.")
+                }
             case let .randomChoice(choices):
                 text += context.mockedValues["randomChoice"] ?? choices.first ?? ""
             case let .counter(name):

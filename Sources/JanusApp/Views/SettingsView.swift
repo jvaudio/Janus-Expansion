@@ -246,6 +246,14 @@ struct SettingsView: View {
                     PackageSettingsRow(package: package)
                 }
             }
+
+            if !store.library.manifest.packageRollbackSnapshots.isEmpty {
+                Section("Rollback Snapshots") {
+                    ForEach(store.library.manifest.packageRollbackSnapshots) { snapshot in
+                        PackageRollbackSnapshotRow(snapshot: snapshot)
+                    }
+                }
+            }
         }
         .padding()
     }
@@ -513,10 +521,15 @@ private struct PackageSettingsRow: View {
             if let channel = packageChannel {
                 LabeledContent("Channel", value: channel.name)
                 LabeledContent("Channel trust", value: channel.trustPolicy.label)
+                LabeledContent("Update policy", value: channel.updatePolicy.label)
             }
             LabeledContent("Trust", value: package.trust.rawValue)
+            if package.isPinned {
+                LabeledContent("Pinned", value: package.pinnedVersion ?? package.version ?? "Installed version")
+            }
             LabeledContent("Snippets", value: "\(snippetCount)")
             LabeledContent("Pending reviews", value: "\(store.pendingReviewCount(for: package))")
+            LabeledContent("Rollback snapshots", value: "\(store.rollbackSnapshotCount(for: package.id))")
 
             if !package.packageDescription.isEmpty {
                 Text(package.packageDescription)
@@ -538,6 +551,21 @@ private struct PackageSettingsRow: View {
                 } label: {
                     Label("Update", systemImage: "arrow.triangle.2.circlepath")
                 }
+                .disabled(package.isPinned)
+                .help(package.isPinned ? "Unpin this package before checking for updates." : "Preview package updates before applying them.")
+
+                Button {
+                    store.setPackagePinned(package.id, isPinned: !package.isPinned)
+                } label: {
+                    Label(package.isPinned ? "Unpin" : "Pin Version", systemImage: package.isPinned ? "pin.slash" : "pin")
+                }
+
+                Button {
+                    store.rollbackPackage(package.id)
+                } label: {
+                    Label("Restore Snapshot", systemImage: "clock.arrow.circlepath")
+                }
+                .disabled(store.packageRollbackSnapshot(for: package.id) == nil)
 
                 Button {
                     store.trustPackage(package.id)
@@ -573,6 +601,40 @@ private struct PackageSettingsRow: View {
         case let .local(path):
             return "Local: \(path)"
         }
+    }
+}
+
+private struct PackageRollbackSnapshotRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var snapshot: PackageRollbackSnapshot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(snapshot.package.title, systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(snapshot.capturedAt, style: .date)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 12) {
+                if let version = snapshot.package.version {
+                    Text("Version \(version)")
+                }
+                Text("\(snapshot.snippets.count) snippets")
+                Text(snapshot.package.trust.rawValue)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            Button {
+                store.rollbackPackage(snapshot.package.id)
+            } label: {
+                Label("Restore Package", systemImage: "arrow.uturn.backward")
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
