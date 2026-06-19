@@ -159,6 +159,10 @@ private struct ActionReviewCard: View {
                 KeyMacroReviewBlock(analysis: keyMacro, theme: theme)
             }
 
+            if let javaScript = summary.javaScriptReview {
+                JavaScriptReviewBlock(review: javaScript, theme: theme)
+            }
+
             if summary.isImported {
                 Text("Imported actions stay review-required until explicitly trusted.")
                     .font(.caption)
@@ -181,6 +185,47 @@ private struct ActionReviewCard: View {
             return .orange
         case .failed, .timedOut:
             return .red
+        }
+    }
+}
+
+private struct JavaScriptReviewBlock: View {
+    var review: JavaScriptSandboxReview
+    var theme: JanusTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("Sandboxed JavaScript", systemImage: "curlybraces")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text(review.isAllowed ? "Allowed" : "Denied")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(review.isAllowed ? .green : .red)
+            }
+
+            Text(review.message)
+                .font(.caption)
+                .foregroundStyle(theme.mutedText)
+
+            if !review.deniedPatterns.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(review.deniedPatterns, id: \.self) { pattern in
+                        Text(pattern)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.red.opacity(0.14), in: Capsule())
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+        }
+        .padding(9)
+        .background(theme.pane, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(theme.border, lineWidth: 1)
         }
     }
 }

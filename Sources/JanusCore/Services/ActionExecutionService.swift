@@ -48,6 +48,14 @@ public enum ActionExecutionService {
             }
         }
 
+        if let action = request.snippet.action,
+           action.kind == .javaScript {
+            let review = JavaScriptSandboxService.review(source: action.source)
+            if !review.isAllowed {
+                return ActionExecutionResult(status: .denied, message: review.message)
+            }
+        }
+
         guard let timeout = request.snippet.action?.timeoutSeconds,
               timeout <= request.policy.timeoutSeconds
         else {
@@ -66,7 +74,10 @@ public enum ActionExecutionService {
             requestedCapabilities: capabilities,
             validation: validation,
             isImported: snippet.packageProvenance != nil,
-            keyMacroAnalysis: snippet.action.flatMap(KeyMacroSemantics.definition(for:)).map(KeyMacroSemantics.analyze)
+            keyMacroAnalysis: snippet.action.flatMap(KeyMacroSemantics.definition(for:)).map(KeyMacroSemantics.analyze),
+            javaScriptReview: snippet.action?.kind == .javaScript
+                ? JavaScriptSandboxService.review(source: snippet.action?.source ?? "")
+                : nil
         )
     }
 
@@ -126,6 +137,7 @@ public struct ActionReviewSummary: Codable, Equatable, Sendable {
     public var validation: ActionExecutionResult
     public var isImported: Bool
     public var keyMacroAnalysis: KeyMacroAnalysis?
+    public var javaScriptReview: JavaScriptSandboxReview?
 
     public init(
         snippetID: UUID,
@@ -133,7 +145,8 @@ public struct ActionReviewSummary: Codable, Equatable, Sendable {
         requestedCapabilities: [ActionCapability],
         validation: ActionExecutionResult,
         isImported: Bool,
-        keyMacroAnalysis: KeyMacroAnalysis? = nil
+        keyMacroAnalysis: KeyMacroAnalysis? = nil,
+        javaScriptReview: JavaScriptSandboxReview? = nil
     ) {
         self.snippetID = snippetID
         self.actionKind = actionKind
@@ -141,5 +154,6 @@ public struct ActionReviewSummary: Codable, Equatable, Sendable {
         self.validation = validation
         self.isImported = isImported
         self.keyMacroAnalysis = keyMacroAnalysis
+        self.javaScriptReview = javaScriptReview
     }
 }

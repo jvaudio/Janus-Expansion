@@ -148,4 +148,43 @@ struct ActionExecutionServiceTests {
         #expect(result.message.contains("Key macro requires review"))
         #expect(reviewedResult.status == .succeeded)
     }
+
+    @Test("allows sandboxed JavaScript with capability grant")
+    func allowsSandboxedJavaScript() {
+        let snippet = Snippet(
+            title: "Transform",
+            triggers: [SnippetTrigger(kind: .prefix, value: "js", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .javaScript, source: "return Janus.uppercase(input.selection);")
+        )
+        let policy = ActionExecutionPolicy(allowedCapabilities: [.javaScript, .selectionRead])
+
+        let result = ActionExecutionService.validate(ActionExecutionRequest(snippet: snippet, policy: policy))
+        let summary = ActionExecutionService.reviewSummary(for: snippet, policy: policy)
+
+        #expect(result.status == .succeeded)
+        #expect(summary.javaScriptReview?.isAllowed == true)
+    }
+
+    @Test("denies unsafe JavaScript even with capability grant")
+    func deniesUnsafeJavaScript() {
+        let snippet = Snippet(
+            title: "Fetch",
+            triggers: [SnippetTrigger(kind: .prefix, value: "fetch", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .javaScript, source: #"return fetch("https://example.com");"#)
+        )
+        let policy = ActionExecutionPolicy(allowedCapabilities: [.javaScript])
+
+        let result = ActionExecutionService.validate(ActionExecutionRequest(snippet: snippet, policy: policy))
+        let summary = ActionExecutionService.reviewSummary(for: snippet, policy: policy)
+
+        #expect(result.status == .denied)
+        #expect(summary.javaScriptReview?.isAllowed == false)
+        #expect(summary.javaScriptReview?.deniedPatterns.contains("fetch") == true)
+    }
 }
