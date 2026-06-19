@@ -14,6 +14,7 @@ final class ExpansionService: ObservableObject {
     @Published private(set) var lastObservedInput = "None"
     @Published private(set) var monitorSource = "None"
     @Published private(set) var diagnosticEvents: [ExpansionDiagnosticEvent] = []
+    @Published private(set) var pendingFormRequest: PendingExpansionForm?
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -25,6 +26,7 @@ final class ExpansionService: ObservableObject {
     private var cachedMatcher: CompiledSnippetMatcher?
     private var cachedMatcherSignature: Int?
     private var diagnostics = ExpansionDiagnosticBuffer(capacity: 120)
+    var onPendingFormRequestChanged: (() -> Void)?
     private let maxBufferLength = 128
 
     deinit {
@@ -186,6 +188,44 @@ final class ExpansionService: ObservableObject {
         expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: false)
     }
 
+    func submitPendingForm(values: [String: String]) {
+        guard let request = pendingFormRequest else { return }
+        pendingFormRequest = nil
+        onPendingFormRequestChanged?()
+
+        if let bundleIdentifier = request.focusedApplication?.bundleIdentifier {
+            NSWorkspace.shared.runningApplications
+                .first { $0.bundleIdentifier == bundleIdentifier }?
+                .activate(options: [])
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            self.expand(
+                request.match,
+                focusedApplication: request.focusedApplication,
+                shouldDeleteTypedTrigger: request.shouldDeleteTypedTrigger,
+                mockedValues: values
+            )
+        }
+    }
+
+    func cancelPendingForm() {
+        guard let request = pendingFormRequest else { return }
+        pendingFormRequest = nil
+        buffer = ""
+        lastExpansionStatus = "Canceled fill-in for \(request.match.snippet.title)"
+        emit(
+            kind: .actionDenied,
+            severity: .info,
+            message: lastExpansionStatus,
+            snippetID: request.match.snippet.id,
+            snippetTitle: request.match.snippet.title,
+            trigger: request.match.matchedText,
+            focusedApplication: request.focusedApplication
+        )
+        onPendingFormRequestChanged?()
+    }
+
     private func startEventTap() {
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
         let userInfo = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
@@ -302,7 +342,12 @@ final class ExpansionService: ObservableObject {
         }
     }
 
-    private func expand(_ match: MatchResult, focusedApplication: FocusedApplication?, shouldDeleteTypedTrigger: Bool) {
+    private func expand(
+        _ match: MatchResult,
+        focusedApplication: FocusedApplication?,
+        shouldDeleteTypedTrigger: Bool,
+        mockedValues: [String: String] = [:]
+    ) {
         guard match.snippet.insertionMode != .action else {
             lastExpansionStatus = "Action snippets require explicit execution support"
             emit(
@@ -326,10 +371,34 @@ final class ExpansionService: ObservableObject {
                 focusedApplication: focusedApplication,
                 clipboardText: pasteboard.string(forType: .string),
                 pasteMode: match.snippet.insertionMode == .richText ? .richText : .plainText,
+                mockedValues: mockedValues,
                 trustState: match.snippet.trust,
                 packageProvenance: match.snippet.packageProvenance
             )
         )
+        if !rendered.requiredFormIDs.isEmpty {
+            pendingFormRequest = PendingExpansionForm(
+                match: match,
+                focusedApplication: focusedApplication,
+                shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
+                fields: TemplateParser.formFields(in: match.snippet.markdown)
+                    .filter { rendered.requiredFormIDs.contains($0.id) }
+            )
+            buffer = ""
+            isExpanding = false
+            lastExpansionStatus = "Fill-in values required for \(match.snippet.title)"
+            emit(
+                kind: .actionDenied,
+                severity: .warning,
+                message: lastExpansionStatus,
+                snippetID: match.snippet.id,
+                snippetTitle: match.snippet.title,
+                trigger: match.matchedText,
+                focusedApplication: focusedApplication
+            )
+            onPendingFormRequestChanged?()
+            return
+        }
         let insertion = rendered.normalizedInsertion
         let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
 
@@ -627,6 +696,14 @@ private struct KeyboardInput: Sendable {
     var keyCode: UInt16
     var modifierFlagsRawValue: UInt
     var characters: String?
+}
+
+struct PendingExpansionForm: Identifiable {
+    var id = UUID()
+    var match: MatchResult
+    var focusedApplication: FocusedApplication?
+    var shouldDeleteTypedTrigger: Bool
+    var fields: [FormFieldDefinition]
 }
 
 private struct PasteboardSnapshot {

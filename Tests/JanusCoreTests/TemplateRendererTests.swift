@@ -75,4 +75,19 @@ struct TemplateRendererTests {
         #expect(rendered.text == "Hello  Janus")
         #expect(rendered.cursorOffset == 6)
     }
+
+    @Test("deduplicates repeated required form fields")
+    func deduplicatesRepeatedFields() {
+        let snippet = Snippet(
+            title: "Repeat",
+            triggers: [SnippetTrigger(kind: .prefix, value: "repeat", usesDefaultPrefix: true)],
+            markdown: "{{field:name:Name}} and {{field:name:Name}}"
+        )
+
+        let rendered = ExpansionRenderer.render(snippet: snippet)
+        let fields = TemplateParser.formFields(in: snippet.markdown)
+
+        #expect(rendered.requiredFormIDs == ["name"])
+        #expect(fields.map(\.id) == ["name"])
+    }
 }

@@ -67,6 +67,17 @@ struct ContentView: View {
             SnippetTestHarnessView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: Binding(
+            get: { store.isExpansionFormPresented },
+            set: { isPresented in
+                if !isPresented {
+                    store.cancelExpansionForm()
+                }
+            }
+        )) {
+            ExpansionFormView()
+                .environmentObject(store)
+        }
     }
 }
 

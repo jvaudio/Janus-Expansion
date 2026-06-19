@@ -33,6 +33,7 @@ final class JanusStore: ObservableObject {
     @Published var isDiagnosticsPresented = false
     @Published var isQuickInsertPresented = false
     @Published var isSnippetTestPresented = false
+    @Published var isExpansionFormPresented = false
     @Published var quickInsertSearch = ""
 
     let expansionService = ExpansionService()
@@ -57,6 +58,9 @@ final class JanusStore: ObservableObject {
 
     func startExpansionMonitoring() {
         normalizeTriggers()
+        expansionService.onPendingFormRequestChanged = { [weak self] in
+            self?.isExpansionFormPresented = self?.expansionService.pendingFormRequest != nil
+        }
         expansionService.start { [weak self] in
             self?.library ?? JanusLibrary()
         }
@@ -467,6 +471,19 @@ final class JanusStore: ObservableObject {
         isQuickInsertPresented = false
         selectedSnippetID = snippet.id
         expansionService.insertSnippet(snippet)
+        isExpansionFormPresented = expansionService.pendingFormRequest != nil
+        syncExpansionServiceStatus()
+    }
+
+    func submitExpansionForm(values: [String: String]) {
+        expansionService.submitPendingForm(values: values)
+        isExpansionFormPresented = expansionService.pendingFormRequest != nil
+        syncExpansionServiceStatus()
+    }
+
+    func cancelExpansionForm() {
+        expansionService.cancelPendingForm()
+        isExpansionFormPresented = false
         syncExpansionServiceStatus()
     }
 

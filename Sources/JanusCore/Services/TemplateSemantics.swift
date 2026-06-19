@@ -128,6 +128,35 @@ public enum TemplateParser {
         return TemplateParseResult(tokens: tokens, issues: issues)
     }
 
+    public static func formFields(in markdown: String) -> [FormFieldDefinition] {
+        formFields(in: parse(markdown).tokens)
+    }
+
+    public static func formFields(in tokens: [SnippetToken]) -> [FormFieldDefinition] {
+        var fields: [FormFieldDefinition] = []
+
+        func appendUnique(_ field: FormFieldDefinition) {
+            if !fields.contains(where: { $0.id == field.id }) {
+                fields.append(field)
+            }
+        }
+
+        for token in tokens {
+            switch token {
+            case let .formField(field):
+                appendUnique(field)
+            case let .optionalSection(section):
+                for field in formFields(in: section.tokens) {
+                    appendUnique(field)
+                }
+            default:
+                break
+            }
+        }
+
+        return fields
+    }
+
     private static func appendText(_ text: String, to tokens: inout [SnippetToken]) {
         guard !text.isEmpty else { return }
         let parts = text.components(separatedBy: CursorHint.marker)
@@ -223,7 +252,7 @@ public enum TemplateRenderer {
                 if let value = context.mockedValues[field.id] {
                     text += value
                 } else {
-                    if field.isRequired {
+                    if field.isRequired, !requiredFormIDs.contains(field.id) {
                         requiredFormIDs.append(field.id)
                     }
                     warnings.append("Form field \(field.label) requires a value.")
