@@ -151,6 +151,43 @@ struct ConflictAndSyncTests {
         #expect(preview.changes.first?.reviewReasons.contains("Remote change comes from package provenance.") == true)
     }
 
+    @Test("previews remote dynamic regex and app scope changes before sync")
+    func previewsRemoteDynamicRegexAndScopeChanges() {
+        let id = UUID()
+        let local = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Local Text",
+                triggers: [SnippetTrigger(kind: .prefix, value: "safe", usesDefaultPrefix: true)],
+                markdown: "safe",
+                updatedAt: Date(timeIntervalSince1970: 100)
+            )
+        ])
+        let remote = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Remote Dynamic",
+                triggers: [SnippetTrigger(kind: .regex, value: #"safe-\d+"#)],
+                appScopes: [AppScopeRule(bundleIdentifier: "com.example.app")],
+                markdown: "{{clipboard}}",
+                updatedAt: Date(timeIntervalSince1970: 200)
+            )
+        ])
+
+        let preview = GitHubSyncPlanner.preview(
+            local: local,
+            remote: remote,
+            remoteURL: "https://github.com/example/snippets.git",
+            branch: "team"
+        )
+
+        #expect(preview.downloadCount == 1)
+        #expect(preview.reviewRequiredCount == 1)
+        #expect(preview.changes.first?.reviewReasons.contains("Remote change introduces or changes dynamic template content.") == true)
+        #expect(preview.changes.first?.reviewReasons.contains("Remote change modifies regex trigger usage.") == true)
+        #expect(preview.changes.first?.reviewReasons.contains("Remote change modifies app scope.") == true)
+    }
+
     @Test("previews same timestamp changes as blocking conflicts")
     func previewsSyncConflicts() {
         let id = UUID()

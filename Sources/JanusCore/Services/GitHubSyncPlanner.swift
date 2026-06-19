@@ -259,7 +259,7 @@ public enum GitHubSyncPlanner {
     ) -> GitHubSyncSnippetChange? {
         guard local != nil || remote != nil else { return nil }
 
-        let reviewReasons = reviewReasons(kind: kind, local: local, remote: remote)
+        let reviewReasons = remoteReviewReasons(kind: kind, local: local, remote: remote)
         let title = remote?.title ?? local?.title ?? "Snippet"
         return GitHubSyncSnippetChange(
             snippetID: id,
@@ -278,7 +278,7 @@ public enum GitHubSyncPlanner {
         )
     }
 
-    private static func reviewReasons(kind: GitHubSyncChangeKind, local: Snippet?, remote: Snippet?) -> [String] {
+    public static func remoteReviewReasons(kind: GitHubSyncChangeKind, local: Snippet?, remote: Snippet?) -> [String] {
         guard kind == .downloadRemote || kind == .conflict else { return [] }
         guard let remote else { return [] }
 
@@ -295,11 +295,20 @@ public enum GitHubSyncPlanner {
         if let local, local.trust != remote.trust {
             reasons.append("Remote change modifies trust state.")
         }
+        let localDynamicMarkers = local.map { PackageUpdateDiff.dynamicMarkers(in: $0.markdown) } ?? []
+        let remoteDynamicMarkers = PackageUpdateDiff.dynamicMarkers(in: remote.markdown)
+        if !remoteDynamicMarkers.isEmpty, localDynamicMarkers != remoteDynamicMarkers {
+            reasons.append("Remote change introduces or changes dynamic template content.")
+        }
         if let local, local.triggers.contains(where: { $0.kind == .regex }) != remote.triggers.contains(where: { $0.kind == .regex }) {
             reasons.append("Remote change modifies regex trigger usage.")
+        } else if local == nil, remote.triggers.contains(where: { $0.kind == .regex }) {
+            reasons.append("Remote change introduces regex trigger usage.")
         }
         if let local, local.appScopes != remote.appScopes {
             reasons.append("Remote change modifies app scope.")
+        } else if local == nil, !remote.appScopes.isEmpty {
+            reasons.append("Remote change introduces app scope.")
         }
 
         return reasons

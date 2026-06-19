@@ -105,6 +105,55 @@ struct SecurityHardeningTests {
         #expect(merged.snippets.first?.trust == .packageReviewRequired)
     }
 
+    @Test("remote dynamic regex and scoped changes require review")
+    func remoteDynamicRegexAndScopedChangesRequireReview() {
+        let id = UUID()
+        let local = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Local Text",
+                triggers: [SnippetTrigger(kind: .prefix, value: "safe", usesDefaultPrefix: true)],
+                markdown: "safe",
+                trust: .trusted,
+                updatedAt: Date(timeIntervalSince1970: 10)
+            )
+        ])
+        let remote = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Remote Dynamic",
+                triggers: [SnippetTrigger(kind: .regex, value: #"safe-\d+"#)],
+                appScopes: [AppScopeRule(bundleIdentifier: "com.example.app")],
+                markdown: "{{clipboard}}",
+                trust: .trusted,
+                updatedAt: Date(timeIntervalSince1970: 20)
+            )
+        ])
+
+        let merged = LibraryTrustSanitizer.merge(local: local, remote: remote, remoteURL: "https://example.com/repo.git")
+
+        #expect(merged.snippets.first?.title == "Remote Dynamic")
+        #expect(merged.snippets.first?.trust == .packageReviewRequired)
+    }
+
+    @Test("new remote regex and scoped snippets require review")
+    func newRemoteRegexAndScopedSnippetsRequireReview() {
+        let remote = JanusLibrary(snippets: [
+            Snippet(
+                title: "Remote Scoped Regex",
+                triggers: [SnippetTrigger(kind: .regex, value: #"ticket-\d+"#)],
+                appScopes: [AppScopeRule(bundleIdentifier: "com.example.app")],
+                markdown: "plain",
+                trust: .trusted,
+                updatedAt: Date(timeIntervalSince1970: 20)
+            )
+        ])
+
+        let merged = LibraryTrustSanitizer.merge(local: JanusLibrary(), remote: remote, remoteURL: "https://example.com/repo.git")
+
+        #expect(merged.snippets.first?.trust == .packageReviewRequired)
+    }
+
     @Test("package source policy allows HTTPS and SSH but rejects local transports")
     func validatesPackageRemoteURLs() throws {
         #expect(try PackageSourcePolicy.normalizedRemoteURL(" https://github.com/org/repo.git ") == "https://github.com/org/repo.git")

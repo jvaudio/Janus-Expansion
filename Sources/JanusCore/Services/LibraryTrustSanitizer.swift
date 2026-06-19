@@ -38,27 +38,18 @@ public enum LibraryTrustSanitizer {
     }
 
     private static func sanitizedRemoteSnippet(_ remote: Snippet, matchingLocal local: Snippet?) -> Snippet {
-        if let local, local.trust != remote.trust {
-            var sanitized = remote
-            sanitized.trust = .packageReviewRequired
-            return sanitized
-        }
-
-        guard requiresTrustBoundary(remote) else {
-            return remote
-        }
-
-        guard let local, local.trust == .trusted, local == remote else {
+        let reviewReasons = GitHubSyncPlanner.remoteReviewReasons(
+            kind: .downloadRemote,
+            local: local,
+            remote: remote
+        )
+        if !reviewReasons.isEmpty {
             var sanitized = remote
             sanitized.trust = .packageReviewRequired
             return sanitized
         }
 
         return remote
-    }
-
-    private static func requiresTrustBoundary(_ snippet: Snippet) -> Bool {
-        snippet.action != nil || snippet.packageProvenance != nil || snippet.insertionMode == .action
     }
 
     private static func mergedByID<T: Identifiable>(_ local: [T], _ remote: [T]) -> [T] where T.ID: Hashable {
