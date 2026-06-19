@@ -56,12 +56,33 @@ struct LibraryHealthView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         List(issues) { issue in
-                            Button {
-                                store.selectHealthIssue(issue)
-                            } label: {
-                                LibraryHealthIssueRow(issue: issue, snippetTitle: snippetTitle(for: issue), theme: theme)
+                            if issue.kind == .conflict,
+                               let snippetID = issue.snippetID,
+                               let conflict = store.conflict(containing: snippetID) {
+                                LibraryConflictIssueRow(
+                                    issue: issue,
+                                    conflict: conflict,
+                                    snippetTitle: snippetTitle(for: issue),
+                                    theme: theme
+                                ) {
+                                    store.selectHealthIssue(issue)
+                                } rename: {
+                                    store.renameConflictingTrigger(snippetID: snippetID)
+                                } scope: {
+                                    store.scopeConflictSnippetToCurrentApp(snippetID: snippetID)
+                                } disable: {
+                                    store.disableConflictSnippet(snippetID: snippetID)
+                                } keepTrustedLocal: {
+                                    store.keepTrustedLocalForConflict(snippetID: snippetID)
+                                }
+                            } else {
+                                Button {
+                                    store.selectHealthIssue(issue)
+                                } label: {
+                                    LibraryHealthIssueRow(issue: issue, snippetTitle: snippetTitle(for: issue), theme: theme)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                         .listStyle(.inset)
                     }
@@ -428,5 +449,59 @@ private struct LibraryHealthIssueRow: View {
         case .error:
             return .red
         }
+    }
+}
+
+private struct LibraryConflictIssueRow: View {
+    var issue: LibraryHealthIssue
+    var conflict: TriggerConflict
+    var snippetTitle: String?
+    var theme: JanusTheme
+    var open: () -> Void
+    var rename: () -> Void
+    var scope: () -> Void
+    var disable: () -> Void
+    var keepTrustedLocal: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            LibraryHealthIssueRow(issue: issue, snippetTitle: snippetTitle, theme: theme)
+
+            HStack(spacing: 8) {
+                Text(conflict.provenanceSummary)
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedText)
+
+                Spacer()
+
+                Button("Open") {
+                    open()
+                }
+                .font(.caption)
+
+                Button("Rename") {
+                    rename()
+                }
+                .font(.caption)
+
+                Button("Scope") {
+                    scope()
+                }
+                .font(.caption)
+
+                if conflict.suggestedFixes.contains(.keepTrustedLocal) {
+                    Button("Keep Local") {
+                        keepTrustedLocal()
+                    }
+                    .font(.caption)
+                }
+
+                Button("Disable", role: .destructive) {
+                    disable()
+                }
+                .font(.caption)
+            }
+        }
+        .padding(.vertical, 5)
     }
 }

@@ -982,11 +982,64 @@ final class JanusStore: ObservableObject {
         isLibraryHealthPresented = false
     }
 
+    func conflict(containing snippetID: UUID) -> TriggerConflict? {
+        ConflictResolutionService.conflict(containing: snippetID, in: library)
+    }
+
+    func renameConflictingTrigger(snippetID: UUID) {
+        guard let conflict = conflict(containing: snippetID),
+              ConflictResolutionService.renameConflictingTrigger(
+                snippetID: snippetID,
+                conflictTrigger: conflict.trigger,
+                in: &library
+              ) != nil
+        else { return }
+
+        selectedSnippetID = snippetID
+        expansionService.reconfigure()
+    }
+
+    func disableConflictSnippet(snippetID: UUID) {
+        guard ConflictResolutionService.disableSnippet(snippetID: snippetID, in: &library) else { return }
+        selectedSnippetID = snippetID
+        expansionService.reconfigure()
+    }
+
+    func scopeConflictSnippetToCurrentApp(snippetID: UUID) {
+        guard let app = currentFocusedApplication(),
+              ConflictResolutionService.scopeSnippetToFocusedApp(
+                snippetID: snippetID,
+                focusedApplication: app,
+                in: &library
+              )
+        else { return }
+
+        selectedSnippetID = snippetID
+        expansionService.reconfigure()
+    }
+
+    func keepTrustedLocalForConflict(snippetID: UUID) {
+        guard let conflict = conflict(containing: snippetID),
+              !ConflictResolutionService.keepTrustedLocal(conflict: conflict, in: &library).isEmpty
+        else { return }
+
+        selectedSnippetID = snippetID
+        expansionService.reconfigure()
+    }
+
     private func recordUsageEvent(_ event: SnippetUsageEvent) {
         guard library.manifest.settings.usageTrackingEnabled else { return }
         isRecordingUsageMetric = true
         LibraryUsageService.record(event, metrics: &library.usageMetrics)
         isRecordingUsageMetric = false
+    }
+
+    private func currentFocusedApplication() -> FocusedApplication? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        return FocusedApplication(
+            bundleIdentifier: app.bundleIdentifier,
+            processName: app.localizedName ?? app.executableURL?.lastPathComponent ?? "Unknown"
+        )
     }
 
     func addBlankAppScope() {

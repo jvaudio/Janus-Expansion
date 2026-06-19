@@ -22,6 +22,71 @@ struct ConflictAndSyncTests {
         #expect(report.tagColorIssues.count == 1)
     }
 
+    @Test("renames disables and scopes conflict snippets explicitly")
+    func resolvesConflictsWithSafeExplicitFixes() {
+        let firstID = UUID()
+        let secondID = UUID()
+        let trigger = SnippetTrigger(kind: .prefix, value: "gm", usesDefaultPrefix: true)
+        var library = JanusLibrary(snippets: [
+            Snippet(id: firstID, title: "One", triggers: [trigger], markdown: "one"),
+            Snippet(id: secondID, title: "Two", triggers: [trigger], markdown: "two")
+        ])
+
+        let renamed = ConflictResolutionService.renameConflictingTrigger(
+            snippetID: secondID,
+            conflictTrigger: ":gm",
+            in: &library,
+            now: Date(timeIntervalSince1970: 100)
+        )
+        let scoped = ConflictResolutionService.scopeSnippetToFocusedApp(
+            snippetID: firstID,
+            focusedApplication: FocusedApplication(bundleIdentifier: "com.example.app", processName: "Example App"),
+            in: &library,
+            now: Date(timeIntervalSince1970: 200)
+        )
+        let disabled = ConflictResolutionService.disableSnippet(
+            snippetID: secondID,
+            in: &library,
+            now: Date(timeIntervalSince1970: 300)
+        )
+
+        #expect(renamed == ":gm-2")
+        #expect(library.snippets.first { $0.id == secondID }?.triggers.first?.value == "gm-2")
+        #expect(scoped)
+        #expect(library.snippets.first { $0.id == firstID }?.appScopes.first?.bundleIdentifier == "com.example.app")
+        #expect(disabled)
+        #expect(library.snippets.first { $0.id == secondID }?.trust == .disabled)
+    }
+
+    @Test("keep trusted local disables package conflict participants")
+    func keepTrustedLocalDisablesPackageParticipants() {
+        let localID = UUID()
+        let packageID = UUID()
+        let trigger = SnippetTrigger(kind: .prefix, value: "gm", usesDefaultPrefix: true)
+        var library = JanusLibrary(snippets: [
+            Snippet(id: localID, title: "Local", triggers: [trigger], markdown: "local"),
+            Snippet(
+                id: packageID,
+                title: "Package",
+                triggers: [trigger],
+                markdown: "package",
+                packageProvenance: PackageProvenance(packageName: "pkg"),
+                trust: .packageReviewRequired
+            )
+        ])
+        let conflict = ConflictDetector.report(for: library).triggerConflicts[0]
+
+        let disabledIDs = ConflictResolutionService.keepTrustedLocal(
+            conflict: conflict,
+            in: &library,
+            now: Date(timeIntervalSince1970: 400)
+        )
+
+        #expect(disabledIDs == [packageID])
+        #expect(library.snippets.first { $0.id == localID }?.trust == .trusted)
+        #expect(library.snippets.first { $0.id == packageID }?.trust == .disabled)
+    }
+
     @Test("plans item-level sync decisions")
     func plansSync() {
         let shared = UUID()
