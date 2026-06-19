@@ -56,6 +56,33 @@ struct CompiledSnippetMatcherTests {
         #expect(matcher.match(buffer: ":secret", focusedApplication: notes)?.snippet.title == "Private")
     }
 
+    @Test("evaluates app scope preview states")
+    func appScopeEvaluationStates() {
+        let unrestricted = Snippet(
+            title: "Everywhere",
+            triggers: [SnippetTrigger(kind: .prefix, value: "all", usesDefaultPrefix: true)],
+            markdown: "all"
+        )
+        let scoped = Snippet(
+            title: "Scoped",
+            triggers: [SnippetTrigger(kind: .prefix, value: "scoped", usesDefaultPrefix: true)],
+            appScopes: [
+                AppScopeRule(bundleIdentifier: "com.apple.Notes", processNameRegex: "Notes", isEnabled: true),
+                AppScopeRule(bundleIdentifier: "com.apple.Terminal", isEnabled: false)
+            ],
+            markdown: "scoped"
+        )
+        let notes = FocusedApplication(bundleIdentifier: "com.apple.Notes", processName: "Notes")
+        let terminal = FocusedApplication(bundleIdentifier: "com.apple.Terminal", processName: "Terminal")
+        let safari = FocusedApplication(bundleIdentifier: "com.apple.Safari", processName: "Safari")
+
+        #expect(AppScopeEvaluationService.evaluate(snippet: unrestricted, focusedApplication: nil).status == .unrestricted)
+        #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: nil).status == .missingFocusedApplication)
+        #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: notes).status == .allowedByMatchingRule)
+        #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: terminal).status == .blockedByMatchingRule)
+        #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: safari).status == .allowedByDefaultNoMatch)
+    }
+
     @Test("supports regex triggers")
     func regexMatch() {
         let snippet = Snippet(

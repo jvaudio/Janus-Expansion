@@ -90,6 +90,10 @@ private struct SnippetRenderedPreview: View {
             library: library,
             defaultPrefix: library.manifest.settings.defaultPrefix
         )
+        let appScopeEvaluation = AppScopeEvaluationService.evaluate(
+            snippet: snippet,
+            focusedApplication: context.focusedApplication
+        )
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -105,6 +109,10 @@ private struct SnippetRenderedPreview: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
+
+            Label(appScopeEvaluation.message, systemImage: appScopeEvaluation.isAllowed ? "scope" : "nosign")
+                .font(.caption)
+                .foregroundStyle(appScopeEvaluation.isAllowed ? .blue : .orange)
 
             GroupBox("Rendered Output") {
                 ScrollView {

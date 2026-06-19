@@ -141,58 +141,17 @@ public struct CompiledSnippetMatcher: Sendable {
 
     private func isAllowed(_ snippet: Snippet, focusedApplication: FocusedApplication?) -> Bool {
         guard snippet.trust == .trusted else { return false }
-        guard !snippet.appScopes.isEmpty else { return true }
-        guard let focusedApplication else { return false }
-
-        for scope in snippet.appScopes {
-            if matches(scope, focusedApplication: focusedApplication) {
-                return scope.isEnabled
-            }
-        }
-
-        return true
+        return AppScopeEvaluationService.evaluate(
+            snippet: snippet,
+            focusedApplication: focusedApplication
+        ).isAllowed
     }
 
     public static func scopeDenialReason(snippet: Snippet, focusedApplication: FocusedApplication?) -> String? {
-        guard !snippet.appScopes.isEmpty else { return nil }
-        guard let focusedApplication else {
-            return "Snippet has app scopes, but no focused app context is available."
-        }
-
-        for scope in snippet.appScopes {
-            guard matches(scope, focusedApplication: focusedApplication) else { continue }
-            if !scope.isEnabled {
-                return "Snippet is disabled for \(focusedApplication.processName)."
-            }
-            return nil
-        }
-
-        return nil
-    }
-
-    private static func matches(_ scope: AppScopeRule, focusedApplication: FocusedApplication) -> Bool {
-        if let bundleIdentifier = scope.bundleIdentifier,
-           bundleIdentifier != focusedApplication.bundleIdentifier {
-            return false
-        }
-
-        if let processNameRegex = scope.processNameRegex,
-           focusedApplication.processName.range(of: processNameRegex, options: .regularExpression) == nil {
-            return false
-        }
-
-        if let windowTitleRegex = scope.windowTitleRegex {
-            guard let windowTitle = focusedApplication.windowTitle,
-                  windowTitle.range(of: windowTitleRegex, options: .regularExpression) != nil
-            else {
-                return false
-            }
-        }
-
-        return true
-    }
-
-    private func matches(_ scope: AppScopeRule, focusedApplication: FocusedApplication) -> Bool {
-        Self.matches(scope, focusedApplication: focusedApplication)
+        let evaluation = AppScopeEvaluationService.evaluate(
+            snippet: snippet,
+            focusedApplication: focusedApplication
+        )
+        return evaluation.isAllowed ? nil : evaluation.message
     }
 }

@@ -1027,6 +1027,13 @@ final class JanusStore: ObservableObject {
         expansionService.reconfigure()
     }
 
+    func currentAppScopeEvaluation(for snippet: Snippet) -> AppScopeEvaluation {
+        AppScopeEvaluationService.evaluate(
+            snippet: snippet,
+            focusedApplication: currentFocusedApplication()
+        )
+    }
+
     private func recordUsageEvent(_ event: SnippetUsageEvent) {
         guard library.manifest.settings.usageTrackingEnabled else { return }
         isRecordingUsageMetric = true

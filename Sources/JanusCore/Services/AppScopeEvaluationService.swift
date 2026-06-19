@@ -1,0 +1,87 @@
+import Foundation
+
+public enum AppScopeEvaluationStatus: String, Codable, Sendable {
+    case unrestricted
+    case missingFocusedApplication
+    case allowedByMatchingRule
+    case blockedByMatchingRule
+    case allowedByDefaultNoMatch
+}
+
+public struct AppScopeEvaluation: Codable, Equatable, Sendable {
+    public var status: AppScopeEvaluationStatus
+    public var message: String
+
+    public init(status: AppScopeEvaluationStatus, message: String) {
+        self.status = status
+        self.message = message
+    }
+
+    public var isAllowed: Bool {
+        switch status {
+        case .unrestricted, .allowedByMatchingRule, .allowedByDefaultNoMatch:
+            return true
+        case .missingFocusedApplication, .blockedByMatchingRule:
+            return false
+        }
+    }
+}
+
+public enum AppScopeEvaluationService {
+    public static func evaluate(
+        snippet: Snippet,
+        focusedApplication: FocusedApplication?
+    ) -> AppScopeEvaluation {
+        guard !snippet.appScopes.isEmpty else {
+            return AppScopeEvaluation(status: .unrestricted, message: "Available in all apps.")
+        }
+
+        guard let focusedApplication else {
+            return AppScopeEvaluation(
+                status: .missingFocusedApplication,
+                message: "Snippet has app scopes, but no focused app context is available."
+            )
+        }
+
+        for scope in snippet.appScopes where matches(scope, focusedApplication: focusedApplication) {
+            if scope.isEnabled {
+                return AppScopeEvaluation(
+                    status: .allowedByMatchingRule,
+                    message: "Allowed for \(focusedApplication.processName) by app-scope rule."
+                )
+            }
+
+            return AppScopeEvaluation(
+                status: .blockedByMatchingRule,
+                message: "Snippet is disabled for \(focusedApplication.processName)."
+            )
+        }
+
+        return AppScopeEvaluation(
+            status: .allowedByDefaultNoMatch,
+            message: "No app-scope rule matches \(focusedApplication.processName); snippet remains available by default."
+        )
+    }
+
+    public static func matches(_ scope: AppScopeRule, focusedApplication: FocusedApplication) -> Bool {
+        if let bundleIdentifier = scope.bundleIdentifier,
+           bundleIdentifier != focusedApplication.bundleIdentifier {
+            return false
+        }
+
+        if let processNameRegex = scope.processNameRegex,
+           focusedApplication.processName.range(of: processNameRegex, options: .regularExpression) == nil {
+            return false
+        }
+
+        if let windowTitleRegex = scope.windowTitleRegex {
+            guard let windowTitle = focusedApplication.windowTitle,
+                  windowTitle.range(of: windowTitleRegex, options: .regularExpression) != nil
+            else {
+                return false
+            }
+        }
+
+        return true
+    }
+}

@@ -80,6 +80,13 @@ private struct QuickInsertRow: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    if !snippet.appScopes.isEmpty {
+                        let evaluation = store.currentAppScopeEvaluation(for: snippet)
+                        Label(appScopeLabel(evaluation), systemImage: appScopeIcon(evaluation))
+                            .font(.caption2)
+                            .foregroundStyle(appScopeColor(evaluation))
+                    }
+
                     Spacer()
 
                     if snippet.insertionMode == .action || snippet.trust != .trusted {
@@ -101,6 +108,29 @@ private struct QuickInsertRow: View {
             defaultPrefix: store.library.manifest.settings.defaultPrefix
         ).text
             .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    private func appScopeLabel(_ evaluation: AppScopeEvaluation) -> String {
+        switch evaluation.status {
+        case .unrestricted:
+            return "All apps"
+        case .missingFocusedApplication:
+            return "App unknown"
+        case .allowedByMatchingRule:
+            return "Current app"
+        case .blockedByMatchingRule:
+            return "Blocked here"
+        case .allowedByDefaultNoMatch:
+            return "No scope match"
+        }
+    }
+
+    private func appScopeIcon(_ evaluation: AppScopeEvaluation) -> String {
+        evaluation.isAllowed ? "scope" : "nosign"
+    }
+
+    private func appScopeColor(_ evaluation: AppScopeEvaluation) -> Color {
+        evaluation.isAllowed ? .blue : .orange
     }
 }
 
