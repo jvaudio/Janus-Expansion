@@ -9,7 +9,7 @@ enum GitHubSyncService {
         }
 
         let syncedLibrary = try LibraryPersistence.load(from: syncFileURL)
-        if try LibraryPersistence.encodedData(library) != LibraryPersistence.encodedData(syncedLibrary) {
+        if try LibraryPersistence.encodedData(syncableCopy(of: library)) != LibraryPersistence.encodedData(syncableCopy(of: syncedLibrary)) {
             return true
         }
 
@@ -47,12 +47,12 @@ enum GitHubSyncService {
         let mergedLibrary: JanusLibrary
         if FileManager.default.fileExists(atPath: syncFileURL.path),
            let remoteLibrary = try? LibraryPersistence.load(from: syncFileURL) {
-            mergedLibrary = LibraryTrustSanitizer.merge(local: library, remote: remoteLibrary, remoteURL: remote)
+            mergedLibrary = LibraryTrustSanitizer.merge(local: library, remote: syncableCopy(of: remoteLibrary), remoteURL: remote)
         } else {
             mergedLibrary = library
         }
 
-        try LibraryPersistence.write(mergedLibrary, to: syncFileURL)
+        try LibraryPersistence.write(syncableCopy(of: mergedLibrary), to: syncFileURL)
         try writeReadmeIfNeeded(at: repositoryURL)
 
         try await runGit(["add", "README.md", "library.json"], in: repositoryURL)
@@ -63,6 +63,12 @@ enum GitHubSyncService {
         try await runGit(["push", "-u", "origin", "main"], in: repositoryURL)
 
         return mergedLibrary
+    }
+
+    private static func syncableCopy(of library: JanusLibrary) -> JanusLibrary {
+        var copy = library
+        copy.usageMetrics = []
+        return copy
     }
 
     private static func ensureRepository(at repositoryURL: URL) async throws {

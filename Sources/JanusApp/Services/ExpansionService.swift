@@ -29,6 +29,7 @@ final class ExpansionService: ObservableObject {
     private var diagnostics = ExpansionDiagnosticBuffer(capacity: 120)
     private var actionLogs = ActionExecutionLogBuffer(capacity: 80)
     var onPendingFormRequestChanged: (() -> Void)?
+    var onUsageEvent: ((SnippetUsageEvent) -> Void)?
     private let maxBufferLength = 128
 
     deinit {
@@ -423,6 +424,11 @@ final class ExpansionService: ObservableObject {
                 focusedApplication: focusedApplication
             ))
             appendActionLog(record.log)
+            onUsageEvent?(SnippetUsageEvent(
+                snippetID: match.snippet.id,
+                kind: .failed,
+                focusedApplication: focusedApplication
+            ))
             lastExpansionStatus = record.result.message
             emit(
                 kind: .actionDenied,
@@ -462,6 +468,11 @@ final class ExpansionService: ObservableObject {
             buffer = ""
             isExpanding = false
             lastExpansionStatus = "Fill-in values required for \(match.snippet.title)"
+            onUsageEvent?(SnippetUsageEvent(
+                snippetID: match.snippet.id,
+                kind: .failed,
+                focusedApplication: focusedApplication
+            ))
             emit(
                 kind: .actionDenied,
                 severity: .warning,
@@ -523,6 +534,12 @@ final class ExpansionService: ObservableObject {
                     trigger: match.matchedText,
                     focusedApplication: focusedApplication
                 )
+                self.onUsageEvent?(SnippetUsageEvent(
+                    snippetID: match.snippet.id,
+                    kind: .expanded,
+                    focusedApplication: focusedApplication,
+                    insertedCharacterCount: insertion.text.count
+                ))
             }
         }
     }

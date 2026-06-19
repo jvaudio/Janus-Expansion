@@ -48,6 +48,31 @@ struct SnippetDocumentCodecTests {
 
         #expect(settings.appearanceMode == .system)
         #expect(settings.accentColorHex == "#7C6DFF")
+        #expect(settings.usageTrackingEnabled)
+    }
+
+    @Test("decodes old libraries without usage metrics")
+    func decodesOldLibraryDefaults() throws {
+        let json = """
+        {
+          "manifest": {
+            "settings": {
+              "defaultPrefix": ":",
+              "expansionEnabled": true
+            },
+            "folders": [],
+            "tags": [],
+            "packages": [],
+            "appRules": []
+          },
+          "snippets": []
+        }
+        """.data(using: .utf8)!
+
+        let library = try JSONDecoder().decode(JanusLibrary.self, from: json)
+
+        #expect(library.usageMetrics.isEmpty)
+        #expect(library.manifest.settings.usageTrackingEnabled)
     }
 
     @Test("decodes old actions without key macro fields")

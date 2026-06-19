@@ -9,7 +9,7 @@ final class JanusStore: ObservableObject {
         didSet {
             guard persistenceEnabled else { return }
             saveLibrary()
-            if isApplyingSyncedLibrary {
+            if isApplyingSyncedLibrary || isRecordingUsageMetric {
                 return
             }
             markUnsyncedAfterLocalChange()
@@ -31,6 +31,7 @@ final class JanusStore: ObservableObject {
     @Published var expansionStatus = "Expansion monitor is idle"
     @Published var syncState: GitHubSyncState = .notConfigured
     @Published var isDiagnosticsPresented = false
+    @Published var isLibraryHealthPresented = false
     @Published var isQuickInsertPresented = false
     @Published var isSnippetTestPresented = false
     @Published var isExpansionFormPresented = false
@@ -42,6 +43,7 @@ final class JanusStore: ObservableObject {
     let expansionService = ExpansionService()
     private var persistenceEnabled = false
     private var isApplyingSyncedLibrary = false
+    private var isRecordingUsageMetric = false
     private var syncStatusPollingTask: Task<Void, Never>?
     private var pendingUpdatePackageID: UUID?
     private var selectionTransformFocusedApplication: FocusedApplication?
@@ -64,6 +66,9 @@ final class JanusStore: ObservableObject {
         normalizeTriggers()
         expansionService.onPendingFormRequestChanged = { [weak self] in
             self?.isExpansionFormPresented = self?.expansionService.pendingFormRequest != nil
+        }
+        expansionService.onUsageEvent = { [weak self] event in
+            self?.recordUsageEvent(event)
         }
         expansionService.start { [weak self] in
             self?.library ?? JanusLibrary()
@@ -137,6 +142,14 @@ final class JanusStore: ObservableObject {
 
     var expansionHealthSnapshot: ExpansionHealthSnapshot {
         expansionService.healthSnapshot(library: library)
+    }
+
+    var libraryUsageSummary: LibraryUsageSummary {
+        LibraryUsageService.summary(metrics: library.usageMetrics)
+    }
+
+    var libraryHealthIssues: [LibraryHealthIssue] {
+        LibraryHealthService.issues(for: library)
     }
 
     var activeTriggerSummary: String {
@@ -462,6 +475,10 @@ final class JanusStore: ObservableObject {
         syncExpansionServiceStatus()
     }
 
+    func showLibraryHealth() {
+        isLibraryHealthPresented = true
+    }
+
     func showQuickInsert() {
         quickInsertSearch = ""
         isQuickInsertPresented = true
@@ -514,6 +531,29 @@ final class JanusStore: ObservableObject {
     func clearDiagnostics() {
         expansionService.clearDiagnostics()
         syncExpansionServiceStatus()
+    }
+
+    func resetUsageMetrics() {
+        LibraryUsageService.reset(metrics: &library.usageMetrics)
+    }
+
+    func setUsageTrackingEnabled(_ isEnabled: Bool) {
+        library.manifest.settings.usageTrackingEnabled = isEnabled
+    }
+
+    func selectHealthIssue(_ issue: LibraryHealthIssue) {
+        guard let snippetID = issue.snippetID else { return }
+        selectedSnippetID = snippetID
+        selectedFolderID = nil
+        selectedPackageID = nil
+        isLibraryHealthPresented = false
+    }
+
+    private func recordUsageEvent(_ event: SnippetUsageEvent) {
+        guard library.manifest.settings.usageTrackingEnabled else { return }
+        isRecordingUsageMetric = true
+        LibraryUsageService.record(event, metrics: &library.usageMetrics)
+        isRecordingUsageMetric = false
     }
 
     func addBlankAppScope() {

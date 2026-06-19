@@ -3,10 +3,29 @@ import Foundation
 public struct JanusLibrary: Codable, Equatable, Sendable {
     public var manifest: LibraryManifest
     public var snippets: [Snippet]
+    public var usageMetrics: [SnippetUsageMetric]
 
-    public init(manifest: LibraryManifest = .default, snippets: [Snippet] = []) {
+    public init(
+        manifest: LibraryManifest = .default,
+        snippets: [Snippet] = [],
+        usageMetrics: [SnippetUsageMetric] = []
+    ) {
         self.manifest = manifest
         self.snippets = snippets
+        self.usageMetrics = usageMetrics
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case manifest
+        case snippets
+        case usageMetrics
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.manifest = try container.decodeIfPresent(LibraryManifest.self, forKey: .manifest) ?? .default
+        self.snippets = try container.decodeIfPresent([Snippet].self, forKey: .snippets) ?? []
+        self.usageMetrics = try container.decodeIfPresent([SnippetUsageMetric].self, forKey: .usageMetrics) ?? []
     }
 }
 
@@ -64,6 +83,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var packageActionsRequireTrust: Bool
     public var appearanceMode: AppearanceMode
     public var accentColorHex: String
+    public var usageTrackingEnabled: Bool
 
     public init(
         defaultPrefix: String = ":",
@@ -72,7 +92,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         richPasteEnabled: Bool = true,
         packageActionsRequireTrust: Bool = true,
         appearanceMode: AppearanceMode = .system,
-        accentColorHex: String = "#7C6DFF"
+        accentColorHex: String = "#7C6DFF",
+        usageTrackingEnabled: Bool = true
     ) {
         self.defaultPrefix = defaultPrefix
         self.expansionEnabled = expansionEnabled
@@ -81,6 +102,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.packageActionsRequireTrust = packageActionsRequireTrust
         self.appearanceMode = appearanceMode
         self.accentColorHex = accentColorHex
+        self.usageTrackingEnabled = usageTrackingEnabled
     }
 
     public static let `default` = JanusSettings()
@@ -93,6 +115,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case packageActionsRequireTrust
         case appearanceMode
         case accentColorHex
+        case usageTrackingEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -104,6 +127,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.packageActionsRequireTrust = try container.decodeIfPresent(Bool.self, forKey: .packageActionsRequireTrust) ?? true
         self.appearanceMode = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         self.accentColorHex = try container.decodeIfPresent(String.self, forKey: .accentColorHex) ?? "#7C6DFF"
+        self.usageTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .usageTrackingEnabled) ?? true
     }
 }
 

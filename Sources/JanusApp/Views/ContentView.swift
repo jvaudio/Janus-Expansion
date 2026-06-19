@@ -59,6 +59,10 @@ struct ContentView: View {
             ExpansionDiagnosticsView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.isLibraryHealthPresented) {
+            LibraryHealthView()
+                .environmentObject(store)
+        }
         .sheet(isPresented: $store.isQuickInsertPresented) {
             QuickInsertView()
                 .environmentObject(store)

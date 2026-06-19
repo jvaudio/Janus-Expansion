@@ -22,6 +22,15 @@ struct SidebarView: View {
                         ) {
                             store.selectAllSnippets()
                         }
+                        SidebarNavigationRow(
+                            title: "Library Health",
+                            icon: "heart.text.square",
+                            count: store.libraryHealthIssues.count,
+                            isSelected: false,
+                            theme: theme
+                        ) {
+                            store.showLibraryHealth()
+                        }
                     }
 
                     SidebarSection("Folders", trailingSystemImage: "plus") {
