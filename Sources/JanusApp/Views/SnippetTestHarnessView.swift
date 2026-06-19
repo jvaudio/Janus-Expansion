@@ -8,8 +8,12 @@ struct SnippetTestHarnessView: View {
     @State private var selectedText = ""
     @State private var appName = "Preview App"
     @State private var bundleID = "com.example.preview"
+    @State private var windowTitle = ""
     @State private var date = Date()
     @State private var mockedFieldsText = ""
+    @State private var triggerInput = ""
+    @State private var pasteMode: PasteMode = .plainText
+    @State private var previewTrust: TrustState = .trusted
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -28,7 +32,22 @@ struct SnippetTestHarnessView: View {
                         Section("Context") {
                             TextField("App name", text: $appName)
                             TextField("Bundle ID", text: $bundleID)
+                            TextField("Window title", text: $windowTitle)
                             DatePicker("Date", selection: $date, displayedComponents: [.date])
+                        }
+
+                        Section("Expansion") {
+                            TextField("Typed trigger buffer", text: $triggerInput)
+                            Picker("Paste mode", selection: $pasteMode) {
+                                ForEach(PasteMode.allCases, id: \.self) { mode in
+                                    Text(pasteModeLabel(mode)).tag(mode)
+                                }
+                            }
+                            Picker("Trust", selection: $previewTrust) {
+                                ForEach(TrustState.allCases, id: \.self) { trust in
+                                    Text(trustLabel(trust)).tag(trust)
+                                }
+                            }
                         }
 
                         Section("Mock Data") {
@@ -40,7 +59,12 @@ struct SnippetTestHarnessView: View {
                     .formStyle(.grouped)
                     .frame(width: 280)
 
-                    SnippetRenderedPreview(snippet: snippet, context: context, library: store.library)
+                    SnippetRenderedPreview(
+                        snippet: snippet,
+                        context: context,
+                        library: store.library,
+                        triggerInput: triggerInput
+                    )
                 }
             } else {
                 ContentUnavailableView("No Snippet", systemImage: "doc.text", description: Text("Select a snippet to test it."))
@@ -48,16 +72,28 @@ struct SnippetTestHarnessView: View {
             }
         }
         .padding(20)
-        .frame(width: 820, height: 560)
+        .frame(width: 900, height: 600)
+        .onAppear {
+            if let snippet = store.selectedSnippet {
+                previewTrust = snippet.trust
+                pasteMode = snippet.insertionMode == .richText ? .richText : .plainText
+            }
+        }
     }
 
     private var context: ExpansionContext {
         ExpansionContext(
-            focusedApplication: FocusedApplication(bundleIdentifier: emptyToNil(bundleID), processName: appName),
+            focusedApplication: FocusedApplication(
+                bundleIdentifier: emptyToNil(bundleID),
+                processName: appName,
+                windowTitle: emptyToNil(windowTitle)
+            ),
             clipboardText: emptyToNil(clipboardText),
             selectedText: emptyToNil(selectedText),
             currentDate: date,
-            mockedValues: mockedValues
+            pasteMode: pasteMode,
+            mockedValues: mockedValues,
+            trustState: previewTrust
         )
     }
 
@@ -75,25 +111,54 @@ struct SnippetTestHarnessView: View {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    private func pasteModeLabel(_ mode: PasteMode) -> String {
+        switch mode {
+        case .plainText:
+            return "Plain Text"
+        case .markdown:
+            return "Markdown"
+        case .richText:
+            return "Rich Text"
+        case .html:
+            return "HTML"
+        case .rtf:
+            return "RTF"
+        }
+    }
+
+    private func trustLabel(_ trust: TrustState) -> String {
+        switch trust {
+        case .trusted:
+            return "Trusted"
+        case .untrusted:
+            return "Untrusted"
+        case .packageReviewRequired:
+            return "Review Required"
+        case .disabled:
+            return "Disabled"
+        }
+    }
 }
 
 private struct SnippetRenderedPreview: View {
     var snippet: Snippet
     var context: ExpansionContext
     var library: JanusLibrary
+    var triggerInput: String
 
     var body: some View {
         let parsed = TemplateParser.parse(snippet.markdown)
-        let rendered = ExpansionRenderer.render(
+        let report = SnippetPreviewService.preview(
             snippet: snippet,
             context: context,
             library: library,
-            defaultPrefix: library.manifest.settings.defaultPrefix
+            defaultPrefix: library.manifest.settings.defaultPrefix,
+            triggerInput: triggerInput
         )
-        let appScopeEvaluation = AppScopeEvaluationService.evaluate(
-            snippet: snippet,
-            focusedApplication: context.focusedApplication
-        )
+        let rendered = report.rendered
+        let appScopeEvaluation = report.appScopeEvaluation
+        let statusMessages = report.messages.filter { $0 != "Preview is ready for insertion." }
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -105,14 +170,36 @@ private struct SnippetRenderedPreview: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text(snippet.insertionMode.rawValue)
+                Text(statusLabel(report.status))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(statusColor(report.status))
             }
+
+            Label("Trust: \(trustLabel(report.effectiveTrust))", systemImage: report.effectiveTrust == .trusted ? "checkmark.shield" : "exclamationmark.shield")
+                .font(.caption)
+                .foregroundStyle(report.effectiveTrust == .trusted ? .green : .orange)
 
             Label(appScopeEvaluation.message, systemImage: appScopeEvaluation.isAllowed ? "scope" : "nosign")
                 .font(.caption)
                 .foregroundStyle(appScopeEvaluation.isAllowed ? .blue : .orange)
+
+            GroupBox("Trigger") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(report.effectiveTriggers.joined(separator: ", "))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                    if !triggerInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Label(
+                            report.matchedTrigger.map { "Matched \($0)" } ?? "No trigger match",
+                            systemImage: report.triggerMatches ? "checkmark.circle" : "xmark.circle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(report.triggerMatches ? .green : .orange)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+            }
 
             GroupBox("Rendered Output") {
                 ScrollView {
@@ -124,6 +211,19 @@ private struct SnippetRenderedPreview: View {
                 .frame(minHeight: 160)
             }
 
+            if let html = rendered.html, !html.isEmpty {
+                GroupBox("HTML") {
+                    ScrollView {
+                        Text(html)
+                            .font(.caption.monospaced())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .padding(8)
+                    }
+                    .frame(maxHeight: 90)
+                }
+            }
+
             if let cursorOffset = rendered.cursorOffset {
                 Label("Cursor offset: \(cursorOffset)", systemImage: "cursorarrow")
                     .font(.caption)
@@ -132,6 +232,17 @@ private struct SnippetRenderedPreview: View {
 
             if !rendered.requiredFormIDs.isEmpty {
                 IssueList(title: "Required Fields", values: rendered.requiredFormIDs)
+            }
+
+            if let actionReview = report.actionReview {
+                IssueList(
+                    title: "Action Review",
+                    values: actionReviewLabels(actionReview)
+                )
+            }
+
+            if !statusMessages.isEmpty {
+                IssueList(title: "Preview Status", values: statusMessages)
             }
 
             if !rendered.warnings.isEmpty {
@@ -153,6 +264,55 @@ private struct SnippetRenderedPreview: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func actionReviewLabels(_ review: ActionReviewSummary) -> [String] {
+        let capabilities = review.requestedCapabilities.map(\.rawValue).sorted().joined(separator: ", ")
+        if capabilities.isEmpty {
+            return [review.validation.message]
+        }
+        return ["Capabilities: \(capabilities)", review.validation.message]
+    }
+
+    private func statusLabel(_ status: SnippetPreviewStatus) -> String {
+        switch status {
+        case .ready:
+            return "Ready"
+        case .triggerMismatch:
+            return "Trigger Miss"
+        case .trustDenied:
+            return "Trust Required"
+        case .appScopeDenied:
+            return "Scope Blocked"
+        case .actionDenied:
+            return "Action Review"
+        case .requiresFormValues:
+            return "Fields Required"
+        }
+    }
+
+    private func statusColor(_ status: SnippetPreviewStatus) -> Color {
+        switch status {
+        case .ready:
+            return .green
+        case .triggerMismatch, .requiresFormValues:
+            return .orange
+        case .trustDenied, .appScopeDenied, .actionDenied:
+            return .red
+        }
+    }
+
+    private func trustLabel(_ trust: TrustState) -> String {
+        switch trust {
+        case .trusted:
+            return "Trusted"
+        case .untrusted:
+            return "Untrusted"
+        case .packageReviewRequired:
+            return "Review Required"
+        case .disabled:
+            return "Disabled"
+        }
     }
 
     private func tokenLabel(_ token: SnippetToken) -> String {
