@@ -27,13 +27,18 @@ final class JanusStore: ObservableObject {
     @Published var packageImportStatus = ""
     @Published var pendingImportResult: EspansoImportResult?
     @Published var pendingImportSourceLabel = ""
+    @Published var pendingPackageUpdateDiff: PackageUpdateDiff?
     @Published var expansionStatus = "Expansion monitor is idle"
     @Published var syncState: GitHubSyncState = .notConfigured
+    @Published var isDiagnosticsPresented = false
+    @Published var isQuickInsertPresented = false
+    @Published var quickInsertSearch = ""
 
     let expansionService = ExpansionService()
     private var persistenceEnabled = false
     private var isApplyingSyncedLibrary = false
     private var syncStatusPollingTask: Task<Void, Never>?
+    private var pendingUpdatePackageID: UUID?
 
     init(library: JanusLibrary? = nil) {
         self.library = library ?? LibraryPersistence.load() ?? SampleLibrary.make()
@@ -87,8 +92,42 @@ final class JanusStore: ObservableObject {
         library.snippets.sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    var quickInsertResults: [Snippet] {
+        let query = quickInsertSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snippets = library.snippets.filter { snippet in
+            guard snippet.trust == .trusted, snippet.insertionMode != .action else {
+                return query.isEmpty
+            }
+
+            guard !query.isEmpty else { return true }
+            return snippet.title.localizedCaseInsensitiveContains(query)
+                || snippet.markdown.localizedCaseInsensitiveContains(query)
+                || snippet.triggers.contains { trigger in
+                    CompiledSnippetMatcher.effectiveTrigger(
+                        trigger,
+                        defaultPrefix: library.manifest.settings.defaultPrefix
+                    ).localizedCaseInsensitiveContains(query)
+                }
+                || snippet.packageProvenance?.packageName.localizedCaseInsensitiveContains(query) == true
+                || snippet.tagIDs.contains { tagID in
+                    library.manifest.tags.first(where: { $0.id == tagID })?.name.localizedCaseInsensitiveContains(query) == true
+                }
+        }
+
+        return snippets.sorted {
+            if $0.trust == $1.trust {
+                return $0.updatedAt > $1.updatedAt
+            }
+            return $0.trust == .trusted
+        }
+    }
+
     var conflictReport: ConflictReport {
         ConflictDetector.report(for: library)
+    }
+
+    var expansionHealthSnapshot: ExpansionHealthSnapshot {
+        expansionService.healthSnapshot(library: library)
     }
 
     var activeTriggerSummary: String {
@@ -223,6 +262,8 @@ final class JanusStore: ObservableObject {
     func showImportSheet() {
         pendingImportResult = nil
         pendingImportSourceLabel = ""
+        pendingPackageUpdateDiff = nil
+        pendingUpdatePackageID = nil
         packageImportStatus = ""
         isImportSheetPresented = true
     }
@@ -276,6 +317,7 @@ final class JanusStore: ObservableObject {
                 )
                 await MainActor.run {
                     self.pendingImportResult = result
+                    self.pendingPackageUpdateDiff = self.packageUpdateDiffForPendingPackage(imported: result)
                     self.pendingImportSourceLabel = packageName?.isEmpty == false ? packageName ?? url : url
                     self.importWarnings = result.warnings
                     self.packageImportStatus = "Preview ready"
@@ -305,6 +347,7 @@ final class JanusStore: ObservableObject {
                 )
                 await MainActor.run {
                     self.pendingImportResult = result
+                    self.pendingPackageUpdateDiff = self.packageUpdateDiffForPendingPackage(imported: result)
                     self.pendingImportSourceLabel = name
                     self.importWarnings = result.warnings
                     self.packageImportStatus = "Preview ready"
@@ -340,6 +383,8 @@ final class JanusStore: ObservableObject {
         importWarnings = result.warnings
         pendingImportResult = nil
         pendingImportSourceLabel = ""
+        pendingPackageUpdateDiff = nil
+        pendingUpdatePackageID = nil
         packageImportStatus = "Imported \(result.snippets.count) snippets"
         isImportSheetPresented = false
         expansionService.reconfigure()
@@ -348,6 +393,8 @@ final class JanusStore: ObservableObject {
     func previewPackageUpdate(_ package: PackageRecord) {
         isImportSheetPresented = true
         pendingImportResult = nil
+        pendingPackageUpdateDiff = nil
+        pendingUpdatePackageID = package.id
         pendingImportSourceLabel = package.name
 
         switch package.source {
@@ -360,6 +407,7 @@ final class JanusStore: ObservableObject {
                     url: url,
                     defaultPrefix: library.manifest.settings.defaultPrefix
                 )
+                pendingPackageUpdateDiff = packageUpdateDiff(for: package, imported: pendingImportResult)
                 importWarnings = pendingImportResult?.warnings ?? []
                 packageImportStatus = "Preview ready"
             } catch {
@@ -397,6 +445,63 @@ final class JanusStore: ObservableObject {
     func trustSelectedAction() {
         updateSelectedSnippet { snippet in
             snippet.trust = .trusted
+        }
+    }
+
+    func showDiagnostics() {
+        isDiagnosticsPresented = true
+        syncExpansionServiceStatus()
+    }
+
+    func showQuickInsert() {
+        quickInsertSearch = ""
+        isQuickInsertPresented = true
+    }
+
+    func insertQuickSnippet(_ snippet: Snippet) {
+        isQuickInsertPresented = false
+        selectedSnippetID = snippet.id
+        expansionService.insertSnippet(snippet)
+        syncExpansionServiceStatus()
+    }
+
+    func clearDiagnostics() {
+        expansionService.clearDiagnostics()
+        syncExpansionServiceStatus()
+    }
+
+    func addBlankAppScope() {
+        updateSelectedSnippet { snippet in
+            snippet.appScopes.append(AppScopeRule(processNameRegex: ".*", isEnabled: true))
+        }
+    }
+
+    func captureCurrentAppScope() {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            addBlankAppScope()
+            return
+        }
+
+        let scope = AppScopeRule(
+            bundleIdentifier: app.bundleIdentifier,
+            processNameRegex: app.localizedName ?? app.executableURL?.lastPathComponent,
+            isEnabled: true
+        )
+        updateSelectedSnippet { snippet in
+            snippet.appScopes.append(scope)
+        }
+    }
+
+    func updateAppScope(_ scope: AppScopeRule, update: (inout AppScopeRule) -> Void) {
+        updateSelectedSnippet { snippet in
+            guard let index = snippet.appScopes.firstIndex(of: scope) else { return }
+            update(&snippet.appScopes[index])
+        }
+    }
+
+    func deleteAppScope(_ scope: AppScopeRule) {
+        updateSelectedSnippet { snippet in
+            snippet.appScopes.removeAll { $0 == scope }
         }
     }
 
@@ -505,6 +610,25 @@ final class JanusStore: ObservableObject {
         permissionStatus.inputMonitoring = expansionService.isInputMonitoringTrusted
         permissionStatus.postEvent = expansionService.isPostEventTrusted
         expansionStatus = expansionService.lastExpansionStatus
+    }
+
+    private func packageUpdateDiff(for package: PackageRecord, imported: EspansoImportResult?) -> PackageUpdateDiff? {
+        guard let imported else { return nil }
+        let installed = library.snippets.filter { $0.packageProvenance?.packageID == package.id }
+        return PackageUpdateDiff.compare(
+            installed: installed,
+            imported: imported.snippets,
+            defaultPrefix: library.manifest.settings.defaultPrefix
+        )
+    }
+
+    private func packageUpdateDiffForPendingPackage(imported: EspansoImportResult) -> PackageUpdateDiff? {
+        guard let pendingUpdatePackageID,
+              let package = library.manifest.packages.first(where: { $0.id == pendingUpdatePackageID })
+        else {
+            return nil
+        }
+        return packageUpdateDiff(for: package, imported: imported)
     }
 
     private func saveLibrary() {

@@ -123,7 +123,7 @@ struct EspansoImportSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let result = store.pendingImportResult {
-            ImportPreview(result: result, sourceLabel: store.pendingImportSourceLabel)
+            ImportPreview(result: result, sourceLabel: store.pendingImportSourceLabel, diff: store.pendingPackageUpdateDiff)
         } else {
             ContentUnavailableView(
                 "No Preview",
@@ -138,6 +138,7 @@ struct EspansoImportSheet: View {
 private struct ImportPreview: View {
     var result: EspansoImportResult
     var sourceLabel: String
+    var diff: PackageUpdateDiff?
 
     var body: some View {
         ScrollView {
@@ -170,6 +171,10 @@ private struct ImportPreview: View {
                     PreviewStat(title: "Actions", value: "\(result.snippets.filter { $0.insertionMode == .action }.count)")
                     PreviewStat(title: "Review", value: "\(result.snippets.filter { $0.trust == .packageReviewRequired }.count)")
                     PreviewStat(title: "Warnings", value: "\(result.warnings.count)")
+                }
+
+                if let diff {
+                    PackageDiffSummary(diff: diff)
                 }
 
                 if !result.warnings.isEmpty {
@@ -213,6 +218,50 @@ private struct ImportPreview: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+private struct PackageDiffSummary: View {
+    var diff: PackageUpdateDiff
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                PreviewStat(title: "Added", value: "\(diff.added.count)")
+                PreviewStat(title: "Changed", value: "\(diff.changed.count)")
+                PreviewStat(title: "Removed", value: "\(diff.removed.count)")
+                PreviewStat(title: "Unsafe", value: diff.hasUnsafeChanges ? "Yes" : "No")
+            }
+
+            if diff.hasUnsafeChanges {
+                Label("Review required: this update changes trust, actions, regex triggers, app scopes, or adds review-required snippets.", systemImage: "checkmark.shield")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            ForEach(diff.changed.prefix(6)) { change in
+                HStack {
+                    Text(change.after.title)
+                    Spacer()
+                    if change.trustChanged {
+                        Text("Trust")
+                    }
+                    if change.actionChanged {
+                        Text("Action")
+                    }
+                    if change.regexChanged {
+                        Text("Regex")
+                    }
+                    if change.appScopeChanged {
+                        Text("Scope")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(Color.orange.opacity(diff.hasUnsafeChanges ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 

@@ -29,6 +29,11 @@ struct JanusApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command])
 
+                Button("Quick Insert") {
+                    store.showQuickInsert()
+                }
+                .keyboardShortcut(" ", modifiers: [.option])
+
                 Button(store.library.manifest.settings.expansionEnabled ? "Pause Expansion" : "Resume Expansion") {
                     store.toggleExpansion()
                 }
@@ -43,6 +48,11 @@ struct JanusApp: App {
 
             Button("Settings...") {
                 SettingsOpener.open(store: store)
+            }
+
+            Button("Quick Insert") {
+                store.showQuickInsert()
+                NSApp.activate(ignoringOtherApps: true)
             }
 
             Divider()

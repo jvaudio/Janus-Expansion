@@ -73,7 +73,10 @@ public struct CompiledSnippetMatcher: Sendable {
                 snippet: entry.snippet,
                 trigger: entry.trigger,
                 matchedText: entry.effectiveTrigger,
-                insertion: CursorHint.normalize(entry.snippet.markdown)
+                insertion: ExpansionRenderer.render(
+                    snippet: entry.snippet,
+                    context: ExpansionContext(focusedApplication: focusedApplication)
+                ).normalizedInsertion
             )
         }
 
@@ -91,7 +94,10 @@ public struct CompiledSnippetMatcher: Sendable {
                 snippet: entry.snippet,
                 trigger: entry.trigger,
                 matchedText: String(buffer[swiftRange]),
-                insertion: CursorHint.normalize(entry.snippet.markdown)
+                insertion: ExpansionRenderer.render(
+                    snippet: entry.snippet,
+                    context: ExpansionContext(focusedApplication: focusedApplication)
+                ).normalizedInsertion
             )
         }
 
@@ -119,6 +125,7 @@ public struct CompiledSnippetMatcher: Sendable {
     }
 
     private func isAllowed(_ snippet: Snippet, focusedApplication: FocusedApplication?) -> Bool {
+        guard snippet.trust == .trusted else { return false }
         guard !snippet.appScopes.isEmpty else { return true }
         guard let focusedApplication else { return false }
 
@@ -131,7 +138,24 @@ public struct CompiledSnippetMatcher: Sendable {
         return true
     }
 
-    private func matches(_ scope: AppScopeRule, focusedApplication: FocusedApplication) -> Bool {
+    public static func scopeDenialReason(snippet: Snippet, focusedApplication: FocusedApplication?) -> String? {
+        guard !snippet.appScopes.isEmpty else { return nil }
+        guard let focusedApplication else {
+            return "Snippet has app scopes, but no focused app context is available."
+        }
+
+        for scope in snippet.appScopes {
+            guard matches(scope, focusedApplication: focusedApplication) else { continue }
+            if !scope.isEnabled {
+                return "Snippet is disabled for \(focusedApplication.processName)."
+            }
+            return nil
+        }
+
+        return nil
+    }
+
+    private static func matches(_ scope: AppScopeRule, focusedApplication: FocusedApplication) -> Bool {
         if let bundleIdentifier = scope.bundleIdentifier,
            bundleIdentifier != focusedApplication.bundleIdentifier {
             return false
@@ -151,5 +175,9 @@ public struct CompiledSnippetMatcher: Sendable {
         }
 
         return true
+    }
+
+    private func matches(_ scope: AppScopeRule, focusedApplication: FocusedApplication) -> Bool {
+        Self.matches(scope, focusedApplication: focusedApplication)
     }
 }

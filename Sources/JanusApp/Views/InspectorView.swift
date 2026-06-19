@@ -51,8 +51,24 @@ struct InspectorView: View {
                         }
                     } else {
                         ForEach(snippet.appScopes, id: \.self) { scope in
-                            Text(scope.bundleIdentifier ?? scope.processNameRegex ?? "Window rule")
+                            AppScopeEditorRow(scope: scope, theme: theme)
                         }
+                    }
+
+                    HStack {
+                        Button {
+                            store.captureCurrentAppScope()
+                        } label: {
+                            Label("Current App", systemImage: "scope")
+                        }
+                        .buttonStyle(InspectorButtonStyle(theme: theme))
+
+                        Button {
+                            store.addBlankAppScope()
+                        } label: {
+                            Label("Add Rule", systemImage: "plus")
+                        }
+                        .buttonStyle(InspectorButtonStyle(theme: theme))
                     }
                 }
 
@@ -89,6 +105,79 @@ struct InspectorView: View {
             .padding(.vertical, 18)
         }
         .background(theme.pane)
+    }
+}
+
+private struct AppScopeEditorRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var scope: AppScopeRule
+    var theme: JanusTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(scope.isEnabled ? "Allowed App Rule" : "Blocked App Rule")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.subtleText)
+                Spacer()
+                MiniToggle(isOn: Binding(
+                    get: { scope.isEnabled },
+                    set: { value in
+                        store.updateAppScope(scope) {
+                            $0.isEnabled = value
+                        }
+                    }
+                ), accent: theme.accent)
+                Button(role: .destructive) {
+                    store.deleteAppScope(scope)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help("Delete App Scope")
+            }
+
+            TextField("Bundle identifier", text: Binding(
+                get: { scope.bundleIdentifier ?? "" },
+                set: { value in
+                    store.updateAppScope(scope) {
+                        $0.bundleIdentifier = emptyToNil(value)
+                    }
+                }
+            ))
+            .textFieldStyle(.roundedBorder)
+
+            TextField("Process name regex", text: Binding(
+                get: { scope.processNameRegex ?? "" },
+                set: { value in
+                    store.updateAppScope(scope) {
+                        $0.processNameRegex = emptyToNil(value)
+                    }
+                }
+            ))
+            .textFieldStyle(.roundedBorder)
+
+            TextField("Window title regex", text: Binding(
+                get: { scope.windowTitleRegex ?? "" },
+                set: { value in
+                    store.updateAppScope(scope) {
+                        $0.windowTitleRegex = emptyToNil(value)
+                    }
+                }
+            ))
+            .textFieldStyle(.roundedBorder)
+        }
+        .padding(10)
+        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(theme.border, lineWidth: 1)
+        }
+    }
+
+    private func emptyToNil(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 

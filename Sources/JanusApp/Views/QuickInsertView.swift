@@ -1,0 +1,140 @@
+import JanusCore
+import SwiftUI
+
+struct QuickInsertView: View {
+    @EnvironmentObject private var store: JanusStore
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Quick Insert", systemImage: "text.magnifyingglass")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Button("Close") {
+                    dismiss()
+                }
+            }
+
+            TextField("Search snippets, triggers, tags, packages...", text: $store.quickInsertSearch)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+
+            List(store.quickInsertResults.prefix(30)) { snippet in
+                QuickInsertRow(snippet: snippet) {
+                    guard snippet.trust == .trusted, snippet.insertionMode != .action else {
+                        store.selectedSnippetID = snippet.id
+                        dismiss()
+                        return
+                    }
+                    store.insertQuickSnippet(snippet)
+                }
+            }
+            .listStyle(.inset)
+        }
+        .padding(18)
+        .frame(width: 620, height: 520)
+        .onAppear {
+            searchFocused = true
+        }
+    }
+}
+
+private struct QuickInsertRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var snippet: Snippet
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(snippet.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer()
+                    QuickTrustLabel(trust: snippet.trust)
+                }
+
+                Text(preview)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+
+                HStack(spacing: 6) {
+                    ForEach(snippet.triggers.prefix(3)) { trigger in
+                        Text(CompiledSnippetMatcher.effectiveTrigger(
+                            trigger,
+                            defaultPrefix: store.library.manifest.settings.defaultPrefix
+                        ))
+                        .font(.caption2.monospaced())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+
+                    if let package = snippet.packageProvenance?.packageName {
+                        Label(package, systemImage: "shippingbox")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    if snippet.insertionMode == .action || snippet.trust != .trusted {
+                        Text("Review before insert")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var preview: String {
+        ExpansionRenderer.render(snippet: snippet).text
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+}
+
+private struct QuickTrustLabel: View {
+    var trust: TrustState
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.16), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    private var label: String {
+        switch trust {
+        case .trusted:
+            return "Trusted"
+        case .untrusted:
+            return "Blocked"
+        case .packageReviewRequired:
+            return "Review"
+        case .disabled:
+            return "Off"
+        }
+    }
+
+    private var color: Color {
+        switch trust {
+        case .trusted:
+            return .green
+        case .untrusted:
+            return .red
+        case .packageReviewRequired:
+            return .orange
+        case .disabled:
+            return .secondary
+        }
+    }
+}

@@ -11,6 +11,7 @@ public struct JanusLibrary: Codable, Equatable, Sendable {
 }
 
 public struct LibraryManifest: Codable, Equatable, Sendable {
+    public var schemaVersion: Int
     public var settings: JanusSettings
     public var folders: [SnippetFolder]
     public var tags: [SnippetTag]
@@ -18,12 +19,14 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var appRules: [AppRule]
 
     public init(
+        schemaVersion: Int = 1,
         settings: JanusSettings = .default,
         folders: [SnippetFolder] = SnippetFolder.defaults,
         tags: [SnippetTag] = SnippetTag.defaults,
         packages: [PackageRecord] = [],
         appRules: [AppRule] = []
     ) {
+        self.schemaVersion = schemaVersion
         self.settings = settings
         self.folders = folders
         self.tags = tags
@@ -32,6 +35,25 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     }
 
     public static let `default` = LibraryManifest()
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case settings
+        case folders
+        case tags
+        case packages
+        case appRules
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        self.settings = try container.decodeIfPresent(JanusSettings.self, forKey: .settings) ?? .default
+        self.folders = try container.decodeIfPresent([SnippetFolder].self, forKey: .folders) ?? SnippetFolder.defaults
+        self.tags = try container.decodeIfPresent([SnippetTag].self, forKey: .tags) ?? SnippetTag.defaults
+        self.packages = try container.decodeIfPresent([PackageRecord].self, forKey: .packages) ?? []
+        self.appRules = try container.decodeIfPresent([AppRule].self, forKey: .appRules) ?? []
+    }
 }
 
 public struct JanusSettings: Codable, Equatable, Sendable {
@@ -350,6 +372,7 @@ public struct ActionDefinition: Codable, Equatable, Sendable {
     public var source: String
     public var environmentKeys: [String]
     public var timeoutSeconds: TimeInterval
+    public var requestedCapabilities: [ActionCapability]
     public var lastResult: ActionExecutionResult?
 
     public init(
@@ -357,13 +380,34 @@ public struct ActionDefinition: Codable, Equatable, Sendable {
         source: String,
         environmentKeys: [String] = [],
         timeoutSeconds: TimeInterval = 3,
+        requestedCapabilities: [ActionCapability] = [],
         lastResult: ActionExecutionResult? = nil
     ) {
         self.kind = kind
         self.source = source
         self.environmentKeys = environmentKeys
         self.timeoutSeconds = timeoutSeconds
+        self.requestedCapabilities = requestedCapabilities
         self.lastResult = lastResult
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case source
+        case environmentKeys
+        case timeoutSeconds
+        case requestedCapabilities
+        case lastResult
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.kind = try container.decode(ActionKind.self, forKey: .kind)
+        self.source = try container.decode(String.self, forKey: .source)
+        self.environmentKeys = try container.decodeIfPresent([String].self, forKey: .environmentKeys) ?? []
+        self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 3
+        self.requestedCapabilities = try container.decodeIfPresent([ActionCapability].self, forKey: .requestedCapabilities) ?? []
+        self.lastResult = try container.decodeIfPresent(ActionExecutionResult.self, forKey: .lastResult)
     }
 }
 
@@ -372,6 +416,77 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
     case script
     case form
     case variable
+    case javaScript
+    case keyMacro
+}
+
+public enum ActionCapability: String, Codable, CaseIterable, Sendable {
+    case shell
+    case appleScript
+    case javaScript
+    case fileRead
+    case fileWrite
+    case clipboardRead
+    case clipboardWrite
+    case selectionRead
+    case network
+    case keyEvents
+}
+
+public struct ActionExecutionPolicy: Codable, Equatable, Sendable {
+    public var allowedCapabilities: [ActionCapability]
+    public var timeoutSeconds: TimeInterval
+    public var requiresTrustedSnippet: Bool
+    public var requiresTrustedPackage: Bool
+
+    public init(
+        allowedCapabilities: [ActionCapability] = [],
+        timeoutSeconds: TimeInterval = 3,
+        requiresTrustedSnippet: Bool = true,
+        requiresTrustedPackage: Bool = true
+    ) {
+        self.allowedCapabilities = allowedCapabilities
+        self.timeoutSeconds = timeoutSeconds
+        self.requiresTrustedSnippet = requiresTrustedSnippet
+        self.requiresTrustedPackage = requiresTrustedPackage
+    }
+}
+
+public struct ActionPermissionGrant: Codable, Equatable, Sendable {
+    public var snippetID: UUID
+    public var capabilities: [ActionCapability]
+    public var grantedAt: Date
+
+    public init(snippetID: UUID, capabilities: [ActionCapability], grantedAt: Date = Date()) {
+        self.snippetID = snippetID
+        self.capabilities = capabilities
+        self.grantedAt = grantedAt
+    }
+}
+
+public struct ActionExecutionLog: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var snippetID: UUID
+    public var status: ActionExecutionStatus
+    public var message: String
+    public var durationMilliseconds: Int?
+    public var executedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        snippetID: UUID,
+        status: ActionExecutionStatus,
+        message: String,
+        durationMilliseconds: Int? = nil,
+        executedAt: Date = Date()
+    ) {
+        self.id = id
+        self.snippetID = snippetID
+        self.status = status
+        self.message = message
+        self.durationMilliseconds = durationMilliseconds
+        self.executedAt = executedAt
+    }
 }
 
 public struct ActionExecutionResult: Codable, Equatable, Sendable {

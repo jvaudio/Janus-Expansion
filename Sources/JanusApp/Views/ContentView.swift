@@ -55,6 +55,14 @@ struct ContentView: View {
             EspansoImportSheet()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.isDiagnosticsPresented) {
+            ExpansionDiagnosticsView()
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $store.isQuickInsertPresented) {
+            QuickInsertView()
+                .environmentObject(store)
+        }
     }
 }
 
@@ -113,6 +121,24 @@ private struct JanusTopToolbar: View {
                 Label("Import", systemImage: "square.and.arrow.down")
             }
             .buttonStyle(JanusToolbarButtonStyle(theme: theme))
+
+            Button {
+                store.showQuickInsert()
+            } label: {
+                Image(systemName: "text.magnifyingglass")
+                    .frame(width: 18)
+            }
+            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
+            .help("Quick Insert")
+
+            Button {
+                store.showDiagnostics()
+            } label: {
+                Image(systemName: "stethoscope")
+                    .frame(width: 18)
+            }
+            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
+            .help("Expansion Diagnostics")
 
             Button {
                 store.toggleExpansion()

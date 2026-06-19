@@ -13,6 +13,7 @@ final class ExpansionService: ObservableObject {
     @Published private(set) var observedKeyCount = 0
     @Published private(set) var lastObservedInput = "None"
     @Published private(set) var monitorSource = "None"
+    @Published private(set) var diagnosticEvents: [ExpansionDiagnosticEvent] = []
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -23,6 +24,7 @@ final class ExpansionService: ObservableObject {
     private var libraryProvider: (() -> JanusLibrary)?
     private var cachedMatcher: CompiledSnippetMatcher?
     private var cachedMatcherSignature: Int?
+    private var diagnostics = ExpansionDiagnosticBuffer(capacity: 120)
     private let maxBufferLength = 128
 
     deinit {
@@ -54,6 +56,11 @@ final class ExpansionService: ObservableObject {
         lastExpansionStatus = isMonitoring
             ? monitorRunningStatus
             : "Expansion monitor could not start"
+        emit(
+            kind: isMonitoring ? .monitorStarted : .monitorFailed,
+            severity: isMonitoring ? .info : .error,
+            message: lastExpansionStatus
+        )
     }
 
     func stop() {
@@ -75,6 +82,7 @@ final class ExpansionService: ObservableObject {
         monitorSource = "None"
         buffer = ""
         lastExpansionStatus = "Expansion monitor stopped"
+        emit(kind: .monitorFailed, severity: .warning, message: lastExpansionStatus)
     }
 
     func refreshPermissionStatus(prompt: Bool) {
@@ -101,6 +109,7 @@ final class ExpansionService: ObservableObject {
         } else if isMonitoring {
             lastExpansionStatus = monitorRunningStatus
         }
+        emit(kind: .permissionChanged, severity: permissionSeverity, message: permissionSummary)
     }
 
     func reconfigure() {
@@ -109,17 +118,70 @@ final class ExpansionService: ObservableObject {
         cachedMatcherSignature = nil
     }
 
+    func clearDiagnostics() {
+        diagnostics.clear()
+        diagnosticEvents = []
+    }
+
+    func healthSnapshot(library: JanusLibrary) -> ExpansionHealthSnapshot {
+        let report = ConflictDetector.report(for: library)
+        let activeTriggerCount = library.snippets
+            .filter { $0.trust == .trusted }
+            .flatMap(\.triggers)
+            .count
+        let reviewRequiredCount = library.snippets
+            .filter { $0.trust == .packageReviewRequired }
+            .count
+
+        return ExpansionHealthSnapshot(
+            isMonitoring: isMonitoring,
+            monitorSource: monitorSource,
+            accessibilityTrusted: isAccessibilityTrusted,
+            inputMonitoringTrusted: isInputMonitoringTrusted,
+            postEventTrusted: isPostEventTrusted,
+            lastStatus: lastExpansionStatus,
+            activeTriggerCount: activeTriggerCount,
+            conflictCount: report.issueCount,
+            reviewRequiredCount: reviewRequiredCount,
+            recentEvents: diagnosticEvents
+        )
+    }
+
     func runManualExpansionTest(library: JanusLibrary, triggerText: String = ":gm") {
         refreshPermissionStatus(prompt: false)
         let matcher = matcher(for: library)
 
         guard let match = matcher.match(buffer: triggerText, focusedApplication: FocusedApplication.current()) else {
             lastExpansionStatus = "Manual test did not match \(triggerText)"
+            emit(kind: .matcherMiss, severity: .warning, message: lastExpansionStatus, trigger: triggerText, focusedApplication: FocusedApplication.current())
             return
         }
 
         lastExpansionStatus = "Manual test matched \(match.matchedText); posting expansion"
+        emitMatch(match, focusedApplication: FocusedApplication.current(), message: lastExpansionStatus)
         expand(match, focusedApplication: FocusedApplication.current(), shouldDeleteTypedTrigger: false)
+    }
+
+    func insertSnippet(_ snippet: Snippet) {
+        let trigger = snippet.triggers.first ?? SnippetTrigger(kind: .exact, value: snippet.title)
+        let focusedApplication = FocusedApplication.current()
+        let rendered = ExpansionRenderer.render(
+            snippet: snippet,
+            context: ExpansionContext(
+                focusedApplication: focusedApplication,
+                pasteMode: snippet.insertionMode == .richText ? .richText : .plainText,
+                trustState: snippet.trust,
+                packageProvenance: snippet.packageProvenance
+            )
+        )
+        let match = MatchResult(
+            snippet: snippet,
+            trigger: trigger,
+            matchedText: "Quick Insert",
+            insertion: rendered.normalizedInsertion
+        )
+        lastExpansionStatus = "Quick insert selected \(snippet.title)"
+        expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: false)
     }
 
     private func startEventTap() {
@@ -154,6 +216,7 @@ final class ExpansionService: ObservableObject {
         if let eventTap {
             CGEvent.tapEnable(tap: eventTap, enable: true)
             lastExpansionStatus = "Expansion event tap re-enabled"
+            emit(kind: .monitorStarted, message: lastExpansionStatus)
         }
     }
 
@@ -189,15 +252,22 @@ final class ExpansionService: ObservableObject {
         observedKeyCount += 1
         lastObservedInput = redactedInputDescription(characters)
         lastExpansionStatus = "Observed input via \(source)"
+        emit(kind: .inputObserved, message: lastExpansionStatus, focusedApplication: FocusedApplication.current())
 
         let focusedApplication = FocusedApplication.current()
         let matcher = matcher(for: library)
 
         guard let match = matcher.match(buffer: buffer, focusedApplication: focusedApplication) else {
+            if let blocked = blockedTriggerDiagnostic(buffer: buffer, library: library, focusedApplication: focusedApplication) {
+                emit(blocked)
+            } else {
+                emit(kind: .matcherMiss, message: "No trusted snippet matched the current buffer.", focusedApplication: focusedApplication)
+            }
             return
         }
 
         lastExpansionStatus = "Matched \(match.matchedText); expanding \(match.snippet.title)"
+        emitMatch(match, focusedApplication: focusedApplication, message: lastExpansionStatus)
         expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: true)
     }
 
@@ -233,12 +303,30 @@ final class ExpansionService: ObservableObject {
     private func expand(_ match: MatchResult, focusedApplication: FocusedApplication?, shouldDeleteTypedTrigger: Bool) {
         guard match.snippet.insertionMode != .action else {
             lastExpansionStatus = "Action snippets require explicit execution support"
+            emit(
+                kind: .actionDenied,
+                severity: .warning,
+                message: lastExpansionStatus,
+                snippetID: match.snippet.id,
+                snippetTitle: match.snippet.title,
+                trigger: match.matchedText,
+                focusedApplication: focusedApplication
+            )
             buffer = ""
             return
         }
 
         isExpanding = true
-        let insertion = match.insertion
+        let rendered = ExpansionRenderer.render(
+            snippet: match.snippet,
+            context: ExpansionContext(
+                focusedApplication: focusedApplication,
+                pasteMode: match.snippet.insertionMode == .richText ? .richText : .plainText,
+                trustState: match.snippet.trust,
+                packageProvenance: match.snippet.packageProvenance
+            )
+        )
+        let insertion = rendered.normalizedInsertion
         let pasteboard = NSPasteboard.general
         let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
 
@@ -249,6 +337,14 @@ final class ExpansionService: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
             pasteboard.clearContents()
             pasteboard.setString(insertion.text, forType: .string)
+            self.emit(
+                kind: .pasteStarted,
+                message: "Paste started for \(match.snippet.title).",
+                snippetID: match.snippet.id,
+                snippetTitle: match.snippet.title,
+                trigger: match.matchedText,
+                focusedApplication: focusedApplication
+            )
             self.postPasteShortcut()
 
             let moveLeftCount = max(0, insertion.text.count - (insertion.cursorOffset ?? insertion.text.count))
@@ -263,7 +359,23 @@ final class ExpansionService: ObservableObject {
                 savedPasteboard.restore(to: pasteboard)
                 self.buffer = ""
                 self.isExpanding = false
-                self.lastExpansionStatus = "Expanded \(match.matchedText) → \(match.snippet.title)"
+                self.lastExpansionStatus = "Expanded \(match.matchedText) -> \(match.snippet.title)"
+                self.emit(
+                    kind: .pasteboardRestored,
+                    message: "Pasteboard restored after expanding \(match.snippet.title).",
+                    snippetID: match.snippet.id,
+                    snippetTitle: match.snippet.title,
+                    trigger: match.matchedText,
+                    focusedApplication: focusedApplication
+                )
+                self.emit(
+                    kind: .pasteCompleted,
+                    message: self.lastExpansionStatus,
+                    snippetID: match.snippet.id,
+                    snippetTitle: match.snippet.title,
+                    trigger: match.matchedText,
+                    focusedApplication: focusedApplication
+                )
             }
         }
     }
@@ -368,6 +480,92 @@ final class ExpansionService: ObservableObject {
 
     private func redactedInputDescription(_ input: String) -> String {
         input.isEmpty ? "None" : "Redacted"
+    }
+
+    private func emitMatch(_ match: MatchResult, focusedApplication: FocusedApplication?, message: String) {
+        emit(
+            kind: .matcherHit,
+            message: message,
+            snippetID: match.snippet.id,
+            snippetTitle: match.snippet.title,
+            trigger: match.matchedText,
+            focusedApplication: focusedApplication
+        )
+    }
+
+    private func emit(
+        kind: ExpansionDiagnosticKind,
+        severity: ExpansionDiagnosticSeverity = .info,
+        message: String,
+        snippetID: UUID? = nil,
+        snippetTitle: String? = nil,
+        trigger: String? = nil,
+        focusedApplication: FocusedApplication? = nil
+    ) {
+        emit(ExpansionDiagnosticEvent(
+            kind: kind,
+            severity: severity,
+            message: message,
+            snippetID: snippetID,
+            snippetTitle: snippetTitle,
+            trigger: trigger,
+            focusedApplication: focusedApplication
+        ))
+    }
+
+    private func emit(_ event: ExpansionDiagnosticEvent) {
+        diagnostics.append(event)
+        diagnosticEvents = diagnostics.events
+    }
+
+    private func blockedTriggerDiagnostic(
+        buffer: String,
+        library: JanusLibrary,
+        focusedApplication: FocusedApplication?
+    ) -> ExpansionDiagnosticEvent? {
+        for snippet in library.snippets {
+            for trigger in snippet.triggers {
+                let effective = CompiledSnippetMatcher.effectiveTrigger(
+                    trigger,
+                    defaultPrefix: library.manifest.settings.defaultPrefix
+                )
+                guard buffer.hasSuffix(effective) else { continue }
+
+                if snippet.trust != .trusted {
+                    return ExpansionDiagnosticEvent(
+                        kind: .trustDenied,
+                        severity: .warning,
+                        message: "\(snippet.title) matched \(effective), but it is \(snippet.trust.rawValue).",
+                        snippetID: snippet.id,
+                        snippetTitle: snippet.title,
+                        trigger: effective,
+                        focusedApplication: focusedApplication
+                    )
+                }
+
+                if let reason = CompiledSnippetMatcher.scopeDenialReason(snippet: snippet, focusedApplication: focusedApplication) {
+                    return ExpansionDiagnosticEvent(
+                        kind: .appScopeMiss,
+                        severity: .warning,
+                        message: reason,
+                        snippetID: snippet.id,
+                        snippetTitle: snippet.title,
+                        trigger: effective,
+                        focusedApplication: focusedApplication
+                    )
+                }
+            }
+        }
+
+        return nil
+    }
+
+    private var permissionSeverity: ExpansionDiagnosticSeverity {
+        isInputMonitoringTrusted && isPostEventTrusted && isAccessibilityTrusted ? .info : .warning
+    }
+
+    private var permissionSummary: String {
+        "Permissions: Accessibility \(isAccessibilityTrusted ? "granted" : "required"), Input Monitoring \(isInputMonitoringTrusted ? "granted" : "required"), Post Events \(isPostEventTrusted ? "granted" : "required")."
     }
 
     private var monitorRunningStatus: String {
