@@ -67,6 +67,10 @@ struct ContentView: View {
             SnippetTestHarnessView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.isSelectionTransformPresented) {
+            SelectionTransformView()
+                .environmentObject(store)
+        }
         .sheet(isPresented: Binding(
             get: { store.isExpansionFormPresented },
             set: { isPresented in
@@ -145,6 +149,15 @@ private struct JanusTopToolbar: View {
             }
             .buttonStyle(JanusToolbarButtonStyle(theme: theme))
             .help("Quick Insert")
+
+            Button {
+                store.showSelectionTransform()
+            } label: {
+                Image(systemName: "wand.and.stars")
+                    .frame(width: 18)
+            }
+            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
+            .help("Transform Selection")
 
             Button {
                 store.showDiagnostics()

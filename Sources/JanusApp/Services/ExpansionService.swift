@@ -193,6 +193,63 @@ final class ExpansionService: ObservableObject {
         expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: false, prefersRichPaste: prefersRichPaste)
     }
 
+    func captureSelectedText(completion: @escaping (String?, FocusedApplication?, String?) -> Void) {
+        let focusedApplication = FocusedApplication.current()
+        let pasteboard = NSPasteboard.general
+        let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
+
+        pasteboard.clearContents()
+        postCopyShortcut()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            let text = pasteboard.string(forType: .string)
+            savedPasteboard.restore(to: pasteboard)
+            let captured = text?.isEmpty == false ? text : nil
+            let message = captured == nil ? "No selected text captured." : "Selected text captured for preview."
+            self.lastExpansionStatus = message
+            self.emit(
+                kind: captured == nil ? .actionDenied : .pasteCompleted,
+                severity: captured == nil ? .warning : .info,
+                message: message,
+                focusedApplication: focusedApplication
+            )
+            completion(captured, focusedApplication, message)
+        }
+    }
+
+    func replaceSelection(with text: String, focusedApplication: FocusedApplication?) {
+        guard !text.isEmpty else {
+            lastExpansionStatus = "No transformed text available."
+            emit(kind: .actionDenied, severity: .warning, message: lastExpansionStatus, focusedApplication: focusedApplication)
+            return
+        }
+
+        isExpanding = true
+        if let bundleIdentifier = focusedApplication?.bundleIdentifier {
+            NSWorkspace.shared.runningApplications
+                .first { $0.bundleIdentifier == bundleIdentifier }?
+                .activate(options: [])
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            let pasteboard = NSPasteboard.general
+            let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            self.lastExpansionStatus = "Replacing selected text with transform output"
+            self.emit(kind: .pasteStarted, message: self.lastExpansionStatus, focusedApplication: focusedApplication)
+            self.postPasteShortcut()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + self.pasteboardRestoreDelay(for: focusedApplication)) {
+                savedPasteboard.restore(to: pasteboard)
+                self.isExpanding = false
+                self.lastExpansionStatus = "Selection transform applied"
+                self.emit(kind: .pasteboardRestored, message: "Pasteboard restored after selection transform.", focusedApplication: focusedApplication)
+                self.emit(kind: .pasteCompleted, message: self.lastExpansionStatus, focusedApplication: focusedApplication)
+            }
+        }
+    }
+
     func submitPendingForm(values: [String: String]) {
         guard let request = pendingFormRequest else { return }
         pendingFormRequest = nil
@@ -492,6 +549,18 @@ final class ExpansionService: ObservableObject {
     private func postPasteShortcut() {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return }
         let keyCode = CGKeyCode(kVK_ANSI_V)
+        let flags: CGEventFlags = .maskCommand
+        let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
+        let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+        down?.flags = flags
+        up?.flags = flags
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+    }
+
+    private func postCopyShortcut() {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        let keyCode = CGKeyCode(kVK_ANSI_C)
         let flags: CGEventFlags = .maskCommand
         let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)

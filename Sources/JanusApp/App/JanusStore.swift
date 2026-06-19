@@ -34,13 +34,17 @@ final class JanusStore: ObservableObject {
     @Published var isQuickInsertPresented = false
     @Published var isSnippetTestPresented = false
     @Published var isExpansionFormPresented = false
+    @Published var isSelectionTransformPresented = false
     @Published var quickInsertSearch = ""
+    @Published var selectionTransformSourceText = ""
+    @Published var selectionTransformStatus = "No selection captured"
 
     let expansionService = ExpansionService()
     private var persistenceEnabled = false
     private var isApplyingSyncedLibrary = false
     private var syncStatusPollingTask: Task<Void, Never>?
     private var pendingUpdatePackageID: UUID?
+    private var selectionTransformFocusedApplication: FocusedApplication?
 
     init(library: JanusLibrary? = nil) {
         self.library = library ?? LibraryPersistence.load() ?? SampleLibrary.make()
@@ -467,11 +471,31 @@ final class JanusStore: ObservableObject {
         isSnippetTestPresented = true
     }
 
+    func showSelectionTransform() {
+        selectionTransformStatus = "Capturing selected text..."
+        selectionTransformSourceText = ""
+        expansionService.captureSelectedText { [weak self] text, application, message in
+            guard let self else { return }
+            self.selectionTransformFocusedApplication = application
+            self.selectionTransformSourceText = text ?? ""
+            self.selectionTransformStatus = message ?? "Selection transform ready"
+            self.isSelectionTransformPresented = true
+            self.syncExpansionServiceStatus()
+        }
+    }
+
     func insertQuickSnippet(_ snippet: Snippet) {
         isQuickInsertPresented = false
         selectedSnippetID = snippet.id
         expansionService.insertSnippet(snippet, prefersRichPaste: library.manifest.settings.richPasteEnabled)
         isExpansionFormPresented = expansionService.pendingFormRequest != nil
+        syncExpansionServiceStatus()
+    }
+
+    func replaceSelectionWithTransform(_ kind: TextTransformKind, sourceText: String) throws {
+        let result = try TextTransformService.apply(kind, to: sourceText)
+        isSelectionTransformPresented = false
+        expansionService.replaceSelection(with: result.text, focusedApplication: selectionTransformFocusedApplication)
         syncExpansionServiceStatus()
     }
 

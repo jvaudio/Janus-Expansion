@@ -34,6 +34,11 @@ struct JanusApp: App {
                 }
                 .keyboardShortcut(" ", modifiers: [.option])
 
+                Button("Transform Selection") {
+                    store.showSelectionTransform()
+                }
+                .keyboardShortcut("t", modifiers: [.option])
+
                 Button(store.library.manifest.settings.expansionEnabled ? "Pause Expansion" : "Resume Expansion") {
                     store.toggleExpansion()
                 }
@@ -52,6 +57,11 @@ struct JanusApp: App {
 
             Button("Quick Insert") {
                 store.showQuickInsert()
+                NSApp.activate(ignoringOtherApps: true)
+            }
+
+            Button("Transform Selection") {
+                store.showSelectionTransform()
                 NSApp.activate(ignoringOtherApps: true)
             }
 
