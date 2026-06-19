@@ -79,6 +79,7 @@ struct SnippetDocumentCodecTests {
         #expect(library.usageMetrics.isEmpty)
         #expect(library.manifest.settings.usageTrackingEnabled)
         #expect(library.manifest.aiDrafts.isEmpty)
+        #expect(library.manifest.actionPermissionGrants.isEmpty)
     }
 
     @Test("decodes old actions without key macro fields")
@@ -96,6 +97,26 @@ struct SnippetDocumentCodecTests {
         #expect(action.kind == .keyMacro)
         #expect(action.keyMacro == nil)
         #expect(action.requestedCapabilities.isEmpty)
+    }
+
+    @Test("decodes old action grants without high risk review field")
+    func decodesOldActionGrantDefaults() throws {
+        let snippetID = UUID()
+        let json = """
+        {
+          "snippetID": "\(snippetID.uuidString)",
+          "capabilities": ["javaScript"],
+          "grantedAt": "2026-01-01T00:00:00Z"
+        }
+        """.data(using: .utf8)!
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        let grant = try decoder.decode(ActionPermissionGrant.self, from: json)
+
+        #expect(grant.snippetID == snippetID)
+        #expect(grant.capabilities == [.javaScript])
+        #expect(!grant.allowsReviewedHighRiskKeyMacros)
     }
 
     @Test("decodes old packages without pin fields")

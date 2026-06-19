@@ -425,18 +425,50 @@ final class ExpansionService: ObservableObject {
         mockedValues: [String: String] = [:],
         prefersRichPaste: Bool = true
     ) {
+        let library = libraryProvider?()
+        let pasteboard = NSPasteboard.general
         guard match.snippet.insertionMode != .action else {
-            let record = ActionExecutionService.validateWithLog(ActionExecutionRequest(
+            isExpanding = true
+            let policy = library.map {
+                ActionPermissionGrantService.policy(
+                    for: match.snippet,
+                    grants: $0.manifest.actionPermissionGrants
+                )
+            } ?? ActionExecutionPolicy()
+            let context = ExpansionContext(
+                focusedApplication: focusedApplication,
+                clipboardText: pasteboard.string(forType: .string),
+                pasteMode: .plainText,
+                trustState: match.snippet.trust,
+                packageProvenance: match.snippet.packageProvenance
+            )
+            let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
                 snippet: match.snippet,
-                focusedApplication: focusedApplication
+                policy: policy,
+                focusedApplication: focusedApplication,
+                context: context
             ))
             appendActionLog(record.log)
+
+            if record.result.status == .succeeded, let rendered = record.renderedInsertion {
+                paste(
+                    rendered,
+                    match: match,
+                    focusedApplication: focusedApplication,
+                    shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
+                    prefersRichPaste: false,
+                    completionStatus: "Executed \(match.snippet.title)"
+                )
+                return
+            }
+
             onUsageEvent?(SnippetUsageEvent(
                 snippetID: match.snippet.id,
                 kind: .failed,
                 focusedApplication: focusedApplication
             ))
             lastExpansionStatus = record.result.message
+            isExpanding = false
             emit(
                 kind: .actionDenied,
                 severity: .warning,
@@ -451,8 +483,6 @@ final class ExpansionService: ObservableObject {
         }
 
         isExpanding = true
-        let pasteboard = NSPasteboard.general
-        let library = libraryProvider?()
         let rendered = ExpansionRenderer.render(
             snippet: match.snippet,
             context: ExpansionContext(
@@ -499,7 +529,28 @@ final class ExpansionService: ObservableObject {
             onPendingFormRequestChanged?()
             return
         }
+
+        paste(
+            rendered,
+            match: match,
+            focusedApplication: focusedApplication,
+            shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
+            prefersRichPaste: prefersRichPaste,
+            completionStatus: "Expanded \(match.matchedText) -> \(match.snippet.title)"
+        )
+    }
+
+    private func paste(
+        _ rendered: RenderedInsertion,
+        match: MatchResult,
+        focusedApplication: FocusedApplication?,
+        shouldDeleteTypedTrigger: Bool,
+        prefersRichPaste: Bool,
+        completionStatus: String
+    ) {
+        isExpanding = true
         let insertion = rendered.normalizedInsertion
+        let pasteboard = NSPasteboard.general
         let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
 
         if shouldDeleteTypedTrigger {
@@ -531,7 +582,7 @@ final class ExpansionService: ObservableObject {
                 savedPasteboard.restore(to: pasteboard)
                 self.buffer = ""
                 self.isExpanding = false
-                self.lastExpansionStatus = "Expanded \(match.matchedText) -> \(match.snippet.title)"
+                self.lastExpansionStatus = completionStatus
                 self.emit(
                     kind: .pasteboardRestored,
                     message: "Pasteboard restored after expanding \(match.snippet.title).",

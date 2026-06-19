@@ -1052,6 +1052,41 @@ final class JanusStore: ObservableObject {
         )
     }
 
+    func actionPermissionGrant(for snippet: Snippet) -> ActionPermissionGrant? {
+        ActionPermissionGrantService.grant(
+            for: snippet.id,
+            grants: library.manifest.actionPermissionGrants
+        )
+    }
+
+    func actionExecutionPolicy(for snippet: Snippet) -> ActionExecutionPolicy {
+        ActionPermissionGrantService.policy(
+            for: snippet,
+            grants: library.manifest.actionPermissionGrants
+        )
+    }
+
+    func grantActionCapabilities(for snippet: Snippet) {
+        let requested = ActionExecutionService.requestedCapabilities(for: snippet)
+        let keyMacroAnalysis = snippet.action
+            .flatMap(KeyMacroSemantics.definition(for:))
+            .map(KeyMacroSemantics.analyze)
+        let allowsHighRiskMacro = keyMacroAnalysis?.risk == .reviewRequired
+        ActionPermissionGrantService.grant(
+            snippetID: snippet.id,
+            capabilities: requested,
+            allowsReviewedHighRiskKeyMacros: allowsHighRiskMacro,
+            grants: &library.manifest.actionPermissionGrants
+        )
+    }
+
+    func revokeActionCapabilities(for snippetID: UUID) {
+        ActionPermissionGrantService.revoke(
+            snippetID: snippetID,
+            grants: &library.manifest.actionPermissionGrants
+        )
+    }
+
     private func recordUsageEvent(_ event: SnippetUsageEvent) {
         guard library.manifest.settings.usageTrackingEnabled else { return }
         isRecordingUsageMetric = true

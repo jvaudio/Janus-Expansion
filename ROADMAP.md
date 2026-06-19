@@ -27,6 +27,17 @@ Janus already has enough structure to build from rather than restart:
 - Settings already cover expansion enablement, rich paste preference, GitHub remote configuration, package action trust, appearance, and package management.
 - GitHub sync has a planning foundation for item-level upload, download, unchanged, and conflict decisions.
 
+## Current Implementation Status
+
+The roadmap is now mostly implemented at a foundation and first-product-slice level. Treat the following as the current baseline before picking up new work:
+
+- P0 reliability and trust polish is broadly implemented: diagnostics, conflict reporting and safe fixes, app-scope editing, quick insert, snippet test harness, package update diffing, package pinning, and rollback snapshots exist.
+- P1 dynamic snippets is broadly implemented: typed template tokens, fill-in forms, built-in context tokens, nested snippet rendering, recursion denial, and rich paste payloads exist.
+- P2 safe automation has the trust boundary implemented: capabilities, persisted per-snippet grants, action policies, review summaries, redacted logs, sandboxed JavaScript runtime execution, deterministic selection transforms, and key macro semantics exist. Shell, AppleScript, and key macro execution are still intentionally incomplete.
+- P3 library intelligence and collaboration has first-pass implementations: local usage metrics, Library Health, deterministic suggestions, GitHub sync preview/timeline/trust review, library channels, snippet review records, and optional AI draft review flows exist. Several collaboration and sync workflows still need deeper productization.
+
+The remaining work below should be treated as the canonical pickup list. The older phase sections remain as product context and acceptance criteria.
+
 ## P0: Core Reliability And Trust Polish
 
 P0 makes Janus dependable for everyday expansion and review. These features turn existing foundations into user-facing workflows.
@@ -474,11 +485,159 @@ These names are implementation guides, not final API commitments.
 - Silent package action execution: never allow imported Espanso packages, remote sync content, shell snippets, scripts, or key macros to become executable silently.
 - AI as the main product identity: AI can assist drafting and transformations, but Janus should remain deterministic, local-first, and trustworthy at its core.
 
-## Build Order Summary
+## Remaining Work Pickup Plan
 
-1. Productize reliability: diagnostics, conflicts, app scopes, quick insert, test harness, package diffs.
-2. Add typed dynamic snippets: form fields, built-in tokens, nested snippets, rich paste from Markdown.
-3. Enable safe automation: capability-scoped actions, sandboxed JavaScript, selection transforms, reviewed key macros.
-4. Improve library maintenance: local insights, deterministic suggestions, GitHub sync UX, shared channels, review workflows, optional AI.
+The next work should continue from the remaining items below, in this order unless a later item is needed as infrastructure for an earlier one.
 
-Each phase should ship with focused `JanusCore` tests for semantics and safety, plus app-level verification for permissions, paste behavior, review flows, and diagnostics.
+### R1: Real Action Execution Runtime
+
+Current state:
+
+- `ActionCapability`, `ActionExecutionPolicy`, `ActionPermissionGrant`, `ActionExecutionLog`, `ActionReviewSummary`, `JavaScriptSandboxService`, and `KeyMacroSemantics` exist.
+- Per-snippet capability grants are persisted in the manifest and can be granted or revoked from the inspector.
+- `ExpansionService` validates `.action` snippets against saved grants. Approved sandboxed JavaScript actions execute and paste returned text through the standard paste path.
+- Shell, AppleScript, key macro, form, and variable action kinds still validate through the policy layer but return a disabled-executor denial.
+
+Remaining work:
+
+- Add shell and AppleScript execution only after review UI clearly shows source, capabilities, timeout, provenance, and recent logs.
+- Add key macro emission in `JanusApp` only, with low-risk Tab macros separate from reviewed high-risk sequences.
+- Route all action execution through diagnostics, redacted action logs, usage failure metrics, and trust denials.
+
+Acceptance criteria:
+
+- Untrusted or ungranted actions never execute from trigger expansion, Quick Insert, or test harness.
+- Trusted actions execute only with matching grants and configured timeouts.
+- Shell, AppleScript, JavaScript, file, clipboard, selection, network, and key-event capabilities are independently reviewable.
+- Runtime failures, timeouts, and denials are visible in diagnostics and action logs without storing sensitive output.
+
+### R2: GitHub Sync Conflict Resolver
+
+Current state:
+
+- GitHub sync preview, branch selection, timeline, diff summary, remote trust review, and review-required sanitation exist.
+- Conflicts are detected and block reviewed sync, but there is no dedicated local-versus-remote resolver.
+
+Remaining work:
+
+- Add a conflict resolver for sync preview conflicts.
+- Support explicit choices: keep local, accept remote as review-required when needed, duplicate remote, rename trigger, disable one side, or manually merge snippet content.
+- Preserve remote provenance and trust-review reasons when accepting remote content.
+- Record the chosen resolution in the sync timeline.
+
+Acceptance criteria:
+
+- Sync conflicts require an explicit user decision before apply.
+- Review-required remote changes remain review-required even after conflict resolution.
+- Conflict resolution never silently overwrites trusted local snippets with unreviewed action, dynamic, regex, or scoped remote snippets.
+
+### R3: Git Commit History And Richer Sync History
+
+Current state:
+
+- The Settings sync pane shows the latest operation timeline for repository prep, remote config, fetch, preview, merge, write, commit, and push.
+
+Remaining work:
+
+- Read recent commits from the sync repository and display a compact history.
+- Show commit hash, author/date, branch, message, and whether the commit changed `library.json`.
+- Link a commit to a diff summary where possible.
+- Keep credentials and remote URLs redacted in displayed commands and history.
+
+Acceptance criteria:
+
+- Users can distinguish the latest operation timeline from prior sync history.
+- History works offline against the local sync clone.
+- History failure does not block preview or sync.
+
+### R4: Real Shared Library Channel Sources
+
+Current state:
+
+- Channel models, package channels, trust policy, read-only team metadata, summaries, and unsubscribe behavior exist.
+- Channels are not yet backed by independent remote update flows.
+
+Remaining work:
+
+- Add source-backed shared channels, starting with read-only Git-backed channels.
+- Pull/update a channel independently from personal snippets.
+- Apply channel trust policy and scope defaults to incoming snippets.
+- Keep personal snippets independent from channel updates and deletes.
+
+Acceptance criteria:
+
+- Users can subscribe to a shared channel source without merging it into personal snippets.
+- Channel updates are previewed and review-required when they introduce actions, dynamic content, regex triggers, or app scopes.
+- Unsubscribing removes channel snippets without deleting personal snippets.
+
+### R5: Deeper Snippet Request And Review Workflows
+
+Current state:
+
+- `SnippetReviewRecord` models, request/flag/promote/review helpers, approve/reject/note actions, Library Health visibility, and package/channel counts exist.
+- The UI is still closer to a review ledger than a complete team workflow.
+
+Remaining work:
+
+- Add dedicated forms for snippet requests, outdated flags, promotion requests, review notes, and imported snippet review.
+- Add review queues scoped by channel and package.
+- Add promotion flow from personal snippet to shared channel.
+- Persist review metadata cleanly through Git-backed libraries and shared channels.
+
+Acceptance criteria:
+
+- A user can create, inspect, approve, reject, and annotate review records without hand-editing data.
+- Approval never bypasses action trust or capability grants.
+- Review state remains visible in Library Health, package views, and channel views.
+
+### R6: Privacy-Preserving Phrase And Clipboard Suggestions
+
+Current state:
+
+- Deterministic suggestions exist for trigger names, conflicts, similar snippets, stale cleanup, unused cleanup, and review-required snippets.
+- Frequently typed phrase and repeated clipboard suggestions are not implemented yet.
+
+Remaining work:
+
+- Design an opt-in local-only capture model for repeated phrases that does not store raw keystroke logs.
+- Add repeated clipboard suggestions only if the user explicitly enables clipboard-based suggestions.
+- Store bounded, redacted, dismissible candidate suggestions instead of continuous history.
+- Explain why each suggestion appeared and allow disabling or resetting suggestion data.
+
+Acceptance criteria:
+
+- Suggestions remain local, explainable, dismissible, and opt-out.
+- Janus never stores raw global keystroke logs.
+- Clipboard suggestion capture is visibly opt-in and resettable.
+- No suggestion modifies the library without user approval.
+
+### R7: Real AI Provider Integration
+
+Current state:
+
+- AI settings, draft records, review-required draft flow, save/insert review boundary, and selection-based draft workflows exist.
+- AI provider calls are not wired to a real external service yet.
+
+Remaining work:
+
+- Add provider-specific integration behind explicit setup.
+- Store only a safe key reference, not raw API keys in the library.
+- Make every AI request user-invoked with visible input text and reviewable output.
+- Keep deterministic expansion fully functional without AI.
+
+Acceptance criteria:
+
+- AI is off by default.
+- Users review AI output before saving or inserting.
+- Diagnostics and settings clearly distinguish deterministic expansion from AI-assisted generation.
+- Failure to configure or reach an AI provider does not affect normal expansion.
+
+### Verification Expectations
+
+Each remaining slice should ship with focused `JanusCore` tests for semantics and safety. App/runtime changes should also pass:
+
+- `swift test`
+- `swift build`
+- `./script/build_and_run.sh`
+
+For sync, review, action, and AI work, include manual verification notes for trust boundaries, redaction, cancellation behavior, and failure states.

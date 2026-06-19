@@ -3,10 +3,16 @@ import Foundation
 public struct ActionExecutionRecord: Equatable, Sendable {
     public var result: ActionExecutionResult
     public var log: ActionExecutionLog
+    public var renderedInsertion: RenderedInsertion?
 
-    public init(result: ActionExecutionResult, log: ActionExecutionLog) {
+    public init(
+        result: ActionExecutionResult,
+        log: ActionExecutionLog,
+        renderedInsertion: RenderedInsertion? = nil
+    ) {
         self.result = result
         self.log = log
+        self.renderedInsertion = renderedInsertion
     }
 }
 

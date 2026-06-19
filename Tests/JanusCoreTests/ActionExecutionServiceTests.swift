@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JanusCore
 
@@ -52,6 +53,52 @@ struct ActionExecutionServiceTests {
 
         #expect(result.status == .denied)
         #expect(capabilities == [.network, .shell])
+    }
+
+    @Test("builds execution policy from persisted grants")
+    func buildsExecutionPolicyFromPersistedGrants() {
+        let snippet = Snippet(
+            title: "Shell",
+            triggers: [SnippetTrigger(kind: .prefix, value: "run", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .shell, source: "date")
+        )
+        var grants: [ActionPermissionGrant] = []
+
+        let denied = ActionExecutionService.validate(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionPermissionGrantService.policy(for: snippet, grants: grants)
+        ))
+        ActionPermissionGrantService.grant(
+            snippetID: snippet.id,
+            capabilities: [.shell],
+            grantedAt: Date(timeIntervalSince1970: 200),
+            grants: &grants
+        )
+        let allowed = ActionExecutionService.validate(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionPermissionGrantService.policy(for: snippet, grants: grants)
+        ))
+
+        #expect(denied.status == .denied)
+        #expect(allowed.status == .succeeded)
+        #expect(grants.first?.capabilities == [.shell])
+    }
+
+    @Test("revokes persisted grants")
+    func revokesPersistedGrants() {
+        let snippetID = UUID()
+        var grants = [
+            ActionPermissionGrant(snippetID: snippetID, capabilities: [.javaScript]),
+            ActionPermissionGrant(snippetID: UUID(), capabilities: [.shell])
+        ]
+
+        ActionPermissionGrantService.revoke(snippetID: snippetID, grants: &grants)
+
+        #expect(grants.count == 1)
+        #expect(grants.first?.capabilities == [ActionCapability.shell])
     }
 
     @Test("summarizes action review state")
@@ -149,6 +196,36 @@ struct ActionExecutionServiceTests {
         #expect(reviewedResult.status == .succeeded)
     }
 
+    @Test("grant can preserve reviewed high risk key macro approval")
+    func grantCanPreserveReviewedHighRiskKeyMacroApproval() {
+        let snippet = Snippet(
+            title: "Submit",
+            triggers: [SnippetTrigger(kind: .prefix, value: "submit", usesDefaultPrefix: true)],
+            markdown: "",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(
+                kind: .keyMacro,
+                source: "enter",
+                keyMacro: KeyMacroDefinition(steps: [KeyMacroStep(key: "enter")])
+            )
+        )
+        var grants: [ActionPermissionGrant] = []
+        ActionPermissionGrantService.grant(
+            snippetID: snippet.id,
+            capabilities: [.keyEvents],
+            allowsReviewedHighRiskKeyMacros: true,
+            grants: &grants
+        )
+
+        let result = ActionExecutionService.validate(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionPermissionGrantService.policy(for: snippet, grants: grants)
+        ))
+
+        #expect(result.status == .succeeded)
+    }
+
     @Test("allows sandboxed JavaScript with capability grant")
     func allowsSandboxedJavaScript() {
         let snippet = Snippet(
@@ -166,6 +243,66 @@ struct ActionExecutionServiceTests {
 
         #expect(result.status == .succeeded)
         #expect(summary.javaScriptReview?.isAllowed == true)
+    }
+
+    @Test("executes sandboxed JavaScript with expansion context")
+    func executesSandboxedJavaScriptWithContext() {
+        let snippet = Snippet(
+            title: "Transform",
+            triggers: [SnippetTrigger(kind: .prefix, value: "js", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .javaScript, source: "return Janus.uppercase(input.selection);")
+        )
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(allowedCapabilities: [.javaScript, .selectionRead]),
+            context: ExpansionContext(selectedText: "ship it")
+        ))
+
+        #expect(record.result.status == .succeeded)
+        #expect(record.renderedInsertion?.text == "SHIP IT")
+        #expect(record.log.status == .succeeded)
+        #expect(record.log.redactedOutput == "Redacted")
+    }
+
+    @Test("does not execute ungranted JavaScript")
+    func doesNotExecuteUngrantedJavaScript() {
+        let snippet = Snippet(
+            title: "Transform",
+            triggers: [SnippetTrigger(kind: .prefix, value: "js", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .javaScript, source: "return 'should not run';")
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(snippet: snippet))
+
+        #expect(record.result.status == .denied)
+        #expect(record.renderedInsertion == nil)
+    }
+
+    @Test("keeps non JavaScript executors disabled")
+    func keepsNonJavaScriptExecutorsDisabled() {
+        let snippet = Snippet(
+            title: "Shell",
+            triggers: [SnippetTrigger(kind: .prefix, value: "run", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .shell, source: "date")
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(allowedCapabilities: [.shell])
+        ))
+
+        #expect(record.result.status == .denied)
+        #expect(record.result.message.contains("Shell execution is not enabled"))
+        #expect(record.renderedInsertion == nil)
     }
 
     @Test("denies unsafe JavaScript even with capability grant")

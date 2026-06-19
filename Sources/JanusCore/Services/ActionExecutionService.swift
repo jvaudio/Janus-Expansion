@@ -5,17 +5,20 @@ public struct ActionExecutionRequest: Sendable {
     public var environment: [String: String]
     public var policy: ActionExecutionPolicy
     public var focusedApplication: FocusedApplication?
+    public var context: ExpansionContext
 
     public init(
         snippet: Snippet,
         environment: [String: String] = [:],
         policy: ActionExecutionPolicy = ActionExecutionPolicy(),
-        focusedApplication: FocusedApplication? = nil
+        focusedApplication: FocusedApplication? = nil,
+        context: ExpansionContext = .preview
     ) {
         self.snippet = snippet
         self.environment = environment
         self.policy = policy
         self.focusedApplication = focusedApplication
+        self.context = context
     }
 }
 
@@ -35,6 +38,30 @@ public enum ActionExecutionService {
                 durationMilliseconds: max(0, Int(Date().timeIntervalSince(started) * 1_000))
             )
         )
+    }
+
+    public static func executeWithLog(_ request: ActionExecutionRequest) -> ActionExecutionRecord {
+        let validation = validateWithLog(request)
+        guard validation.result.status == .succeeded else {
+            return validation
+        }
+
+        guard let action = request.snippet.action else {
+            return disabledExecutionRecord(
+                request: request,
+                message: "Snippet is not an action."
+            )
+        }
+
+        switch action.kind {
+        case .javaScript:
+            return executeJavaScript(action, request: request)
+        case .shell, .script, .keyMacro, .form, .variable:
+            return disabledExecutionRecord(
+                request: request,
+                message: "\(action.kind.displayName) execution is not enabled yet."
+            )
+        }
     }
 
     private static func evaluate(_ request: ActionExecutionRequest) -> ActionExecutionResult {
@@ -147,6 +174,63 @@ public enum ActionExecutionService {
 
     private static func stable(_ capabilities: [ActionCapability]) -> [ActionCapability] {
         Array(Set(capabilities)).sorted { $0.rawValue < $1.rawValue }
+    }
+
+    private static func executeJavaScript(
+        _ action: ActionDefinition,
+        request: ActionExecutionRequest
+    ) -> ActionExecutionRecord {
+        let result = JavaScriptSandboxService.execute(JavaScriptExecutionRequest(
+            source: action.source,
+            context: request.context,
+            timeoutMilliseconds: Int(action.timeoutSeconds * 1_000)
+        ))
+        let executionResult = ActionExecutionResult(status: result.status, message: result.message)
+        var log = ActionExecutionLogFactory.make(
+            request: request,
+            result: executionResult,
+            durationMilliseconds: result.durationMilliseconds
+        )
+        log.redactedOutput = result.status == .succeeded && !result.output.isEmpty ? "Redacted" : nil
+        log.redactedError = result.status == .failed || result.status == .timedOut ? result.message : nil
+
+        return ActionExecutionRecord(
+            result: executionResult,
+            log: log,
+            renderedInsertion: result.status == .succeeded
+                ? RenderedInsertion(text: result.output)
+                : nil
+        )
+    }
+
+    private static func disabledExecutionRecord(
+        request: ActionExecutionRequest,
+        message: String
+    ) -> ActionExecutionRecord {
+        let result = ActionExecutionResult(status: .denied, message: message)
+        return ActionExecutionRecord(
+            result: result,
+            log: ActionExecutionLogFactory.make(request: request, result: result)
+        )
+    }
+}
+
+private extension ActionKind {
+    var displayName: String {
+        switch self {
+        case .shell:
+            return "Shell"
+        case .script:
+            return "AppleScript"
+        case .form:
+            return "Form action"
+        case .variable:
+            return "Variable action"
+        case .javaScript:
+            return "JavaScript"
+        case .keyMacro:
+            return "Key macro"
+        }
     }
 }
 

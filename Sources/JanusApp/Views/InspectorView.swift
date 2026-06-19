@@ -179,12 +179,15 @@ struct InspectorView: View {
 }
 
 private struct ActionReviewCard: View {
+    @EnvironmentObject private var store: JanusStore
     var snippet: Snippet
     var action: ActionDefinition
     var theme: JanusTheme
 
     var body: some View {
-        let summary = ActionExecutionService.reviewSummary(for: snippet)
+        let grant = store.actionPermissionGrant(for: snippet)
+        let policy = store.actionExecutionPolicy(for: snippet)
+        let summary = ActionExecutionService.reviewSummary(for: snippet, policy: policy)
 
         VStack(alignment: .leading, spacing: 9) {
             HStack {
@@ -217,6 +220,36 @@ private struct ActionReviewCard: View {
                 .font(.caption)
                 .foregroundStyle(theme.mutedText)
 
+            if !summary.requestedCapabilities.isEmpty {
+                HStack {
+                    if let grant {
+                        Label("Granted \(grant.capabilities.count) capabilities", systemImage: "checkmark.shield")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button(role: .destructive) {
+                            store.revokeActionCapabilities(for: snippet.id)
+                        } label: {
+                            Label("Revoke", systemImage: "xmark.shield")
+                        }
+                    } else {
+                        Button {
+                            store.grantActionCapabilities(for: snippet)
+                        } label: {
+                            Label(grantButtonTitle(for: summary), systemImage: "checkmark.shield")
+                        }
+                        Spacer()
+                    }
+                }
+                .buttonStyle(.bordered)
+            }
+
+            if summary.validation.status == .succeeded {
+                Text("Grant is recorded. Runtime action execution remains disabled until an executor is enabled.")
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedText)
+            }
+
             if let keyMacro = summary.keyMacroAnalysis {
                 KeyMacroReviewBlock(analysis: keyMacro, theme: theme)
             }
@@ -248,6 +281,13 @@ private struct ActionReviewCard: View {
         case .failed, .timedOut:
             return .red
         }
+    }
+
+    private func grantButtonTitle(for summary: ActionReviewSummary) -> String {
+        if summary.keyMacroAnalysis?.risk == .reviewRequired {
+            return "Grant Reviewed Macro"
+        }
+        return "Grant Capabilities"
     }
 }
 

@@ -40,6 +40,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var reviewRecords: [SnippetReviewRecord]
     public var aiDrafts: [AIDraftRecord]
     public var packageRollbackSnapshots: [PackageRollbackSnapshot]
+    public var actionPermissionGrants: [ActionPermissionGrant]
 
     public init(
         schemaVersion: Int = 1,
@@ -51,7 +52,8 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         channels: [LibraryChannel] = [.personal],
         reviewRecords: [SnippetReviewRecord] = [],
         aiDrafts: [AIDraftRecord] = [],
-        packageRollbackSnapshots: [PackageRollbackSnapshot] = []
+        packageRollbackSnapshots: [PackageRollbackSnapshot] = [],
+        actionPermissionGrants: [ActionPermissionGrant] = []
     ) {
         self.schemaVersion = schemaVersion
         self.settings = settings
@@ -63,6 +65,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.reviewRecords = reviewRecords
         self.aiDrafts = aiDrafts
         self.packageRollbackSnapshots = packageRollbackSnapshots
+        self.actionPermissionGrants = actionPermissionGrants
     }
 
     public static let `default` = LibraryManifest()
@@ -78,6 +81,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         case reviewRecords
         case aiDrafts
         case packageRollbackSnapshots
+        case actionPermissionGrants
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,6 +96,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.reviewRecords = try container.decodeIfPresent([SnippetReviewRecord].self, forKey: .reviewRecords) ?? []
         self.aiDrafts = try container.decodeIfPresent([AIDraftRecord].self, forKey: .aiDrafts) ?? []
         self.packageRollbackSnapshots = try container.decodeIfPresent([PackageRollbackSnapshot].self, forKey: .packageRollbackSnapshots) ?? []
+        self.actionPermissionGrants = try container.decodeIfPresent([ActionPermissionGrant].self, forKey: .actionPermissionGrants) ?? []
     }
 }
 
@@ -802,11 +807,33 @@ public struct ActionPermissionGrant: Codable, Equatable, Sendable {
     public var snippetID: UUID
     public var capabilities: [ActionCapability]
     public var grantedAt: Date
+    public var allowsReviewedHighRiskKeyMacros: Bool
 
-    public init(snippetID: UUID, capabilities: [ActionCapability], grantedAt: Date = Date()) {
+    public init(
+        snippetID: UUID,
+        capabilities: [ActionCapability],
+        grantedAt: Date = Date(),
+        allowsReviewedHighRiskKeyMacros: Bool = false
+    ) {
         self.snippetID = snippetID
         self.capabilities = capabilities
         self.grantedAt = grantedAt
+        self.allowsReviewedHighRiskKeyMacros = allowsReviewedHighRiskKeyMacros
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case snippetID
+        case capabilities
+        case grantedAt
+        case allowsReviewedHighRiskKeyMacros
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.snippetID = try container.decode(UUID.self, forKey: .snippetID)
+        self.capabilities = try container.decodeIfPresent([ActionCapability].self, forKey: .capabilities) ?? []
+        self.grantedAt = try container.decodeIfPresent(Date.self, forKey: .grantedAt) ?? Date()
+        self.allowsReviewedHighRiskKeyMacros = try container.decodeIfPresent(Bool.self, forKey: .allowsReviewedHighRiskKeyMacros) ?? false
     }
 }
 
