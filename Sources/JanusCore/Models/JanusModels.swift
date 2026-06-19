@@ -37,6 +37,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var packages: [PackageRecord]
     public var appRules: [AppRule]
     public var channels: [LibraryChannel]
+    public var reviewRecords: [SnippetReviewRecord]
 
     public init(
         schemaVersion: Int = 1,
@@ -45,7 +46,8 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         tags: [SnippetTag] = SnippetTag.defaults,
         packages: [PackageRecord] = [],
         appRules: [AppRule] = [],
-        channels: [LibraryChannel] = [.personal]
+        channels: [LibraryChannel] = [.personal],
+        reviewRecords: [SnippetReviewRecord] = []
     ) {
         self.schemaVersion = schemaVersion
         self.settings = settings
@@ -54,6 +56,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.packages = packages
         self.appRules = appRules
         self.channels = channels
+        self.reviewRecords = reviewRecords
     }
 
     public static let `default` = LibraryManifest()
@@ -66,6 +69,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         case packages
         case appRules
         case channels
+        case reviewRecords
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,6 +81,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.packages = try container.decodeIfPresent([PackageRecord].self, forKey: .packages) ?? []
         self.appRules = try container.decodeIfPresent([AppRule].self, forKey: .appRules) ?? []
         self.channels = try container.decodeIfPresent([LibraryChannel].self, forKey: .channels) ?? [.personal]
+        self.reviewRecords = try container.decodeIfPresent([SnippetReviewRecord].self, forKey: .reviewRecords) ?? []
     }
 }
 
@@ -407,6 +412,79 @@ public struct LibraryChannel: Codable, Equatable, Identifiable, Sendable {
         provenanceNote: "Local snippets owned by this Mac.",
         subscribedAt: Date(timeIntervalSince1970: 0)
     )
+}
+
+public enum SnippetReviewKind: String, Codable, CaseIterable, Sendable {
+    case snippetRequest
+    case outdatedFlag
+    case importedSnippetReview
+    case promotionRequest
+}
+
+public enum SnippetReviewStatus: String, Codable, CaseIterable, Sendable {
+    case pending
+    case approved
+    case rejected
+}
+
+public struct SnippetReviewNote: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var author: String
+    public var body: String
+    public var createdAt: Date
+
+    public init(id: UUID = UUID(), author: String = "Local reviewer", body: String, createdAt: Date = Date()) {
+        self.id = id
+        self.author = author
+        self.body = body
+        self.createdAt = createdAt
+    }
+}
+
+public struct SnippetReviewRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var kind: SnippetReviewKind
+    public var status: SnippetReviewStatus
+    public var snippetID: UUID?
+    public var channelID: UUID?
+    public var title: String
+    public var body: String
+    public var requester: String?
+    public var reviewer: String?
+    public var notes: [SnippetReviewNote]
+    public var createdAt: Date
+    public var updatedAt: Date
+    public var resolvedAt: Date?
+
+    public init(
+        id: UUID = UUID(),
+        kind: SnippetReviewKind,
+        status: SnippetReviewStatus = .pending,
+        snippetID: UUID? = nil,
+        channelID: UUID? = nil,
+        title: String,
+        body: String = "",
+        requester: String? = nil,
+        reviewer: String? = nil,
+        notes: [SnippetReviewNote] = [],
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        resolvedAt: Date? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.status = status
+        self.snippetID = snippetID
+        self.channelID = channelID
+        self.title = title
+        self.body = body
+        self.requester = requester
+        self.reviewer = reviewer
+        self.notes = notes
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.resolvedAt = resolvedAt
+    }
 }
 
 public struct PackageRecord: Codable, Equatable, Identifiable, Sendable {

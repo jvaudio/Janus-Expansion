@@ -5,12 +5,14 @@ struct LibraryHealthView: View {
     @EnvironmentObject private var store: JanusStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @State private var reviewNoteDrafts: [UUID: String] = [:]
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
         let summary = store.libraryUsageSummary
         let issues = store.libraryHealthIssues
         let suggestions = store.snippetSuggestions
+        let reviews = store.pendingReviewRecords
 
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -99,6 +101,47 @@ struct LibraryHealthView: View {
                 .tabItem {
                     Label("Suggestions", systemImage: "lightbulb")
                 }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Button {
+                            store.requestNewSnippet()
+                        } label: {
+                            Label("Request Snippet", systemImage: "text.badge.plus")
+                        }
+
+                        Spacer()
+                    }
+
+                    if reviews.isEmpty {
+                        ContentUnavailableView("No Pending Reviews", systemImage: "checkmark.seal", description: Text("Snippet requests, outdated flags, import reviews, and promotions will appear here."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List(reviews) { record in
+                            SnippetReviewRecordRow(
+                                record: record,
+                                snippetTitle: snippetTitle(for: record),
+                                channelName: channelName(for: record),
+                                noteDraft: Binding(
+                                    get: { reviewNoteDrafts[record.id, default: ""] },
+                                    set: { reviewNoteDrafts[record.id] = $0 }
+                                ),
+                                theme: theme
+                            ) {
+                                store.addReviewNote(record.id, note: reviewNoteDrafts[record.id, default: ""])
+                                reviewNoteDrafts[record.id] = ""
+                            } approve: {
+                                store.approveReview(record.id)
+                            } reject: {
+                                store.rejectReview(record.id)
+                            }
+                        }
+                        .listStyle(.inset)
+                    }
+                }
+                .tabItem {
+                    Label("Reviews", systemImage: "checkmark.shield")
+                }
             }
         }
         .padding(20)
@@ -115,11 +158,98 @@ struct LibraryHealthView: View {
         return store.library.snippets.first { $0.id == snippetID }?.title
     }
 
+    private func snippetTitle(for record: SnippetReviewRecord) -> String? {
+        guard let snippetID = record.snippetID else { return nil }
+        return store.library.snippets.first { $0.id == snippetID }?.title
+    }
+
+    private func channelName(for record: SnippetReviewRecord) -> String? {
+        guard let channelID = record.channelID else { return nil }
+        return store.library.manifest.channels.first { $0.id == channelID }?.name
+    }
+
     private func savedTimeLabel(_ seconds: Int) -> String {
         if seconds >= 60 {
             return "\(seconds / 60)m"
         }
         return "\(seconds)s"
+    }
+}
+
+private struct SnippetReviewRecordRow: View {
+    var record: SnippetReviewRecord
+    var snippetTitle: String?
+    var channelName: String?
+    @Binding var noteDraft: String
+    var theme: JanusTheme
+    var addNote: () -> Void
+    var approve: () -> Void
+    var reject: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Label(record.kind.label, systemImage: record.kind.systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.blue)
+                if let snippetTitle {
+                    Text(snippetTitle)
+                        .font(.caption)
+                        .foregroundStyle(theme.mutedText)
+                }
+                Spacer()
+                Text(record.status.label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
+
+            Text(record.title)
+                .font(.callout.weight(.semibold))
+
+            if !record.body.isEmpty {
+                Text(record.body)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+            }
+
+            if let channelName {
+                Text("Channel: \(channelName)")
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedText)
+            }
+
+            if !record.notes.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(record.notes) { note in
+                        Text("\(note.author): \(note.body)")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(theme.mutedText)
+            }
+
+            HStack {
+                TextField("Review note", text: $noteDraft)
+                    .textFieldStyle(.roundedBorder)
+
+                Button("Add Note") {
+                    addNote()
+                }
+                .disabled(noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            HStack {
+                Spacer()
+                Button("Reject", role: .destructive) {
+                    reject()
+                }
+                Button("Approve") {
+                    approve()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(.vertical, 6)
     }
 }
 
@@ -273,6 +403,7 @@ private struct LibraryHealthIssueRow: View {
         case .failedExpansion: "Failure"
         case .missingMetadata: "Metadata"
         case .staleSnippet: "Stale"
+        case .pendingReview: "Pending"
         }
     }
 
@@ -284,6 +415,7 @@ private struct LibraryHealthIssueRow: View {
         case .failedExpansion: "xmark.octagon"
         case .missingMetadata: "tag"
         case .staleSnippet: "clock"
+        case .pendingReview: "checkmark.shield"
         }
     }
 

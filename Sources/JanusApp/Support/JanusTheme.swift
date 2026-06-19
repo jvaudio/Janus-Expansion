@@ -111,3 +111,44 @@ extension LibraryChannelUpdatePolicy {
         }
     }
 }
+
+extension SnippetReviewKind {
+    var label: String {
+        switch self {
+        case .snippetRequest:
+            return "Snippet request"
+        case .outdatedFlag:
+            return "Outdated flag"
+        case .importedSnippetReview:
+            return "Imported review"
+        case .promotionRequest:
+            return "Promotion request"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .snippetRequest:
+            return "text.badge.plus"
+        case .outdatedFlag:
+            return "flag"
+        case .importedSnippetReview:
+            return "checkmark.shield"
+        case .promotionRequest:
+            return "square.and.arrow.up"
+        }
+    }
+}
+
+extension SnippetReviewStatus {
+    var label: String {
+        switch self {
+        case .pending:
+            return "Pending"
+        case .approved:
+            return "Approved"
+        case .rejected:
+            return "Rejected"
+        }
+    }
+}

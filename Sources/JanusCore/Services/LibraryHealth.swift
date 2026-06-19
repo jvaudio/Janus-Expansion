@@ -60,6 +60,7 @@ public enum LibraryHealthIssueKind: String, Codable, CaseIterable, Sendable {
     case failedExpansion
     case missingMetadata
     case staleSnippet
+    case pendingReview
 }
 
 public struct LibraryHealthIssue: Codable, Equatable, Identifiable, Sendable {
@@ -164,6 +165,15 @@ public enum LibraryHealthService {
                     severity: conflict.severity == .blocking ? .error : .warning
                 ))
             }
+        }
+
+        for record in SnippetReviewService.pendingRecords(in: library) {
+            issues.append(LibraryHealthIssue(
+                kind: .pendingReview,
+                snippetID: record.snippetID,
+                message: "\(record.title) is waiting for review.",
+                severity: .info
+            ))
         }
 
         for snippet in library.snippets {

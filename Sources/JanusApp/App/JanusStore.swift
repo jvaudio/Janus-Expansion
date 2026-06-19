@@ -169,6 +169,10 @@ final class JanusStore: ObservableObject {
         SnippetSuggestionService.suggestions(for: library)
     }
 
+    var pendingReviewRecords: [SnippetReviewRecord] {
+        SnippetReviewService.pendingRecords(in: library)
+    }
+
     var activeTriggerSummary: String {
         let triggers = library.snippets
             .flatMap(\.triggers)
@@ -599,6 +603,88 @@ final class JanusStore: ObservableObject {
         updateSelectedSnippet { snippet in
             snippet.trust = .trusted
         }
+    }
+
+    func requestNewSnippet() {
+        let channelID = selectedChannelID ?? LibraryChannelService.personalChannelID
+        _ = SnippetReviewService.requestSnippet(
+            title: "New snippet request",
+            body: "Describe the snippet text, trigger, and intended app scope.",
+            channelID: channelID,
+            requester: "Local user",
+            records: &library.manifest.reviewRecords
+        )
+    }
+
+    func flagSelectedSnippetOutdated() {
+        guard let snippet = selectedSnippet else { return }
+        let channelID = LibraryChannelService.channelID(for: snippet)
+        _ = SnippetReviewService.flagOutdated(
+            snippet: snippet,
+            channelID: channelID,
+            note: "Marked outdated from Janus.",
+            requester: "Local user",
+            records: &library.manifest.reviewRecords
+        )
+    }
+
+    func requestSelectedSnippetPromotion() {
+        guard let snippet = selectedSnippet else { return }
+        let channelID = selectedChannelID ?? LibraryChannelService.channelID(for: snippet)
+        _ = SnippetReviewService.requestPromotion(
+            snippet: snippet,
+            channelID: channelID,
+            note: "Promote this local snippet to the selected shared channel.",
+            requester: "Local user",
+            records: &library.manifest.reviewRecords
+        )
+    }
+
+    func createReviewForSelectedSnippet() {
+        guard let snippet = selectedSnippet else { return }
+        _ = SnippetReviewService.reviewImportedSnippet(
+            snippet: snippet,
+            channelID: LibraryChannelService.channelID(for: snippet),
+            note: "Review imported snippet before use.",
+            records: &library.manifest.reviewRecords
+        )
+    }
+
+    func approveReview(_ recordID: UUID) {
+        SnippetReviewService.approve(
+            recordID,
+            reviewer: "Local reviewer",
+            note: "Approved review record. Snippet trust remains controlled separately.",
+            records: &library.manifest.reviewRecords
+        )
+    }
+
+    func rejectReview(_ recordID: UUID) {
+        SnippetReviewService.reject(
+            recordID,
+            reviewer: "Local reviewer",
+            note: "Rejected review record.",
+            records: &library.manifest.reviewRecords
+        )
+    }
+
+    func addReviewNote(_ recordID: UUID, note: String) {
+        SnippetReviewService.addNote(recordID, note: note, records: &library.manifest.reviewRecords)
+    }
+
+    func reviewRecords(for snippetID: UUID) -> [SnippetReviewRecord] {
+        SnippetReviewService.records(for: snippetID, in: library)
+    }
+
+    func pendingReviewCount(for channelID: UUID) -> Int {
+        SnippetReviewService.records(in: channelID, library: library)
+            .filter { $0.status == .pending }
+            .count
+    }
+
+    func pendingReviewCount(for package: PackageRecord) -> Int {
+        guard let channelID = package.channelID else { return 0 }
+        return pendingReviewCount(for: channelID)
     }
 
     func showDiagnostics() {

@@ -280,6 +280,7 @@ private struct ChannelSettingsRow: View {
             LabeledContent("Update policy", value: summary.channel.updatePolicy.label)
             LabeledContent("Snippets", value: "\(summary.snippetCount)")
             LabeledContent("Review required", value: "\(summary.reviewRequiredCount)")
+            LabeledContent("Pending reviews", value: "\(store.pendingReviewCount(for: summary.channel.id))")
 
             if let owner = summary.channel.owner {
                 LabeledContent("Owner", value: owner.contact.map { "\(owner.name) <\($0)>" } ?? owner.name)
@@ -468,6 +469,7 @@ private struct PackageSettingsRow: View {
             }
             LabeledContent("Trust", value: package.trust.rawValue)
             LabeledContent("Snippets", value: "\(snippetCount)")
+            LabeledContent("Pending reviews", value: "\(store.pendingReviewCount(for: package))")
 
             if !package.packageDescription.isEmpty {
                 Text(package.packageDescription)

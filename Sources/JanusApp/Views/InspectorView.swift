@@ -103,6 +103,53 @@ struct InspectorView: View {
                     }
                 }
 
+                InspectorSection("Review", theme: theme) {
+                    let records = store.reviewRecords(for: snippet.id)
+                    HStack {
+                        Button {
+                            store.flagSelectedSnippetOutdated()
+                        } label: {
+                            Label("Flag Outdated", systemImage: "flag")
+                        }
+                        .buttonStyle(InspectorButtonStyle(theme: theme))
+
+                        Button {
+                            store.requestSelectedSnippetPromotion()
+                        } label: {
+                            Label("Promote", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(InspectorButtonStyle(theme: theme))
+                    }
+
+                    Button {
+                        store.createReviewForSelectedSnippet()
+                    } label: {
+                        Label("Request Review", systemImage: "checkmark.shield")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(InspectorButtonStyle(theme: theme))
+
+                    if records.isEmpty {
+                        Text("No review records.")
+                            .font(.caption)
+                            .foregroundStyle(theme.mutedText)
+                    } else {
+                        ForEach(records.prefix(3)) { record in
+                            HStack {
+                                Label(record.kind.label, systemImage: record.kind.systemImage)
+                                    .font(.caption.weight(.semibold))
+                                Spacer()
+                                Text(record.status.label)
+                                    .font(.caption)
+                                    .foregroundStyle(theme.mutedText)
+                            }
+                            Text(record.title)
+                                .font(.caption)
+                                .foregroundStyle(theme.mutedText)
+                        }
+                    }
+                }
+
                 if let action = snippet.action {
                     InspectorSection("Action Source", theme: theme) {
                         ActionReviewCard(snippet: snippet, action: action, theme: theme)
