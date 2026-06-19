@@ -33,7 +33,7 @@ The roadmap is now mostly implemented at a foundation and first-product-slice le
 
 - P0 reliability and trust polish is broadly implemented: diagnostics, conflict reporting and safe fixes, app-scope editing, quick insert, snippet test harness, package update diffing, package pinning, and rollback snapshots exist.
 - P1 dynamic snippets is broadly implemented: typed template tokens, fill-in forms, built-in context tokens, nested snippet rendering, recursion denial, and rich paste payloads exist.
-- P2 safe automation has the trust boundary implemented: capabilities, persisted per-snippet grants, action policies, review summaries, redacted logs, sandboxed JavaScript runtime execution, deterministic selection transforms, and key macro semantics exist. Shell, AppleScript, and key macro execution are still intentionally incomplete.
+- P2 safe automation has the trust boundary implemented: capabilities, persisted per-snippet grants, action policies, review summaries, redacted logs, sandboxed JavaScript runtime execution, shell and AppleScript runtime execution, deterministic selection transforms, and key macro semantics exist. Key macro emission is still intentionally incomplete.
 - P3 library intelligence and collaboration has first-pass implementations: local usage metrics, Library Health, deterministic suggestions, GitHub sync preview/timeline/trust review, library channels, snippet review records, and optional AI draft review flows exist. Several collaboration and sync workflows still need deeper productization.
 
 The remaining work below should be treated as the canonical pickup list. The older phase sections remain as product context and acceptance criteria.
@@ -495,14 +495,14 @@ Current state:
 
 - `ActionCapability`, `ActionExecutionPolicy`, `ActionPermissionGrant`, `ActionExecutionLog`, `ActionReviewSummary`, `JavaScriptSandboxService`, and `KeyMacroSemantics` exist.
 - Per-snippet capability grants are persisted in the manifest and can be granted or revoked from the inspector.
-- `ExpansionService` validates `.action` snippets against saved grants. Approved sandboxed JavaScript actions execute and paste returned text through the standard paste path.
-- Shell, AppleScript, key macro, form, and variable action kinds still validate through the policy layer but return a disabled-executor denial.
+- `ExpansionService` validates `.action` snippets against saved grants. Approved sandboxed JavaScript, shell, and AppleScript actions execute and paste returned text through the standard paste path.
+- The inspector review card shows source, requested capabilities, timeout, provenance, trust state, executor availability, grants, and recent per-snippet action logs before execution.
+- Key macro, form, and variable action kinds still validate through the policy layer but return a disabled-executor denial.
 
 Remaining work:
 
-- Add shell and AppleScript execution only after review UI clearly shows source, capabilities, timeout, provenance, and recent logs.
 - Add key macro emission in `JanusApp` only, with low-risk Tab macros separate from reviewed high-risk sequences.
-- Route all action execution through diagnostics, redacted action logs, usage failure metrics, and trust denials.
+- Keep extending diagnostics and failure-mode coverage as key macro execution is enabled.
 
 Acceptance criteria:
 

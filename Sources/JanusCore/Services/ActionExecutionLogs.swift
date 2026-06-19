@@ -50,16 +50,16 @@ public enum ActionExecutionLogFactory {
             actionKind: request.snippet.action?.kind,
             requestedCapabilities: ActionExecutionService.requestedCapabilities(for: request.snippet),
             status: result.status,
-            message: redactedMessage(result.message),
+            message: redact(result.message),
             redactedOutput: result.status == .succeeded ? "Redacted" : nil,
-            redactedError: isError ? redactedMessage(result.message) : nil,
+            redactedError: isError ? redact(result.message) : nil,
             durationMilliseconds: durationMilliseconds,
             focusedApplication: request.focusedApplication,
             executedAt: result.executedAt
         )
     }
 
-    private static func redactedMessage(_ message: String) -> String {
+    public static func redact(_ message: String) -> String {
         message
             .replacingOccurrences(of: #""[^"]{24,}""#, with: #""Redacted""#, options: .regularExpression)
             .replacingOccurrences(of: #"https?://\S+"#, with: "Redacted URL", options: .regularExpression)

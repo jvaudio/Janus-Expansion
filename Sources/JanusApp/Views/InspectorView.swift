@@ -188,6 +188,7 @@ private struct ActionReviewCard: View {
         let grant = store.actionPermissionGrant(for: snippet)
         let policy = store.actionExecutionPolicy(for: snippet)
         let summary = ActionExecutionService.reviewSummary(for: snippet, policy: policy)
+        let recentLogs = store.recentActionLogs(for: snippet.id)
 
         VStack(alignment: .leading, spacing: 9) {
             HStack {
@@ -198,6 +199,14 @@ private struct ActionReviewCard: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(statusColor(summary.validation.status))
             }
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
+                reviewRow("Timeout", "\(formattedTimeout(action.timeoutSeconds))")
+                reviewRow("Executor", executorStatus(for: action.kind))
+                reviewRow("Provenance", provenanceText)
+                reviewRow("Trust", snippet.trust.rawValue)
+            }
+            .font(.caption)
 
             if summary.requestedCapabilities.isEmpty {
                 Text("No elevated capabilities requested.")
@@ -245,9 +254,32 @@ private struct ActionReviewCard: View {
             }
 
             if summary.validation.status == .succeeded {
-                Text("Grant is recorded. Runtime action execution remains disabled until an executor is enabled.")
+                Text(executionReadinessText(for: action.kind))
                     .font(.caption)
                     .foregroundStyle(theme.mutedText)
+            }
+
+            if !recentLogs.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("Recent runs", systemImage: "clock.arrow.circlepath")
+                        .font(.caption.weight(.semibold))
+                    ForEach(recentLogs) { log in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(statusColor(log.status))
+                                .frame(width: 6, height: 6)
+                            Text(log.executedAt, style: .time)
+                                .font(.caption2)
+                                .foregroundStyle(theme.mutedText)
+                            Text(log.status.rawValue)
+                                .font(.caption2.weight(.semibold))
+                            Text(log.message)
+                                .font(.caption2)
+                                .lineLimit(1)
+                                .foregroundStyle(theme.mutedText)
+                        }
+                    }
+                }
             }
 
             if let keyMacro = summary.keyMacroAnalysis {
@@ -288,6 +320,59 @@ private struct ActionReviewCard: View {
             return "Grant Reviewed Macro"
         }
         return "Grant Capabilities"
+    }
+
+    private var provenanceText: String {
+        guard let provenance = snippet.packageProvenance else {
+            return "Personal library"
+        }
+        return [provenance.packageName, provenance.sourcePath]
+            .compactMap { value in
+                guard let value, !value.isEmpty else { return nil }
+                return value
+            }
+            .joined(separator: " - ")
+    }
+
+    private func reviewRow(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label)
+                .foregroundStyle(theme.mutedText)
+            Text(value)
+                .textSelection(.enabled)
+        }
+    }
+
+    private func executionReadinessText(for kind: ActionKind) -> String {
+        switch kind {
+        case .shell, .script, .javaScript:
+            return "Grant is recorded. This action can run through the constrained executor."
+        case .keyMacro:
+            return "Grant is recorded. Key macro emission remains disabled until the app executor is enabled."
+        case .form, .variable:
+            return "Grant is recorded. This action type remains disabled until its executor is enabled."
+        }
+    }
+
+    private func executorStatus(for kind: ActionKind) -> String {
+        switch kind {
+        case .shell:
+            return "Shell enabled"
+        case .script:
+            return "AppleScript enabled"
+        case .javaScript:
+            return "Sandboxed JavaScript enabled"
+        case .keyMacro:
+            return "Key events disabled"
+        case .form, .variable:
+            return "Disabled"
+        }
+    }
+
+    private func formattedTimeout(_ timeoutSeconds: TimeInterval) -> String {
+        timeoutSeconds == floor(timeoutSeconds)
+            ? "\(Int(timeoutSeconds))s"
+            : "\(timeoutSeconds)s"
     }
 }
 

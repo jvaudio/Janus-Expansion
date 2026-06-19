@@ -1066,6 +1066,13 @@ final class JanusStore: ObservableObject {
         )
     }
 
+    func recentActionLogs(for snippetID: UUID, limit: Int = 3) -> [ActionExecutionLog] {
+        Array(expansionService.actionExecutionLogs
+            .filter { $0.snippetID == snippetID }
+            .suffix(limit)
+            .reversed())
+    }
+
     func grantActionCapabilities(for snippet: Snippet) {
         let requested = ActionExecutionService.requestedCapabilities(for: snippet)
         let keyMacroAnalysis = snippet.action

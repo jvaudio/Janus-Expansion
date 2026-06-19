@@ -56,7 +56,11 @@ public enum ActionExecutionService {
         switch action.kind {
         case .javaScript:
             return executeJavaScript(action, request: request)
-        case .shell, .script, .keyMacro, .form, .variable:
+        case .shell:
+            return executeShell(action, request: request)
+        case .script:
+            return executeAppleScript(action, request: request)
+        case .keyMacro, .form, .variable:
             return disabledExecutionRecord(
                 request: request,
                 message: "\(action.kind.displayName) execution is not enabled yet."
@@ -201,6 +205,145 @@ public enum ActionExecutionService {
                 ? RenderedInsertion(text: result.output)
                 : nil
         )
+    }
+
+    private static func executeShell(
+        _ action: ActionDefinition,
+        request: ActionExecutionRequest
+    ) -> ActionExecutionRecord {
+        executeProcess(
+            executableURL: URL(fileURLWithPath: "/bin/zsh"),
+            arguments: ["-c", action.source],
+            action: action,
+            request: request
+        )
+    }
+
+    private static func executeAppleScript(
+        _ action: ActionDefinition,
+        request: ActionExecutionRequest
+    ) -> ActionExecutionRecord {
+        executeProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/osascript"),
+            arguments: ["-e", action.source],
+            action: action,
+            request: request
+        )
+    }
+
+    private static func executeProcess(
+        executableURL: URL,
+        arguments: [String],
+        action: ActionDefinition,
+        request: ActionExecutionRequest
+    ) -> ActionExecutionRecord {
+        let started = Date()
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+        process.environment = processEnvironment(for: request, action: action)
+        let semaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            semaphore.signal()
+        }
+
+        do {
+            try process.run()
+        } catch {
+            let result = ActionExecutionResult(
+                status: .failed,
+                message: "\(action.kind.displayName) could not start: \(error.localizedDescription)"
+            )
+            return ActionExecutionRecord(
+                result: result,
+                log: ActionExecutionLogFactory.make(request: request, result: result)
+            )
+        }
+
+        let timeout = DispatchTime.now() + .milliseconds(max(50, Int(action.timeoutSeconds * 1_000)))
+        guard semaphore.wait(timeout: timeout) == .success else {
+            process.terminate()
+            let result = ActionExecutionResult(
+                status: .timedOut,
+                message: "\(action.kind.displayName) execution exceeded \(formattedTimeout(action.timeoutSeconds))."
+            )
+            return ActionExecutionRecord(
+                result: result,
+                log: ActionExecutionLogFactory.make(
+                    request: request,
+                    result: result,
+                    durationMilliseconds: elapsedMilliseconds(since: started)
+                )
+            )
+        }
+
+        let output = string(from: outputPipe)
+        let errorOutput = string(from: errorPipe)
+        let status: ActionExecutionStatus = process.terminationStatus == 0 ? .succeeded : .failed
+        let message = status == .succeeded
+            ? "\(action.kind.displayName) executed."
+            : "\(action.kind.displayName) exited with status \(process.terminationStatus)."
+        let result = ActionExecutionResult(status: status, message: message)
+        var log = ActionExecutionLogFactory.make(
+            request: request,
+            result: result,
+            durationMilliseconds: elapsedMilliseconds(since: started)
+        )
+        log.redactedOutput = status == .succeeded && !output.isEmpty ? "Redacted" : nil
+        log.redactedError = status == .failed && !errorOutput.isEmpty ? ActionExecutionLogFactory.redact(errorOutput) : log.redactedError
+
+        return ActionExecutionRecord(
+            result: result,
+            log: log,
+            renderedInsertion: status == .succeeded
+                ? RenderedInsertion(text: output.trimmingCharacters(in: .newlines))
+                : nil
+        )
+    }
+
+    private static func processEnvironment(
+        for request: ActionExecutionRequest,
+        action: ActionDefinition
+    ) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        for key in action.environmentKeys {
+            if let value = request.environment[key] {
+                environment[key] = value
+            }
+        }
+        if request.policy.allowedCapabilities.contains(.clipboardRead),
+           let clipboardText = request.context.clipboardText {
+            environment["JANUS_CLIPBOARD"] = clipboardText
+        }
+        if request.policy.allowedCapabilities.contains(.selectionRead),
+           let selectedText = request.context.selectedText {
+            environment["JANUS_SELECTION"] = selectedText
+        }
+        if let focusedApplication = request.context.focusedApplication {
+            environment["JANUS_FOCUSED_APP_PROCESS"] = focusedApplication.processName
+            environment["JANUS_FOCUSED_APP_BUNDLE_ID"] = focusedApplication.bundleIdentifier ?? ""
+            environment["JANUS_FOCUSED_APP_WINDOW_TITLE"] = focusedApplication.windowTitle ?? ""
+        }
+        return environment
+    }
+
+    private static func string(from pipe: Pipe) -> String {
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private static func elapsedMilliseconds(since date: Date) -> Int {
+        max(0, Int(Date().timeIntervalSince(date) * 1_000))
+    }
+
+    private static func formattedTimeout(_ timeoutSeconds: TimeInterval) -> String {
+        timeoutSeconds == floor(timeoutSeconds)
+            ? "\(Int(timeoutSeconds))s"
+            : "\(timeoutSeconds)s"
     }
 
     private static func disabledExecutionRecord(

@@ -284,15 +284,15 @@ struct ActionExecutionServiceTests {
         #expect(record.renderedInsertion == nil)
     }
 
-    @Test("keeps non JavaScript executors disabled")
-    func keepsNonJavaScriptExecutorsDisabled() {
+    @Test("executes granted shell actions")
+    func executesGrantedShellActions() {
         let snippet = Snippet(
             title: "Shell",
             triggers: [SnippetTrigger(kind: .prefix, value: "run", usesDefaultPrefix: true)],
             markdown: "{{result}}",
             insertionMode: .action,
             trust: .trusted,
-            action: ActionDefinition(kind: .shell, source: "date")
+            action: ActionDefinition(kind: .shell, source: "printf 'hello shell'")
         )
 
         let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
@@ -300,9 +300,94 @@ struct ActionExecutionServiceTests {
             policy: ActionExecutionPolicy(allowedCapabilities: [.shell])
         ))
 
-        #expect(record.result.status == .denied)
-        #expect(record.result.message.contains("Shell execution is not enabled"))
+        #expect(record.result.status == .succeeded)
+        #expect(record.renderedInsertion?.text == "hello shell")
+        #expect(record.log.redactedOutput == "Redacted")
+    }
+
+    @Test("passes approved context to shell environment")
+    func passesApprovedContextToShellEnvironment() {
+        let snippet = Snippet(
+            title: "Shell Selection",
+            triggers: [SnippetTrigger(kind: .prefix, value: "sel", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .shell, source: "printf \"$JANUS_SELECTION\"")
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(allowedCapabilities: [.shell, .selectionRead]),
+            context: ExpansionContext(selectedText: "selected text")
+        ))
+
+        #expect(record.result.status == .succeeded)
+        #expect(record.renderedInsertion?.text == "selected text")
+    }
+
+    @Test("times out long running shell actions")
+    func timesOutLongRunningShellActions() {
+        let snippet = Snippet(
+            title: "Slow Shell",
+            triggers: [SnippetTrigger(kind: .prefix, value: "slow", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .shell, source: "sleep 1", timeoutSeconds: 0.05)
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(allowedCapabilities: [.shell], timeoutSeconds: 0.05)
+        ))
+
+        #expect(record.result.status == .timedOut)
         #expect(record.renderedInsertion == nil)
+    }
+
+    @Test("executes granted AppleScript actions")
+    func executesGrantedAppleScriptActions() {
+        let snippet = Snippet(
+            title: "AppleScript",
+            triggers: [SnippetTrigger(kind: .prefix, value: "osa", usesDefaultPrefix: true)],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(kind: .script, source: #"return "hello applescript""#)
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(allowedCapabilities: [.appleScript])
+        ))
+
+        #expect(record.result.status == .succeeded)
+        #expect(record.renderedInsertion?.text == "hello applescript")
+    }
+
+    @Test("keeps key macro executor disabled")
+    func keepsKeyMacroExecutorDisabled() {
+        let snippet = Snippet(
+            title: "Tab",
+            triggers: [SnippetTrigger(kind: .prefix, value: "tab", usesDefaultPrefix: true)],
+            markdown: "",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(
+                kind: .keyMacro,
+                source: "tab",
+                keyMacro: KeyMacroDefinition(steps: [KeyMacroStep(key: "tab")])
+            )
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(allowedCapabilities: [.keyEvents])
+        ))
+
+        #expect(record.result.status == .denied)
+        #expect(record.result.message.contains("Key macro execution is not enabled"))
     }
 
     @Test("denies unsafe JavaScript even with capability grant")
