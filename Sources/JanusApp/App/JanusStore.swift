@@ -30,6 +30,7 @@ final class JanusStore: ObservableObject {
     @Published var pendingImportSourceLabel = ""
     @Published var pendingPackageUpdateDiff: PackageUpdateDiff?
     @Published var pendingGitHubSyncPreview: GitHubSyncPreview?
+    @Published var gitHubSyncTimeline: [GitHubSyncTimelineEvent] = []
     @Published var isPreviewingGitHubSync = false
     @Published var expansionStatus = "Expansion monitor is idle"
     @Published var syncState: GitHubSyncState = .notConfigured
@@ -230,12 +231,14 @@ final class JanusStore: ObservableObject {
             ? nil
             : remote.trimmingCharacters(in: .whitespacesAndNewlines)
         pendingGitHubSyncPreview = nil
+        gitHubSyncTimeline = []
     }
 
     func updateGitHubBranch(_ branch: String) {
         let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
         library.manifest.settings.githubBranch = trimmed.isEmpty ? "main" : trimmed
         pendingGitHubSyncPreview = nil
+        gitHubSyncTimeline = []
     }
 
     func updateAppearanceMode(_ mode: AppearanceMode) {
@@ -255,23 +258,39 @@ final class JanusStore: ObservableObject {
         let remoteURL = library.manifest.settings.githubRemote ?? ""
         let branch = library.manifest.settings.githubBranch
         let localLibrary = library
+        gitHubSyncTimeline = []
         syncStatus = "Syncing..."
         syncState = .syncing
 
         Task { [weak self, localLibrary, remoteURL, branch] in
             do {
-                let syncedLibrary = try await GitHubSyncService.sync(library: localLibrary, remoteURL: remoteURL, branch: branch)
+                let result = try await GitHubSyncService.syncWithTimeline(
+                    library: localLibrary,
+                    remoteURL: remoteURL,
+                    branch: branch,
+                    onEvent: { [weak self] event in
+                        Task { @MainActor [weak self] in
+                            self?.recordGitHubSyncEvent(event)
+                        }
+                    }
+                )
                 await MainActor.run {
                     guard let self else { return }
                     self.isApplyingSyncedLibrary = true
-                    self.library = syncedLibrary
+                    self.library = result.library
                     self.isApplyingSyncedLibrary = false
                     self.pendingGitHubSyncPreview = nil
+                    self.gitHubSyncTimeline = result.timeline
                     self.syncStatus = "Synced with GitHub"
                     self.syncState = .synced
                 }
             } catch {
                 await MainActor.run {
+                    self?.recordGitHubSyncEvent(GitHubSyncTimelineEvent(
+                        phase: .pushed,
+                        status: .failed,
+                        message: error.localizedDescription
+                    ))
                     self?.syncStatus = error.localizedDescription
                     self?.syncState = .error(error.localizedDescription)
                 }
@@ -283,22 +302,38 @@ final class JanusStore: ObservableObject {
         let remoteURL = library.manifest.settings.githubRemote ?? ""
         let branch = library.manifest.settings.githubBranch
         let localLibrary = library
+        gitHubSyncTimeline = []
         isPreviewingGitHubSync = true
         syncStatus = "Building sync preview..."
         syncState = .checking
 
         Task { [weak self, localLibrary, remoteURL, branch] in
             do {
-                let preview = try await GitHubSyncService.preview(library: localLibrary, remoteURL: remoteURL, branch: branch)
+                let result = try await GitHubSyncService.previewWithTimeline(
+                    library: localLibrary,
+                    remoteURL: remoteURL,
+                    branch: branch,
+                    onEvent: { [weak self] event in
+                        Task { @MainActor [weak self] in
+                            self?.recordGitHubSyncEvent(event)
+                        }
+                    }
+                )
                 await MainActor.run {
-                    self?.pendingGitHubSyncPreview = preview
+                    self?.pendingGitHubSyncPreview = result.preview
+                    self?.gitHubSyncTimeline = result.timeline
                     self?.isPreviewingGitHubSync = false
-                    self?.syncStatus = preview.hasBlockingConflicts ? "Resolve sync conflicts before applying" : "Sync preview ready"
-                    self?.syncState = preview.hasBlockingConflicts ? .error("Resolve sync conflicts before applying") : .unsynced
+                    self?.syncStatus = result.preview.hasBlockingConflicts ? "Resolve sync conflicts before applying" : "Sync preview ready"
+                    self?.syncState = result.preview.hasBlockingConflicts ? .error("Resolve sync conflicts before applying") : .unsynced
                 }
             } catch {
                 await MainActor.run {
                     self?.pendingGitHubSyncPreview = nil
+                    self?.recordGitHubSyncEvent(GitHubSyncTimelineEvent(
+                        phase: .previewBuilt,
+                        status: .failed,
+                        message: error.localizedDescription
+                    ))
                     self?.isPreviewingGitHubSync = false
                     self?.syncStatus = error.localizedDescription
                     self?.syncState = .error(error.localizedDescription)
@@ -1229,6 +1264,13 @@ final class JanusStore: ObservableObject {
         guard syncState != .syncing else { return }
         syncState = .unsynced
         syncStatus = "Unsynced local changes"
+    }
+
+    private func recordGitHubSyncEvent(_ event: GitHubSyncTimelineEvent) {
+        gitHubSyncTimeline.append(event)
+        if gitHubSyncTimeline.count > 24 {
+            gitHubSyncTimeline.removeFirst(gitHubSyncTimeline.count - 24)
+        }
     }
 
     private func startSyncStatusPolling() {

@@ -115,6 +115,10 @@ struct SettingsView: View {
                 SyncPreviewSection(preview: preview)
             }
 
+            if !store.gitHubSyncTimeline.isEmpty {
+                SyncTimelineSection(events: store.gitHubSyncTimeline)
+            }
+
             Section("Direct Sync") {
                 Button {
                     store.startGitHubSync()
@@ -320,6 +324,92 @@ struct SettingsView: View {
             }
         }
         .padding()
+    }
+}
+
+private struct SyncTimelineSection: View {
+    var events: [GitHubSyncTimelineEvent]
+
+    var body: some View {
+        Section("Sync Timeline") {
+            ForEach(events) { event in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: icon(for: event.status))
+                        .foregroundStyle(color(for: event.status))
+                        .frame(width: 18)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(label(for: event.phase))
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(event.occurredAt, style: .time)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Text(event.message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if let command = event.command {
+                            Text(command)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(.vertical, 3)
+            }
+        }
+    }
+
+    private func label(for phase: GitHubSyncTimelinePhase) -> String {
+        switch phase {
+        case .repositoryPrepared:
+            return "Repository"
+        case .remoteConfigured:
+            return "Remote"
+        case .remoteFetched:
+            return "Fetch"
+        case .previewBuilt:
+            return "Preview"
+        case .mergedLibrary:
+            return "Merge"
+        case .libraryWritten:
+            return "Write"
+        case .committed:
+            return "Commit"
+        case .pushed:
+            return "Push"
+        }
+    }
+
+    private func icon(for status: GitHubSyncTimelineStatus) -> String {
+        switch status {
+        case .started:
+            return "circle"
+        case .succeeded:
+            return "checkmark.circle.fill"
+        case .skipped:
+            return "minus.circle"
+        case .failed:
+            return "xmark.circle.fill"
+        }
+    }
+
+    private func color(for status: GitHubSyncTimelineStatus) -> Color {
+        switch status {
+        case .started:
+            return .blue
+        case .succeeded:
+            return .green
+        case .skipped:
+            return .secondary
+        case .failed:
+            return .red
+        }
     }
 }
 

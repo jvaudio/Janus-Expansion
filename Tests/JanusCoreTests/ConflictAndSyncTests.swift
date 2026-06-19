@@ -110,6 +110,25 @@ struct ConflictAndSyncTests {
         #expect(plan.decisions.contains(.downloadRemote(remoteOnly)))
     }
 
+    @Test("records sync timeline events")
+    func recordsSyncTimelineEvents() throws {
+        let event = GitHubSyncTimelineEvent(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000777")!,
+            phase: .committed,
+            status: .succeeded,
+            message: "Committed sync changes.",
+            command: "git commit -m \"Sync Janus library\"",
+            occurredAt: Date(timeIntervalSince1970: 700)
+        )
+
+        let data = try JSONEncoder().encode(event)
+        let decoded = try JSONDecoder().decode(GitHubSyncTimelineEvent.self, from: data)
+
+        #expect(decoded == event)
+        #expect(GitHubSyncTimelinePhase.allCases.contains(.pushed))
+        #expect(GitHubSyncTimelineStatus.allCases.contains(.skipped))
+    }
+
     @Test("previews remote trust changes before sync")
     func previewsRemoteTrustChanges() {
         let id = UUID()

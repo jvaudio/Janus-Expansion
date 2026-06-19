@@ -32,56 +32,218 @@ enum GitHubSyncService {
         return false
     }
 
-    static func preview(library: JanusLibrary, remoteURL: String, branch: String) async throws -> GitHubSyncPreview {
+    static func previewWithTimeline(
+        library: JanusLibrary,
+        remoteURL: String,
+        branch: String,
+        onEvent: @escaping @Sendable (GitHubSyncTimelineEvent) -> Void = { _ in }
+    ) async throws -> GitHubSyncPreviewResult {
+        var timeline: [GitHubSyncTimelineEvent] = []
+        let append: (GitHubSyncTimelineEvent) -> Void = { event in
+            timeline.append(event)
+            onEvent(event)
+        }
+
         let remote = try PackageSourcePolicy.normalizedRemoteURL(remoteURL)
         let branch = try normalizedBranch(branch)
         let repositoryURL = LibraryPersistence.syncRepositoryURL
 
+        append(GitHubSyncTimelineEvent(
+            phase: .repositoryPrepared,
+            status: .started,
+            message: "Preparing sync repository."
+        ))
         try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
         try await ensureRepository(at: repositoryURL, branch: branch)
-        try await configureRemote(remote, at: repositoryURL)
+        append(GitHubSyncTimelineEvent(
+            phase: .repositoryPrepared,
+            status: .succeeded,
+            message: "Sync repository is ready on \(branch).",
+            command: "git checkout -B \(branch)"
+        ))
 
-        let remoteLibrary = try await fetchRemoteLibrary(at: repositoryURL, branch: branch) ?? JanusLibrary()
-        return GitHubSyncPlanner.preview(
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteConfigured,
+            status: .started,
+            message: "Configuring GitHub remote."
+        ))
+        try await configureRemote(remote, at: repositoryURL)
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteConfigured,
+            status: .succeeded,
+            message: "Remote configured.",
+            command: "git remote set-url origin <remote>"
+        ))
+
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteFetched,
+            status: .started,
+            message: "Fetching remote library for preview.",
+            command: "git fetch origin \(branch)"
+        ))
+        let remoteLibrary = try await fetchRemoteLibrary(at: repositoryURL, branch: branch)
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteFetched,
+            status: remoteLibrary == nil ? .skipped : .succeeded,
+            message: remoteLibrary == nil ? "No remote library found on \(branch)." : "Remote library loaded."
+        ))
+
+        let preview = GitHubSyncPlanner.preview(
             local: syncableCopy(of: library),
-            remote: syncableCopy(of: remoteLibrary),
+            remote: syncableCopy(of: remoteLibrary ?? JanusLibrary()),
             remoteURL: remote,
             branch: branch
         )
+        append(GitHubSyncTimelineEvent(
+            phase: .previewBuilt,
+            status: .succeeded,
+            message: "Preview built with \(preview.changes.filter { $0.kind != .unchanged }.count) changes."
+        ))
+
+        return GitHubSyncPreviewResult(preview: preview, timeline: timeline)
     }
 
-    static func sync(library: JanusLibrary, remoteURL: String, branch: String) async throws -> JanusLibrary {
+    static func preview(library: JanusLibrary, remoteURL: String, branch: String) async throws -> GitHubSyncPreview {
+        try await previewWithTimeline(library: library, remoteURL: remoteURL, branch: branch).preview
+    }
+
+    static func syncWithTimeline(
+        library: JanusLibrary,
+        remoteURL: String,
+        branch: String,
+        onEvent: @escaping @Sendable (GitHubSyncTimelineEvent) -> Void = { _ in }
+    ) async throws -> GitHubSyncRunResult {
+        var timeline: [GitHubSyncTimelineEvent] = []
+        let append: (GitHubSyncTimelineEvent) -> Void = { event in
+            timeline.append(event)
+            onEvent(event)
+        }
+
         let remote = try PackageSourcePolicy.normalizedRemoteURL(remoteURL)
         let branch = try normalizedBranch(branch)
 
         let repositoryURL = LibraryPersistence.syncRepositoryURL
+        append(GitHubSyncTimelineEvent(
+            phase: .repositoryPrepared,
+            status: .started,
+            message: "Preparing sync repository."
+        ))
         try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
-
         try await ensureRepository(at: repositoryURL, branch: branch)
+        append(GitHubSyncTimelineEvent(
+            phase: .repositoryPrepared,
+            status: .succeeded,
+            message: "Sync repository is ready on \(branch).",
+            command: "git checkout -B \(branch)"
+        ))
+
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteConfigured,
+            status: .started,
+            message: "Configuring GitHub remote."
+        ))
         try await configureRemote(remote, at: repositoryURL)
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteConfigured,
+            status: .succeeded,
+            message: "Remote configured.",
+            command: "git remote set-url origin <remote>"
+        ))
+
         try await configureIdentity(at: repositoryURL)
-        try await pullRemoteIfAvailable(at: repositoryURL, branch: branch)
+
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteFetched,
+            status: .started,
+            message: "Checking remote branch before merge.",
+            command: "git ls-remote --heads origin \(branch)"
+        ))
+        let pulled = try await pullRemoteIfAvailable(at: repositoryURL, branch: branch)
+        append(GitHubSyncTimelineEvent(
+            phase: .remoteFetched,
+            status: pulled ? .succeeded : .skipped,
+            message: pulled ? "Remote branch pulled with rebase." : "Remote branch does not exist yet.",
+            command: pulled ? "git pull --rebase --autostash origin \(branch)" : nil
+        ))
 
         let syncFileURL = repositoryURL.appendingPathComponent("library.json")
         let mergedLibrary: JanusLibrary
         if FileManager.default.fileExists(atPath: syncFileURL.path),
            let remoteLibrary = try? LibraryPersistence.load(from: syncFileURL) {
+            append(GitHubSyncTimelineEvent(
+                phase: .mergedLibrary,
+                status: .started,
+                message: "Merging local and remote libraries."
+            ))
             mergedLibrary = LibraryTrustSanitizer.merge(local: library, remote: syncableCopy(of: remoteLibrary), remoteURL: remote)
+            append(GitHubSyncTimelineEvent(
+                phase: .mergedLibrary,
+                status: .succeeded,
+                message: "Merged remote library with local snippets and trust review."
+            ))
         } else {
             mergedLibrary = library
+            append(GitHubSyncTimelineEvent(
+                phase: .mergedLibrary,
+                status: .skipped,
+                message: "No remote library file found; using local library."
+            ))
         }
 
+        append(GitHubSyncTimelineEvent(
+            phase: .libraryWritten,
+            status: .started,
+            message: "Writing syncable library."
+        ))
         try LibraryPersistence.write(syncableCopy(of: mergedLibrary), to: syncFileURL)
         try writeReadmeIfNeeded(at: repositoryURL)
+        append(GitHubSyncTimelineEvent(
+            phase: .libraryWritten,
+            status: .succeeded,
+            message: "Wrote library.json and README.md."
+        ))
 
         try await runGit(["add", "README.md", "library.json"], in: repositoryURL)
         let status = try await runGit(["status", "--porcelain"], in: repositoryURL)
         if !status.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            append(GitHubSyncTimelineEvent(
+                phase: .committed,
+                status: .started,
+                message: "Committing sync changes.",
+                command: "git commit -m \"Sync Janus library\""
+            ))
             try await runGit(["commit", "-m", "Sync Janus library"], in: repositoryURL)
+            append(GitHubSyncTimelineEvent(
+                phase: .committed,
+                status: .succeeded,
+                message: "Committed sync changes."
+            ))
+        } else {
+            append(GitHubSyncTimelineEvent(
+                phase: .committed,
+                status: .skipped,
+                message: "No file changes to commit."
+            ))
         }
-        try await runGit(["push", "-u", "origin", branch], in: repositoryURL)
 
-        return mergedLibrary
+        append(GitHubSyncTimelineEvent(
+            phase: .pushed,
+            status: .started,
+            message: "Pushing sync branch.",
+            command: "git push -u origin \(branch)"
+        ))
+        try await runGit(["push", "-u", "origin", branch], in: repositoryURL)
+        append(GitHubSyncTimelineEvent(
+            phase: .pushed,
+            status: .succeeded,
+            message: "Pushed \(branch) to GitHub."
+        ))
+
+        return GitHubSyncRunResult(library: mergedLibrary, timeline: timeline)
+    }
+
+    static func sync(library: JanusLibrary, remoteURL: String, branch: String) async throws -> JanusLibrary {
+        try await syncWithTimeline(library: library, remoteURL: remoteURL, branch: branch).library
     }
 
     private static func syncableCopy(of library: JanusLibrary) -> JanusLibrary {
@@ -112,11 +274,14 @@ enum GitHubSyncService {
         try await runGit(["config", "user.email", "janus@local.invalid"], in: repositoryURL)
     }
 
-    private static func pullRemoteIfAvailable(at repositoryURL: URL, branch: String) async throws {
+    @discardableResult
+    private static func pullRemoteIfAvailable(at repositoryURL: URL, branch: String) async throws -> Bool {
         let remoteBranch = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", branch], in: repositoryURL, allowFailure: true)
         if remoteBranch.exitCode == 0 {
             try await runGit(["pull", "--rebase", "--autostash", "origin", branch], in: repositoryURL)
+            return true
         }
+        return false
     }
 
     private static func fetchRemoteLibrary(at repositoryURL: URL, branch: String) async throws -> JanusLibrary? {
