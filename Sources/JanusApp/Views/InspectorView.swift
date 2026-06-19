@@ -155,6 +155,10 @@ private struct ActionReviewCard: View {
                 .font(.caption)
                 .foregroundStyle(theme.mutedText)
 
+            if let keyMacro = summary.keyMacroAnalysis {
+                KeyMacroReviewBlock(analysis: keyMacro, theme: theme)
+            }
+
             if summary.isImported {
                 Text("Imported actions stay review-required until explicitly trusted.")
                     .font(.caption)
@@ -177,6 +181,41 @@ private struct ActionReviewCard: View {
             return .orange
         case .failed, .timedOut:
             return .red
+        }
+    }
+}
+
+private struct KeyMacroReviewBlock: View {
+    var analysis: KeyMacroAnalysis
+    var theme: JanusTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("Key Macro", systemImage: "keyboard")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text(analysis.risk == .low ? "Low Risk" : "Review")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(analysis.risk == .low ? .green : .orange)
+            }
+
+            Text(analysis.displaySequence.isEmpty ? "No steps" : analysis.displaySequence)
+                .font(.caption.monospaced())
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+
+            ForEach(analysis.issues) { issue in
+                Label(issue.message, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(9)
+        .background(theme.pane, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(theme.border, lineWidth: 1)
         }
     }
 }

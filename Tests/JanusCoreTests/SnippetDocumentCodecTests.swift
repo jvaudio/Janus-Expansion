@@ -50,6 +50,23 @@ struct SnippetDocumentCodecTests {
         #expect(settings.accentColorHex == "#7C6DFF")
     }
 
+    @Test("decodes old actions without key macro fields")
+    func decodesOldActionDefaults() throws {
+        let json = """
+        {
+          "kind": "keyMacro",
+          "source": "tab",
+          "timeoutSeconds": 3
+        }
+        """.data(using: .utf8)!
+
+        let action = try JSONDecoder().decode(ActionDefinition.self, from: json)
+
+        #expect(action.kind == .keyMacro)
+        #expect(action.keyMacro == nil)
+        #expect(action.requestedCapabilities.isEmpty)
+    }
+
     @Test("validates and normalizes theme hex colors")
     func validatesThemeHex() {
         #expect(ThemeColorValidator.normalizedHex("#7C6DFF") == "#7C6DFF")

@@ -96,4 +96,56 @@ struct ActionExecutionServiceTests {
         #expect(result.status == .denied)
         #expect(result.message.contains("package trust"))
     }
+
+    @Test("allows low risk tab macros with key event grant")
+    func allowsLowRiskTabMacros() {
+        let snippet = Snippet(
+            title: "Next Field",
+            triggers: [SnippetTrigger(kind: .prefix, value: "next", usesDefaultPrefix: true)],
+            markdown: "",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(
+                kind: .keyMacro,
+                source: "tab",
+                keyMacro: KeyMacroDefinition(steps: [KeyMacroStep(key: "tab")])
+            )
+        )
+        let policy = ActionExecutionPolicy(allowedCapabilities: [.keyEvents])
+
+        let result = ActionExecutionService.validate(ActionExecutionRequest(snippet: snippet, policy: policy))
+        let summary = ActionExecutionService.reviewSummary(for: snippet, policy: policy)
+
+        #expect(result.status == .succeeded)
+        #expect(summary.keyMacroAnalysis?.risk == .low)
+        #expect(summary.keyMacroAnalysis?.displaySequence == "Tab")
+    }
+
+    @Test("denies high risk key macros without reviewed policy")
+    func deniesHighRiskKeyMacrosWithoutReview() {
+        let snippet = Snippet(
+            title: "Submit",
+            triggers: [SnippetTrigger(kind: .prefix, value: "submit", usesDefaultPrefix: true)],
+            markdown: "",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(
+                kind: .keyMacro,
+                source: "enter",
+                keyMacro: KeyMacroDefinition(steps: [KeyMacroStep(key: "enter")])
+            )
+        )
+        let policy = ActionExecutionPolicy(allowedCapabilities: [.keyEvents])
+
+        let result = ActionExecutionService.validate(ActionExecutionRequest(snippet: snippet, policy: policy))
+        let reviewedPolicy = ActionExecutionPolicy(
+            allowedCapabilities: [.keyEvents],
+            allowsReviewedHighRiskKeyMacros: true
+        )
+        let reviewedResult = ActionExecutionService.validate(ActionExecutionRequest(snippet: snippet, policy: reviewedPolicy))
+
+        #expect(result.status == .denied)
+        #expect(result.message.contains("Key macro requires review"))
+        #expect(reviewedResult.status == .succeeded)
+    }
 }

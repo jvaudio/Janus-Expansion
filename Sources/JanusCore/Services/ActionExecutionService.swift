@@ -39,6 +39,15 @@ public enum ActionExecutionService {
             return ActionExecutionResult(status: .denied, message: "Action requires ungranted capabilities: \(names).")
         }
 
+        if let action = request.snippet.action,
+           action.kind == .keyMacro,
+           let definition = KeyMacroSemantics.definition(for: action) {
+            let analysis = KeyMacroSemantics.analyze(definition)
+            if analysis.risk == .reviewRequired, !request.policy.allowsReviewedHighRiskKeyMacros {
+                return ActionExecutionResult(status: .denied, message: "Key macro requires review before execution.")
+            }
+        }
+
         guard let timeout = request.snippet.action?.timeoutSeconds,
               timeout <= request.policy.timeoutSeconds
         else {
@@ -56,7 +65,8 @@ public enum ActionExecutionService {
             actionKind: snippet.action?.kind,
             requestedCapabilities: capabilities,
             validation: validation,
-            isImported: snippet.packageProvenance != nil
+            isImported: snippet.packageProvenance != nil,
+            keyMacroAnalysis: snippet.action.flatMap(KeyMacroSemantics.definition(for:)).map(KeyMacroSemantics.analyze)
         )
     }
 
@@ -115,18 +125,21 @@ public struct ActionReviewSummary: Codable, Equatable, Sendable {
     public var requestedCapabilities: [ActionCapability]
     public var validation: ActionExecutionResult
     public var isImported: Bool
+    public var keyMacroAnalysis: KeyMacroAnalysis?
 
     public init(
         snippetID: UUID,
         actionKind: ActionKind?,
         requestedCapabilities: [ActionCapability],
         validation: ActionExecutionResult,
-        isImported: Bool
+        isImported: Bool,
+        keyMacroAnalysis: KeyMacroAnalysis? = nil
     ) {
         self.snippetID = snippetID
         self.actionKind = actionKind
         self.requestedCapabilities = requestedCapabilities
         self.validation = validation
         self.isImported = isImported
+        self.keyMacroAnalysis = keyMacroAnalysis
     }
 }

@@ -374,6 +374,7 @@ public struct ActionDefinition: Codable, Equatable, Sendable {
     public var timeoutSeconds: TimeInterval
     public var requestedCapabilities: [ActionCapability]
     public var lastResult: ActionExecutionResult?
+    public var keyMacro: KeyMacroDefinition?
 
     public init(
         kind: ActionKind,
@@ -381,7 +382,8 @@ public struct ActionDefinition: Codable, Equatable, Sendable {
         environmentKeys: [String] = [],
         timeoutSeconds: TimeInterval = 3,
         requestedCapabilities: [ActionCapability] = [],
-        lastResult: ActionExecutionResult? = nil
+        lastResult: ActionExecutionResult? = nil,
+        keyMacro: KeyMacroDefinition? = nil
     ) {
         self.kind = kind
         self.source = source
@@ -389,6 +391,7 @@ public struct ActionDefinition: Codable, Equatable, Sendable {
         self.timeoutSeconds = timeoutSeconds
         self.requestedCapabilities = requestedCapabilities
         self.lastResult = lastResult
+        self.keyMacro = keyMacro
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -398,6 +401,7 @@ public struct ActionDefinition: Codable, Equatable, Sendable {
         case timeoutSeconds
         case requestedCapabilities
         case lastResult
+        case keyMacro
     }
 
     public init(from decoder: Decoder) throws {
@@ -408,6 +412,7 @@ public struct ActionDefinition: Codable, Equatable, Sendable {
         self.timeoutSeconds = try container.decodeIfPresent(TimeInterval.self, forKey: .timeoutSeconds) ?? 3
         self.requestedCapabilities = try container.decodeIfPresent([ActionCapability].self, forKey: .requestedCapabilities) ?? []
         self.lastResult = try container.decodeIfPresent(ActionExecutionResult.self, forKey: .lastResult)
+        self.keyMacro = try container.decodeIfPresent(KeyMacroDefinition.self, forKey: .keyMacro)
     }
 }
 
@@ -438,17 +443,20 @@ public struct ActionExecutionPolicy: Codable, Equatable, Sendable {
     public var timeoutSeconds: TimeInterval
     public var requiresTrustedSnippet: Bool
     public var requiresTrustedPackage: Bool
+    public var allowsReviewedHighRiskKeyMacros: Bool
 
     public init(
         allowedCapabilities: [ActionCapability] = [],
         timeoutSeconds: TimeInterval = 3,
         requiresTrustedSnippet: Bool = true,
-        requiresTrustedPackage: Bool = true
+        requiresTrustedPackage: Bool = true,
+        allowsReviewedHighRiskKeyMacros: Bool = false
     ) {
         self.allowedCapabilities = allowedCapabilities
         self.timeoutSeconds = timeoutSeconds
         self.requiresTrustedSnippet = requiresTrustedSnippet
         self.requiresTrustedPackage = requiresTrustedPackage
+        self.allowsReviewedHighRiskKeyMacros = allowsReviewedHighRiskKeyMacros
     }
 }
 
