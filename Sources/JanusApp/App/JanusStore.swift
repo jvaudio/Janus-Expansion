@@ -32,6 +32,7 @@ final class JanusStore: ObservableObject {
     @Published var syncState: GitHubSyncState = .notConfigured
     @Published var isDiagnosticsPresented = false
     @Published var isQuickInsertPresented = false
+    @Published var isSnippetTestPresented = false
     @Published var quickInsertSearch = ""
 
     let expansionService = ExpansionService()
@@ -456,6 +457,10 @@ final class JanusStore: ObservableObject {
     func showQuickInsert() {
         quickInsertSearch = ""
         isQuickInsertPresented = true
+    }
+
+    func showSnippetTestHarness() {
+        isSnippetTestPresented = true
     }
 
     func insertQuickSnippet(_ snippet: Snippet) {

@@ -33,6 +33,16 @@ struct InspectorView: View {
                     }
                 }
 
+                InspectorSection("Preview", theme: theme) {
+                    Button {
+                        store.showSnippetTestHarness()
+                    } label: {
+                        Label("Test Snippet", systemImage: "play.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(InspectorButtonStyle(theme: theme))
+                }
+
                 InspectorSection("App Scope", theme: theme) {
                     if snippet.appScopes.isEmpty {
                         HStack {

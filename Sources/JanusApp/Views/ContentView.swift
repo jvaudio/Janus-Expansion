@@ -63,6 +63,10 @@ struct ContentView: View {
             QuickInsertView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.isSnippetTestPresented) {
+            SnippetTestHarnessView()
+                .environmentObject(store)
+        }
     }
 }
 

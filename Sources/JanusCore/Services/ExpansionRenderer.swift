@@ -81,31 +81,14 @@ public struct RenderedInsertion: Codable, Equatable, Sendable {
 
 public enum ExpansionRenderer {
     public static func render(snippet: Snippet, context: ExpansionContext = .preview) -> RenderedInsertion {
-        let normalized = CursorHint.normalize(snippet.markdown)
+        let parsed = TemplateParser.parse(snippet.markdown)
+        var rendered = TemplateRenderer.render(tokens: parsed.tokens, context: context)
         let markdown = snippet.insertionMode == .markdown || snippet.insertionMode == .richText
             ? snippet.markdown.replacingOccurrences(of: CursorHint.marker, with: "")
             : nil
+        rendered.markdown = markdown
+        rendered.warnings.append(contentsOf: parsed.issues.map(\.message))
 
-        return RenderedInsertion(
-            text: normalized.text,
-            cursorOffset: normalized.cursorOffset,
-            markdown: markdown,
-            warnings: contextWarnings(for: snippet, context: context)
-        )
-    }
-
-    private static func contextWarnings(for snippet: Snippet, context: ExpansionContext) -> [String] {
-        var warnings: [String] = []
-
-        if snippet.markdown.contains("{{clipboard}}"), context.clipboardText == nil {
-            warnings.append("Clipboard text is not available in the expansion context.")
-        }
-
-        if snippet.markdown.contains("{{selection}}"), context.selectedText == nil {
-            warnings.append("Selected text is not available in the expansion context.")
-        }
-
-        return warnings
+        return rendered
     }
 }
-

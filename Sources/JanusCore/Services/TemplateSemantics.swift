@@ -82,3 +82,213 @@ public struct TemplateValidationIssue: Codable, Equatable, Identifiable, Sendabl
         self.severity = severity
     }
 }
+
+public struct TemplateParseResult: Codable, Equatable, Sendable {
+    public var tokens: [SnippetToken]
+    public var issues: [TemplateValidationIssue]
+
+    public init(tokens: [SnippetToken], issues: [TemplateValidationIssue] = []) {
+        self.tokens = tokens
+        self.issues = issues
+    }
+}
+
+public enum TemplateParser {
+    public static func parse(_ markdown: String) -> TemplateParseResult {
+        var tokens: [SnippetToken] = []
+        var issues: [TemplateValidationIssue] = []
+        var index = markdown.startIndex
+
+        while index < markdown.endIndex {
+            guard let start = markdown[index...].range(of: "{{") else {
+                appendText(String(markdown[index...]), to: &tokens)
+                break
+            }
+
+            appendText(String(markdown[index..<start.lowerBound]), to: &tokens)
+
+            guard let end = markdown[start.upperBound...].range(of: "}}") else {
+                appendText(String(markdown[start.lowerBound...]), to: &tokens)
+                issues.append(TemplateValidationIssue(message: "Unclosed template token."))
+                break
+            }
+
+            let directive = String(markdown[start.upperBound..<end.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let token = token(for: directive) {
+                tokens.append(token)
+            } else {
+                appendText(String(markdown[start.lowerBound..<end.upperBound]), to: &tokens)
+                issues.append(TemplateValidationIssue(message: "Unsupported template token: \(directive)."))
+            }
+
+            index = end.upperBound
+        }
+
+        return TemplateParseResult(tokens: tokens, issues: issues)
+    }
+
+    private static func appendText(_ text: String, to tokens: inout [SnippetToken]) {
+        guard !text.isEmpty else { return }
+        let parts = text.components(separatedBy: CursorHint.marker)
+        for (offset, part) in parts.enumerated() {
+            if !part.isEmpty {
+                tokens.append(.text(part))
+            }
+            if offset < parts.count - 1 {
+                tokens.append(.cursor)
+            }
+        }
+    }
+
+    private static func token(for directive: String) -> SnippetToken? {
+        if directive == "clipboard" {
+            return .clipboard
+        }
+        if directive == "selection" {
+            return .selection
+        }
+        if directive == "app.name" || directive == "app.bundle" {
+            return .variable(directive)
+        }
+        if directive == "date" {
+            return .date(DateTokenDefinition())
+        }
+        if directive.hasPrefix("date:") {
+            let format = String(directive.dropFirst("date:".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return .date(DateTokenDefinition(format: format.isEmpty ? "yyyy-MM-dd" : format))
+        }
+        if directive.hasPrefix("var:") {
+            let name = String(directive.dropFirst("var:".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : .variable(name)
+        }
+        if directive.hasPrefix("field:") {
+            let raw = String(directive.dropFirst("field:".count))
+            let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)
+            guard let id = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+                return nil
+            }
+            let label = parts.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .formField(FormFieldDefinition(
+                id: id,
+                label: label?.isEmpty == false ? label! : id,
+                kind: .singleLine,
+                isRequired: true
+            ))
+        }
+        if directive.hasPrefix("random:") {
+            let choices = String(directive.dropFirst("random:".count))
+                .split(separator: "|")
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return choices.isEmpty ? nil : .randomChoice(choices)
+        }
+        if directive.hasPrefix("counter:") {
+            let name = String(directive.dropFirst("counter:".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : .counter(name)
+        }
+        if directive.hasPrefix("snippet:") {
+            let trigger = String(directive.dropFirst("snippet:".count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return trigger.isEmpty ? nil : .nestedSnippet(NestedSnippetReference(trigger: trigger))
+        }
+
+        return nil
+    }
+}
+
+public enum TemplateRenderer {
+    public static func render(tokens: [SnippetToken], context: ExpansionContext = .preview) -> RenderedInsertion {
+        var text = ""
+        var cursorOffset: Int?
+        var warnings: [String] = []
+        var requiredFormIDs: [String] = []
+
+        for token in tokens {
+            switch token {
+            case let .text(value):
+                text += value
+            case .cursor:
+                cursorOffset = text.count
+            case let .variable(name):
+                if let value = variableValue(name, context: context) {
+                    text += value
+                } else {
+                    warnings.append("Variable \(name) is not available.")
+                }
+            case let .formField(field):
+                if let value = context.mockedValues[field.id] {
+                    text += value
+                } else {
+                    if field.isRequired {
+                        requiredFormIDs.append(field.id)
+                    }
+                    warnings.append("Form field \(field.label) requires a value.")
+                }
+            case let .optionalSection(section):
+                if context.mockedValues[section.id] == "true" {
+                    let rendered = render(tokens: section.tokens, context: context)
+                    text += rendered.text
+                    warnings.append(contentsOf: rendered.warnings)
+                    requiredFormIDs.append(contentsOf: rendered.requiredFormIDs)
+                }
+            case let .date(definition):
+                text += formattedDate(definition, context: context)
+            case .clipboard:
+                if let clipboardText = context.clipboardText {
+                    text += clipboardText
+                } else {
+                    warnings.append("Clipboard text is not available in the expansion context.")
+                }
+            case .selection:
+                if let selectedText = context.selectedText {
+                    text += selectedText
+                } else {
+                    warnings.append("Selected text is not available in the expansion context.")
+                }
+            case let .nestedSnippet(reference):
+                warnings.append("Nested snippet \(reference.trigger ?? reference.snippetID?.uuidString ?? "reference") requires library rendering support.")
+            case let .randomChoice(choices):
+                text += context.mockedValues["randomChoice"] ?? choices.first ?? ""
+            case let .counter(name):
+                text += context.mockedValues["counter:\(name)"] ?? context.userVariables["counter:\(name)"] ?? "1"
+            }
+        }
+
+        return RenderedInsertion(
+            text: text,
+            cursorOffset: cursorOffset,
+            warnings: warnings,
+            requiredFormIDs: requiredFormIDs
+        )
+    }
+
+    private static func variableValue(_ name: String, context: ExpansionContext) -> String? {
+        if let mocked = context.mockedValues[name] {
+            return mocked
+        }
+        if let value = context.userVariables[name] {
+            return value
+        }
+
+        switch name {
+        case "app.name":
+            return context.focusedApplication?.processName
+        case "app.bundle":
+            return context.focusedApplication?.bundleIdentifier
+        default:
+            return nil
+        }
+    }
+
+    private static func formattedDate(_ definition: DateTokenDefinition, context: ExpansionContext) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: context.localeIdentifier)
+        formatter.dateFormat = definition.format
+        let date = Calendar.current.date(byAdding: .day, value: definition.relativeOffsetDays, to: context.currentDate) ?? context.currentDate
+        return formatter.string(from: date)
+    }
+}

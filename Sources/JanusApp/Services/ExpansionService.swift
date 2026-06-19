@@ -165,10 +165,12 @@ final class ExpansionService: ObservableObject {
     func insertSnippet(_ snippet: Snippet) {
         let trigger = snippet.triggers.first ?? SnippetTrigger(kind: .exact, value: snippet.title)
         let focusedApplication = FocusedApplication.current()
+        let pasteboard = NSPasteboard.general
         let rendered = ExpansionRenderer.render(
             snippet: snippet,
             context: ExpansionContext(
                 focusedApplication: focusedApplication,
+                clipboardText: pasteboard.string(forType: .string),
                 pasteMode: snippet.insertionMode == .richText ? .richText : .plainText,
                 trustState: snippet.trust,
                 packageProvenance: snippet.packageProvenance
@@ -317,17 +319,18 @@ final class ExpansionService: ObservableObject {
         }
 
         isExpanding = true
+        let pasteboard = NSPasteboard.general
         let rendered = ExpansionRenderer.render(
             snippet: match.snippet,
             context: ExpansionContext(
                 focusedApplication: focusedApplication,
+                clipboardText: pasteboard.string(forType: .string),
                 pasteMode: match.snippet.insertionMode == .richText ? .richText : .plainText,
                 trustState: match.snippet.trust,
                 packageProvenance: match.snippet.packageProvenance
             )
         )
         let insertion = rendered.normalizedInsertion
-        let pasteboard = NSPasteboard.general
         let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
 
         if shouldDeleteTypedTrigger {
