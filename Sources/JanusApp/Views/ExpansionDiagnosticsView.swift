@@ -34,14 +34,36 @@ struct ExpansionDiagnosticsView: View {
 
             Divider()
 
-            if snapshot.recentEvents.isEmpty {
-                ContentUnavailableView("No Events", systemImage: "waveform.path.ecg", description: Text("Expansion activity and failures will appear here."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(snapshot.recentEvents.reversed()) { event in
-                    DiagnosticEventRow(event: event)
+            TabView {
+                Group {
+                    if snapshot.recentEvents.isEmpty {
+                        ContentUnavailableView("No Events", systemImage: "waveform.path.ecg", description: Text("Expansion activity and failures will appear here."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List(snapshot.recentEvents.reversed()) { event in
+                            DiagnosticEventRow(event: event)
+                        }
+                        .listStyle(.inset)
+                    }
                 }
-                .listStyle(.inset)
+                .tabItem {
+                    Label("Events", systemImage: "waveform.path.ecg")
+                }
+
+                Group {
+                    if snapshot.recentActionLogs.isEmpty {
+                        ContentUnavailableView("No Action Logs", systemImage: "bolt.shield", description: Text("Action validations and denials will appear here."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List(snapshot.recentActionLogs.reversed()) { log in
+                            ActionLogRow(log: log)
+                        }
+                        .listStyle(.inset)
+                    }
+                }
+                .tabItem {
+                    Label("Actions", systemImage: "bolt.shield")
+                }
             }
         }
         .padding(20)
@@ -54,6 +76,77 @@ struct ExpansionDiagnosticsView: View {
                 .foregroundStyle(.secondary)
             Text(value)
                 .textSelection(.enabled)
+        }
+    }
+}
+
+private struct ActionLogRow: View {
+    var log: ActionExecutionLog
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
+                .padding(.top, 6)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(log.status.rawValue)
+                        .font(.caption.weight(.semibold))
+                    if let actionKind = log.actionKind {
+                        Text(actionKind.rawValue)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(log.executedAt, style: .time)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Text(log.snippetTitle ?? "Unknown action")
+                    .font(.callout.weight(.semibold))
+                Text(log.message)
+                    .font(.callout)
+
+                if !log.requestedCapabilities.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(log.requestedCapabilities, id: \.self) { capability in
+                            Text(capability.rawValue)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.14), in: Capsule())
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+
+                if let redactedError = log.redactedError {
+                    Text(redactedError)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let app = log.focusedApplication {
+                    Text([app.processName, app.bundleIdentifier].compactMap { $0 }.joined(separator: " - "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var color: Color {
+        switch log.status {
+        case .succeeded:
+            return .green
+        case .denied:
+            return .orange
+        case .failed, .timedOut:
+            return .red
         }
     }
 }

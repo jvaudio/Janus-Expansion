@@ -4,20 +4,40 @@ public struct ActionExecutionRequest: Sendable {
     public var snippet: Snippet
     public var environment: [String: String]
     public var policy: ActionExecutionPolicy
+    public var focusedApplication: FocusedApplication?
 
     public init(
         snippet: Snippet,
         environment: [String: String] = [:],
-        policy: ActionExecutionPolicy = ActionExecutionPolicy()
+        policy: ActionExecutionPolicy = ActionExecutionPolicy(),
+        focusedApplication: FocusedApplication? = nil
     ) {
         self.snippet = snippet
         self.environment = environment
         self.policy = policy
+        self.focusedApplication = focusedApplication
     }
 }
 
 public enum ActionExecutionService {
     public static func validate(_ request: ActionExecutionRequest) -> ActionExecutionResult {
+        evaluate(request)
+    }
+
+    public static func validateWithLog(_ request: ActionExecutionRequest) -> ActionExecutionRecord {
+        let started = Date()
+        let result = evaluate(request)
+        return ActionExecutionRecord(
+            result: result,
+            log: ActionExecutionLogFactory.make(
+                request: request,
+                result: result,
+                durationMilliseconds: max(0, Int(Date().timeIntervalSince(started) * 1_000))
+            )
+        )
+    }
+
+    private static func evaluate(_ request: ActionExecutionRequest) -> ActionExecutionResult {
         guard request.snippet.insertionMode == .action, request.snippet.action != nil else {
             return ActionExecutionResult(status: .failed, message: "Snippet is not an action.")
         }

@@ -88,6 +88,7 @@ public struct ExpansionHealthSnapshot: Codable, Equatable, Sendable {
     public var conflictCount: Int
     public var reviewRequiredCount: Int
     public var recentEvents: [ExpansionDiagnosticEvent]
+    public var recentActionLogs: [ActionExecutionLog]
 
     public init(
         isMonitoring: Bool = false,
@@ -99,7 +100,8 @@ public struct ExpansionHealthSnapshot: Codable, Equatable, Sendable {
         activeTriggerCount: Int = 0,
         conflictCount: Int = 0,
         reviewRequiredCount: Int = 0,
-        recentEvents: [ExpansionDiagnosticEvent] = []
+        recentEvents: [ExpansionDiagnosticEvent] = [],
+        recentActionLogs: [ActionExecutionLog] = []
     ) {
         self.isMonitoring = isMonitoring
         self.monitorSource = monitorSource
@@ -111,6 +113,6 @@ public struct ExpansionHealthSnapshot: Codable, Equatable, Sendable {
         self.conflictCount = conflictCount
         self.reviewRequiredCount = reviewRequiredCount
         self.recentEvents = recentEvents
+        self.recentActionLogs = recentActionLogs
     }
 }
-

@@ -475,25 +475,74 @@ public struct ActionPermissionGrant: Codable, Equatable, Sendable {
 public struct ActionExecutionLog: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var snippetID: UUID
+    public var snippetTitle: String?
+    public var actionKind: ActionKind?
+    public var requestedCapabilities: [ActionCapability]
     public var status: ActionExecutionStatus
     public var message: String
+    public var redactedOutput: String?
+    public var redactedError: String?
     public var durationMilliseconds: Int?
+    public var focusedApplication: FocusedApplication?
     public var executedAt: Date
 
     public init(
         id: UUID = UUID(),
         snippetID: UUID,
+        snippetTitle: String? = nil,
+        actionKind: ActionKind? = nil,
+        requestedCapabilities: [ActionCapability] = [],
         status: ActionExecutionStatus,
         message: String,
+        redactedOutput: String? = nil,
+        redactedError: String? = nil,
         durationMilliseconds: Int? = nil,
+        focusedApplication: FocusedApplication? = nil,
         executedAt: Date = Date()
     ) {
         self.id = id
         self.snippetID = snippetID
+        self.snippetTitle = snippetTitle
+        self.actionKind = actionKind
+        self.requestedCapabilities = requestedCapabilities
         self.status = status
         self.message = message
+        self.redactedOutput = redactedOutput
+        self.redactedError = redactedError
         self.durationMilliseconds = durationMilliseconds
+        self.focusedApplication = focusedApplication
         self.executedAt = executedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case snippetID
+        case snippetTitle
+        case actionKind
+        case requestedCapabilities
+        case status
+        case message
+        case redactedOutput
+        case redactedError
+        case durationMilliseconds
+        case focusedApplication
+        case executedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.snippetID = try container.decode(UUID.self, forKey: .snippetID)
+        self.snippetTitle = try container.decodeIfPresent(String.self, forKey: .snippetTitle)
+        self.actionKind = try container.decodeIfPresent(ActionKind.self, forKey: .actionKind)
+        self.requestedCapabilities = try container.decodeIfPresent([ActionCapability].self, forKey: .requestedCapabilities) ?? []
+        self.status = try container.decode(ActionExecutionStatus.self, forKey: .status)
+        self.message = try container.decode(String.self, forKey: .message)
+        self.redactedOutput = try container.decodeIfPresent(String.self, forKey: .redactedOutput)
+        self.redactedError = try container.decodeIfPresent(String.self, forKey: .redactedError)
+        self.durationMilliseconds = try container.decodeIfPresent(Int.self, forKey: .durationMilliseconds)
+        self.focusedApplication = try container.decodeIfPresent(FocusedApplication.self, forKey: .focusedApplication)
+        self.executedAt = try container.decodeIfPresent(Date.self, forKey: .executedAt) ?? Date()
     }
 }
 

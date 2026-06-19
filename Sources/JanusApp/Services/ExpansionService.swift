@@ -14,6 +14,7 @@ final class ExpansionService: ObservableObject {
     @Published private(set) var lastObservedInput = "None"
     @Published private(set) var monitorSource = "None"
     @Published private(set) var diagnosticEvents: [ExpansionDiagnosticEvent] = []
+    @Published private(set) var actionExecutionLogs: [ActionExecutionLog] = []
     @Published private(set) var pendingFormRequest: PendingExpansionForm?
 
     private var eventTap: CFMachPort?
@@ -26,6 +27,7 @@ final class ExpansionService: ObservableObject {
     private var cachedMatcher: CompiledSnippetMatcher?
     private var cachedMatcherSignature: Int?
     private var diagnostics = ExpansionDiagnosticBuffer(capacity: 120)
+    private var actionLogs = ActionExecutionLogBuffer(capacity: 80)
     var onPendingFormRequestChanged: (() -> Void)?
     private let maxBufferLength = 128
 
@@ -123,6 +125,8 @@ final class ExpansionService: ObservableObject {
     func clearDiagnostics() {
         diagnostics.clear()
         diagnosticEvents = []
+        actionLogs.clear()
+        actionExecutionLogs = []
     }
 
     func healthSnapshot(library: JanusLibrary) -> ExpansionHealthSnapshot {
@@ -145,7 +149,8 @@ final class ExpansionService: ObservableObject {
             activeTriggerCount: activeTriggerCount,
             conflictCount: report.issueCount,
             reviewRequiredCount: reviewRequiredCount,
-            recentEvents: diagnosticEvents
+            recentEvents: diagnosticEvents,
+            recentActionLogs: actionExecutionLogs
         )
     }
 
@@ -413,7 +418,12 @@ final class ExpansionService: ObservableObject {
         prefersRichPaste: Bool = true
     ) {
         guard match.snippet.insertionMode != .action else {
-            lastExpansionStatus = "Action snippets require explicit execution support"
+            let record = ActionExecutionService.validateWithLog(ActionExecutionRequest(
+                snippet: match.snippet,
+                focusedApplication: focusedApplication
+            ))
+            appendActionLog(record.log)
+            lastExpansionStatus = record.result.message
             emit(
                 kind: .actionDenied,
                 severity: .warning,
@@ -700,6 +710,11 @@ final class ExpansionService: ObservableObject {
     private func emit(_ event: ExpansionDiagnosticEvent) {
         diagnostics.append(event)
         diagnosticEvents = diagnostics.events
+    }
+
+    private func appendActionLog(_ log: ActionExecutionLog) {
+        actionLogs.append(log)
+        actionExecutionLogs = actionLogs.logs
     }
 
     private func blockedTriggerDiagnostic(
