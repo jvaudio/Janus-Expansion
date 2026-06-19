@@ -49,6 +49,8 @@ struct SnippetDocumentCodecTests {
         #expect(settings.appearanceMode == .system)
         #expect(settings.accentColorHex == "#7C6DFF")
         #expect(settings.usageTrackingEnabled)
+        #expect(settings.snippetSuggestionsEnabled)
+        #expect(settings.dismissedSuggestionIDs.isEmpty)
     }
 
     @Test("decodes old libraries without usage metrics")

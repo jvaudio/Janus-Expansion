@@ -152,6 +152,10 @@ final class JanusStore: ObservableObject {
         LibraryHealthService.issues(for: library)
     }
 
+    var snippetSuggestions: [SnippetSuggestion] {
+        SnippetSuggestionService.suggestions(for: library)
+    }
+
     var activeTriggerSummary: String {
         let triggers = library.snippets
             .flatMap(\.triggers)
@@ -539,6 +543,40 @@ final class JanusStore: ObservableObject {
 
     func setUsageTrackingEnabled(_ isEnabled: Bool) {
         library.manifest.settings.usageTrackingEnabled = isEnabled
+    }
+
+    func setSnippetSuggestionsEnabled(_ isEnabled: Bool) {
+        library.manifest.settings.snippetSuggestionsEnabled = isEnabled
+    }
+
+    func dismissSuggestion(_ suggestion: SnippetSuggestion) {
+        guard !library.manifest.settings.dismissedSuggestionIDs.contains(suggestion.id) else { return }
+        library.manifest.settings.dismissedSuggestionIDs.append(suggestion.id)
+    }
+
+    func applySuggestion(_ suggestion: SnippetSuggestion) {
+        switch suggestion.kind {
+        case .suggestedTrigger:
+            guard let snippetID = suggestion.snippetID,
+                  let proposedTrigger = suggestion.proposedTrigger
+            else { return }
+            let normalized = proposedTrigger.hasPrefix(library.manifest.settings.defaultPrefix)
+                ? String(proposedTrigger.dropFirst(library.manifest.settings.defaultPrefix.count))
+                : proposedTrigger
+            guard let index = library.snippets.firstIndex(where: { $0.id == snippetID }) else { return }
+            library.snippets[index].triggers.append(SnippetTrigger(kind: .prefix, value: normalized, usesDefaultPrefix: true))
+            library.snippets[index].updatedAt = Date()
+            dismissSuggestion(suggestion)
+            selectedSnippetID = snippetID
+            isLibraryHealthPresented = false
+        case .conflictWarning, .similarSnippet, .unusedCleanup, .staleCleanup, .reviewRequired:
+            if let snippetID = suggestion.snippetID {
+                selectedSnippetID = snippetID
+                selectedFolderID = nil
+                selectedPackageID = nil
+                isLibraryHealthPresented = false
+            }
+        }
     }
 
     func selectHealthIssue(_ issue: LibraryHealthIssue) {

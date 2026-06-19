@@ -84,6 +84,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var appearanceMode: AppearanceMode
     public var accentColorHex: String
     public var usageTrackingEnabled: Bool
+    public var snippetSuggestionsEnabled: Bool
+    public var dismissedSuggestionIDs: [String]
 
     public init(
         defaultPrefix: String = ":",
@@ -93,7 +95,9 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         packageActionsRequireTrust: Bool = true,
         appearanceMode: AppearanceMode = .system,
         accentColorHex: String = "#7C6DFF",
-        usageTrackingEnabled: Bool = true
+        usageTrackingEnabled: Bool = true,
+        snippetSuggestionsEnabled: Bool = true,
+        dismissedSuggestionIDs: [String] = []
     ) {
         self.defaultPrefix = defaultPrefix
         self.expansionEnabled = expansionEnabled
@@ -103,6 +107,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.appearanceMode = appearanceMode
         self.accentColorHex = accentColorHex
         self.usageTrackingEnabled = usageTrackingEnabled
+        self.snippetSuggestionsEnabled = snippetSuggestionsEnabled
+        self.dismissedSuggestionIDs = dismissedSuggestionIDs
     }
 
     public static let `default` = JanusSettings()
@@ -116,6 +122,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case appearanceMode
         case accentColorHex
         case usageTrackingEnabled
+        case snippetSuggestionsEnabled
+        case dismissedSuggestionIDs
     }
 
     public init(from decoder: Decoder) throws {
@@ -128,6 +136,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.appearanceMode = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         self.accentColorHex = try container.decodeIfPresent(String.self, forKey: .accentColorHex) ?? "#7C6DFF"
         self.usageTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .usageTrackingEnabled) ?? true
+        self.snippetSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .snippetSuggestionsEnabled) ?? true
+        self.dismissedSuggestionIDs = try container.decodeIfPresent([String].self, forKey: .dismissedSuggestionIDs) ?? []
     }
 }
 
