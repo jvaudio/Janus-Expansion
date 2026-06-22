@@ -25,13 +25,16 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
         self.onboarding = onboarding
         let hostingView = NSHostingView(rootView: SettingsWindowRoot(store: store, onboarding: onboarding))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
-            styleMask: [.titled, .closable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: 768, height: 826),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "Janus Settings"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.contentView = hostingView
+        window.minSize = NSSize(width: 760, height: 700)
         window.isReleasedWhenClosed = false
         window.center()
 
@@ -80,5 +83,6 @@ private struct SettingsWindowRoot: View {
             }
         }
         .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
+        .font(theme.uiSwiftUIFont)
     }
 }

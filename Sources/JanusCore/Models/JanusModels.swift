@@ -109,6 +109,11 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var packageActionsRequireTrust: Bool
     public var appearanceMode: AppearanceMode
     public var accentColorHex: String
+    public var editorFontFamily: EditorFontFamily
+    public var editorFontSize: Double
+    public var editorFontAffectsPreview: Bool
+    public var uiFontFamily: EditorFontFamily
+    public var uiFontSize: Double
     public var usageTrackingEnabled: Bool
     public var snippetSuggestionsEnabled: Bool
     public var dismissedSuggestionIDs: [String]
@@ -123,6 +128,11 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         packageActionsRequireTrust: Bool = true,
         appearanceMode: AppearanceMode = .system,
         accentColorHex: String = "#7C6DFF",
+        editorFontFamily: EditorFontFamily = .automatic,
+        editorFontSize: Double = EditorFontSizeValidator.defaultSize,
+        editorFontAffectsPreview: Bool = true,
+        uiFontFamily: EditorFontFamily = .system,
+        uiFontSize: Double = UIFontSizeValidator.defaultSize,
         usageTrackingEnabled: Bool = true,
         snippetSuggestionsEnabled: Bool = true,
         dismissedSuggestionIDs: [String] = [],
@@ -136,6 +146,11 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.packageActionsRequireTrust = packageActionsRequireTrust
         self.appearanceMode = appearanceMode
         self.accentColorHex = accentColorHex
+        self.editorFontFamily = editorFontFamily
+        self.editorFontSize = EditorFontSizeValidator.clamped(editorFontSize)
+        self.editorFontAffectsPreview = editorFontAffectsPreview
+        self.uiFontFamily = uiFontFamily
+        self.uiFontSize = UIFontSizeValidator.clamped(uiFontSize)
         self.usageTrackingEnabled = usageTrackingEnabled
         self.snippetSuggestionsEnabled = snippetSuggestionsEnabled
         self.dismissedSuggestionIDs = dismissedSuggestionIDs
@@ -153,6 +168,11 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case packageActionsRequireTrust
         case appearanceMode
         case accentColorHex
+        case editorFontFamily
+        case editorFontSize
+        case editorFontAffectsPreview
+        case uiFontFamily
+        case uiFontSize
         case usageTrackingEnabled
         case snippetSuggestionsEnabled
         case dismissedSuggestionIDs
@@ -169,6 +189,15 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.packageActionsRequireTrust = try container.decodeIfPresent(Bool.self, forKey: .packageActionsRequireTrust) ?? true
         self.appearanceMode = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         self.accentColorHex = try container.decodeIfPresent(String.self, forKey: .accentColorHex) ?? "#7C6DFF"
+        self.editorFontFamily = try container.decodeIfPresent(EditorFontFamily.self, forKey: .editorFontFamily) ?? .automatic
+        self.editorFontSize = EditorFontSizeValidator.clamped(
+            try container.decodeIfPresent(Double.self, forKey: .editorFontSize) ?? EditorFontSizeValidator.defaultSize
+        )
+        self.editorFontAffectsPreview = try container.decodeIfPresent(Bool.self, forKey: .editorFontAffectsPreview) ?? true
+        self.uiFontFamily = try container.decodeIfPresent(EditorFontFamily.self, forKey: .uiFontFamily) ?? .system
+        self.uiFontSize = UIFontSizeValidator.clamped(
+            try container.decodeIfPresent(Double.self, forKey: .uiFontSize) ?? UIFontSizeValidator.defaultSize
+        )
         self.usageTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .usageTrackingEnabled) ?? true
         self.snippetSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .snippetSuggestionsEnabled) ?? true
         self.dismissedSuggestionIDs = try container.decodeIfPresent([String].self, forKey: .dismissedSuggestionIDs) ?? []
@@ -213,6 +242,14 @@ public enum AppearanceMode: String, Codable, CaseIterable, Sendable {
     case system
     case light
     case dark
+}
+
+public enum EditorFontFamily: String, Codable, CaseIterable, Sendable {
+    case automatic
+    case system
+    case serif
+    case monospaced
+    case rounded
 }
 
 public struct Snippet: Codable, Equatable, Identifiable, Sendable {

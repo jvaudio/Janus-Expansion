@@ -69,7 +69,7 @@ struct SnippetEditorView: View {
                     get: { snippet.markdown },
                     set: { value in store.updateSelectedSnippet { $0.markdown = value } }
                     ))
-                    .font(.system(.body, design: .monospaced))
+                    .font(theme.editorCodeSwiftUIFont)
                     .scrollContentBackground(.hidden)
                     .padding(24)
                     .accessibilityLabel("Snippet text editor")

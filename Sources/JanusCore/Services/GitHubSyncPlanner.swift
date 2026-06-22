@@ -47,6 +47,8 @@ public struct GitHubSyncSnippetChange: Equatable, Identifiable, Sendable {
     public var snippetID: UUID
     public var kind: GitHubSyncChangeKind
     public var title: String
+    public var localSnippet: Snippet?
+    public var remoteSnippet: Snippet?
     public var localTitle: String?
     public var remoteTitle: String?
     public var localUpdatedAt: Date?
@@ -62,6 +64,8 @@ public struct GitHubSyncSnippetChange: Equatable, Identifiable, Sendable {
         snippetID: UUID,
         kind: GitHubSyncChangeKind,
         title: String,
+        localSnippet: Snippet? = nil,
+        remoteSnippet: Snippet? = nil,
         localTitle: String? = nil,
         remoteTitle: String? = nil,
         localUpdatedAt: Date? = nil,
@@ -77,6 +81,8 @@ public struct GitHubSyncSnippetChange: Equatable, Identifiable, Sendable {
         self.snippetID = snippetID
         self.kind = kind
         self.title = title
+        self.localSnippet = localSnippet
+        self.remoteSnippet = remoteSnippet
         self.localTitle = localTitle
         self.remoteTitle = remoteTitle
         self.localUpdatedAt = localUpdatedAt
@@ -265,6 +271,8 @@ public enum GitHubSyncPlanner {
             snippetID: id,
             kind: kind,
             title: title,
+            localSnippet: local,
+            remoteSnippet: remote,
             localTitle: local?.title,
             remoteTitle: remote?.title,
             localUpdatedAt: local?.updatedAt,

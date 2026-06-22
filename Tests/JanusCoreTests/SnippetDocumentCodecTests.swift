@@ -53,6 +53,11 @@ struct SnippetDocumentCodecTests {
         #expect(settings.snippetSuggestionsEnabled)
         #expect(settings.dismissedSuggestionIDs.isEmpty)
         #expect(settings.githubBranch == "main")
+        #expect(settings.editorFontFamily == .automatic)
+        #expect(settings.editorFontSize == 14)
+        #expect(settings.editorFontAffectsPreview)
+        #expect(settings.uiFontFamily == .system)
+        #expect(settings.uiFontSize == 13)
         #expect(!settings.aiAssistance.isEnabled)
     }
 
@@ -148,11 +153,29 @@ struct SnippetDocumentCodecTests {
         #expect(ThemeColorValidator.normalizedHex("nope") == nil)
     }
 
+    @Test("clamps editor font sizes")
+    func clampsEditorFontSizes() {
+        #expect(EditorFontSizeValidator.clamped(8) == 11)
+        #expect(EditorFontSizeValidator.clamped(16) == 16)
+        #expect(EditorFontSizeValidator.clamped(42) == 24)
+        #expect(UIFontSizeValidator.clamped(8) == 11)
+        #expect(UIFontSizeValidator.clamped(15) == 15)
+        #expect(UIFontSizeValidator.clamped(42) == 18)
+    }
+
     @Test("round trips accent color through library JSON")
     func roundTripsAccentColor() throws {
         let library = JanusLibrary(
             manifest: LibraryManifest(
-                settings: JanusSettings(appearanceMode: .dark, accentColorHex: "#EE46BC")
+                settings: JanusSettings(
+                    appearanceMode: .dark,
+                    accentColorHex: "#EE46BC",
+                    editorFontFamily: .serif,
+                    editorFontSize: 18,
+                    editorFontAffectsPreview: false,
+                    uiFontFamily: .rounded,
+                    uiFontSize: 16
+                )
             )
         )
 
@@ -161,5 +184,10 @@ struct SnippetDocumentCodecTests {
 
         #expect(decoded.manifest.settings.appearanceMode == .dark)
         #expect(decoded.manifest.settings.accentColorHex == "#EE46BC")
+        #expect(decoded.manifest.settings.editorFontFamily == .serif)
+        #expect(decoded.manifest.settings.editorFontSize == 18)
+        #expect(!decoded.manifest.settings.editorFontAffectsPreview)
+        #expect(decoded.manifest.settings.uiFontFamily == .rounded)
+        #expect(decoded.manifest.settings.uiFontSize == 16)
     }
 }

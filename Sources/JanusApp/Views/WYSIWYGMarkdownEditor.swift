@@ -24,15 +24,15 @@ struct WYSIWYGMarkdownEditor: View {
 
             switch activeMode {
             case .code:
-                MarkdownTextView(text: $markdown, selectedRange: $selectedRange)
+                MarkdownTextView(text: $markdown, selectedRange: $selectedRange, theme: theme)
             case .preview:
-                EditableMarkdownPreview(markdown: $markdown, selectedRange: $selectedRange)
+                EditableMarkdownPreview(markdown: $markdown, selectedRange: $selectedRange, theme: theme)
             case .split:
                 HSplitView {
-                    MarkdownTextView(text: $markdown, selectedRange: $selectedRange)
+                    MarkdownTextView(text: $markdown, selectedRange: $selectedRange, theme: theme)
                         .frame(minWidth: 300)
 
-                    EditableMarkdownPreview(markdown: $markdown, selectedRange: $selectedRange)
+                    EditableMarkdownPreview(markdown: $markdown, selectedRange: $selectedRange, theme: theme)
                         .frame(minWidth: 260)
                 }
             }
@@ -125,6 +125,7 @@ private struct FormatButton: View {
 private struct MarkdownTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var selectedRange: NSRange
+    var theme: JanusTheme
 
     func makeCoordinator() -> Coordinator {
         Coordinator(text: $text, selectedRange: $selectedRange)
@@ -147,11 +148,11 @@ private struct MarkdownTextView: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
-        textView.font = NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        textView.font = theme.editorCodeNSFont
         textView.textContainerInset = NSSize(width: 14, height: 14)
         textView.drawsBackground = false
         textView.typingAttributes = [
-            .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .regular),
+            .font: theme.editorCodeNSFont,
             .foregroundColor: NSColor.labelColor
         ]
         configureWrapping(for: textView, in: scrollView)
@@ -161,6 +162,11 @@ private struct MarkdownTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView else { return }
+
+        if textView.font != theme.editorCodeNSFont {
+            textView.font = theme.editorCodeNSFont
+            textView.typingAttributes[.font] = theme.editorCodeNSFont
+        }
 
         if textView.string != text {
             textView.string = text
@@ -202,6 +208,7 @@ private struct MarkdownTextView: NSViewRepresentable {
 private struct EditableMarkdownPreview: NSViewRepresentable {
     @Binding var markdown: String
     @Binding var selectedRange: NSRange
+    var theme: JanusTheme
 
     func makeCoordinator() -> Coordinator {
         Coordinator(markdown: $markdown, selectedRange: $selectedRange)
@@ -224,14 +231,15 @@ private struct EditableMarkdownPreview: NSViewRepresentable {
         textView.drawsBackground = false
         configureWrapping(for: textView, in: scrollView)
         context.coordinator.textView = textView
-        context.coordinator.render(markdown: markdown, in: textView)
+        context.coordinator.render(markdown: markdown, theme: theme, in: textView)
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView else { return }
-        if context.coordinator.lastRenderedMarkdown != markdown, !context.coordinator.isEditingPreview {
-            context.coordinator.render(markdown: markdown, in: textView)
+        if (context.coordinator.lastRenderedMarkdown != markdown || context.coordinator.lastRenderedFontSignature != theme.editorFontSignature),
+           !context.coordinator.isEditingPreview {
+            context.coordinator.render(markdown: markdown, theme: theme, in: textView)
         }
     }
 
@@ -240,6 +248,7 @@ private struct EditableMarkdownPreview: NSViewRepresentable {
         @Binding var selectedRange: NSRange
         weak var textView: NSTextView?
         var lastRenderedMarkdown = ""
+        var lastRenderedFontSignature = ""
         var isEditingPreview = false
 
         init(markdown: Binding<String>, selectedRange: Binding<NSRange>) {
@@ -248,9 +257,10 @@ private struct EditableMarkdownPreview: NSViewRepresentable {
         }
 
         @MainActor
-        func render(markdown: String, in textView: NSTextView) {
+        func render(markdown: String, theme: JanusTheme, in textView: NSTextView) {
             lastRenderedMarkdown = markdown
-            textView.textStorage?.setAttributedString(MarkdownPreviewRenderer.render(markdown))
+            lastRenderedFontSignature = theme.editorFontSignature
+            textView.textStorage?.setAttributedString(MarkdownPreviewRenderer.render(markdown, theme: theme))
         }
 
         func textDidChange(_ notification: Notification) {
@@ -279,12 +289,12 @@ private func configureWrapping(for textView: NSTextView, in scrollView: NSScroll
 }
 
 private enum MarkdownPreviewRenderer {
-    static func render(_ markdown: String) -> NSAttributedString {
+    static func render(_ markdown: String, theme: JanusTheme) -> NSAttributedString {
         let output = NSMutableAttributedString()
         let lines = markdown.components(separatedBy: "\n")
 
         for (index, rawLine) in lines.enumerated() {
-            output.append(renderBlock(rawLine))
+            output.append(renderBlock(rawLine, theme: theme))
             if index < lines.count - 1 {
                 output.append(NSAttributedString(string: "\n"))
             }
@@ -293,53 +303,41 @@ private enum MarkdownPreviewRenderer {
         return output
     }
 
-    private static func renderBlock(_ line: String) -> NSAttributedString {
+    private static func renderBlock(_ line: String, theme: JanusTheme) -> NSAttributedString {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         let leadingWhitespace = String(line.prefix { $0 == " " || $0 == "\t" })
 
         for level in 1...6 {
             let marker = String(repeating: "#", count: level) + " "
             if trimmed.hasPrefix(marker) {
-                return attributed(String(trimmed.dropFirst(marker.count)), font: headingFont(level: level), paragraphSpacing: level <= 2 ? 8 : 5)
+                return attributed(String(trimmed.dropFirst(marker.count)), font: theme.editorPreviewHeadingNSFont(level: level), theme: theme, paragraphSpacing: level <= 2 ? 8 : 5)
             }
         }
 
         if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("- [x] ") {
             let checked = trimmed.hasPrefix("- [x] ")
-            return attributed("\(leadingWhitespace)\(checked ? "☑" : "☐") \(trimmed.dropFirst(6))", font: .systemFont(ofSize: 14), paragraphSpacing: 4)
+            return attributed("\(leadingWhitespace)\(checked ? "☑" : "☐") \(trimmed.dropFirst(6))", font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
         }
 
         if trimmed.hasPrefix("- ") {
-            return attributed("\(leadingWhitespace)• \(trimmed.dropFirst(2))", font: .systemFont(ofSize: 14), paragraphSpacing: 4)
+            return attributed("\(leadingWhitespace)• \(trimmed.dropFirst(2))", font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
         }
 
         if trimmed.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil {
-            return attributed("\(leadingWhitespace)\(trimmed)", font: .systemFont(ofSize: 14), paragraphSpacing: 4)
+            return attributed("\(leadingWhitespace)\(trimmed)", font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
         }
 
         if trimmed.hasPrefix("> ") {
-            return attributed("“\(trimmed.dropFirst(2))”", font: italicFont(size: 14), paragraphSpacing: 4, color: .secondaryLabelColor)
+            return attributed("“\(trimmed.dropFirst(2))”", font: theme.editorPreviewItalicNSFont(size: theme.editorPreviewFontSize), theme: theme, paragraphSpacing: 4, color: .secondaryLabelColor)
         }
 
-        return attributed(line, font: .systemFont(ofSize: 14), paragraphSpacing: 4)
-    }
-
-    private static func headingFont(level: Int) -> NSFont {
-        switch level {
-        case 1: .systemFont(ofSize: 28, weight: .bold)
-        case 2: .systemFont(ofSize: 22, weight: .bold)
-        case 3: .systemFont(ofSize: 18, weight: .semibold)
-        default: .systemFont(ofSize: 15, weight: .semibold)
-        }
-    }
-
-    private static func italicFont(size: CGFloat) -> NSFont {
-        NSFontManager.shared.convert(.systemFont(ofSize: size), toHaveTrait: .italicFontMask)
+        return attributed(line, font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
     }
 
     private static func attributed(
         _ text: String,
         font: NSFont,
+        theme: JanusTheme,
         paragraphSpacing: CGFloat,
         color: NSColor = .labelColor
     ) -> NSAttributedString {
@@ -355,13 +353,14 @@ private enum MarkdownPreviewRenderer {
                 .paragraphStyle: paragraph
             ]
         )
-        applyInlineMarkdown(to: attributed, baseFont: font, color: color, paragraph: paragraph)
+        applyInlineMarkdown(to: attributed, baseFont: font, theme: theme, color: color, paragraph: paragraph)
         return attributed
     }
 
     private static func applyInlineMarkdown(
         to attributed: NSMutableAttributedString,
         baseFont: NSFont,
+        theme: JanusTheme,
         color: NSColor,
         paragraph: NSParagraphStyle
     ) {
@@ -372,19 +371,19 @@ private enum MarkdownPreviewRenderer {
         ])
 
         applyPattern(#"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)"#, to: attributed, attributes: [
-            .font: italicFont(size: baseFont.pointSize),
+            .font: theme.editorPreviewItalicNSFont(size: baseFont.pointSize),
             .foregroundColor: color,
             .paragraphStyle: paragraph
         ])
 
         applyPattern(#"_(.+?)_"#, to: attributed, attributes: [
-            .font: italicFont(size: baseFont.pointSize),
+            .font: theme.editorPreviewItalicNSFont(size: baseFont.pointSize),
             .foregroundColor: color,
             .paragraphStyle: paragraph
         ])
 
         applyPattern(#"`(.+?)`"#, to: attributed, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: baseFont.pointSize, weight: .regular),
+            .font: theme.editorInlineCodeNSFont(size: baseFont.pointSize),
             .foregroundColor: color,
             .paragraphStyle: paragraph,
             .backgroundColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.18)

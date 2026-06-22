@@ -11,10 +11,13 @@ struct JanusApp: App {
 
     var body: some Scene {
         WindowGroup("Janus") {
+            let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: .light)
+
             ContentView()
                 .environmentObject(store)
                 .environmentObject(onboarding)
                 .frame(minWidth: 1040, minHeight: 680)
+                .font(theme.uiSwiftUIFont)
                 .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
                 .onAppear {
                     onboarding.loadIfNeeded(from: onboardingStateData)

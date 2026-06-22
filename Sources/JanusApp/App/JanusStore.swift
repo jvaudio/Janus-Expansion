@@ -254,6 +254,26 @@ final class JanusStore: ObservableObject {
         return true
     }
 
+    func updateEditorFontFamily(_ family: EditorFontFamily) {
+        library.manifest.settings.editorFontFamily = family
+    }
+
+    func updateEditorFontSize(_ size: Double) {
+        library.manifest.settings.editorFontSize = EditorFontSizeValidator.clamped(size)
+    }
+
+    func updateEditorFontAffectsPreview(_ affectsPreview: Bool) {
+        library.manifest.settings.editorFontAffectsPreview = affectsPreview
+    }
+
+    func updateUIFontSize(_ size: Double) {
+        library.manifest.settings.uiFontSize = UIFontSizeValidator.clamped(size)
+    }
+
+    func updateUIFontFamily(_ family: EditorFontFamily) {
+        library.manifest.settings.uiFontFamily = family
+    }
+
     func startGitHubSync() {
         let remoteURL = library.manifest.settings.githubRemote ?? ""
         let branch = library.manifest.settings.githubBranch
@@ -339,6 +359,46 @@ final class JanusStore: ObservableObject {
                     self?.syncState = .error(error.localizedDescription)
                 }
             }
+        }
+    }
+
+    func resolveGitHubSyncConflict(
+        snippetID: UUID,
+        choice: GitHubSyncConflictResolutionChoice
+    ) {
+        guard var preview = pendingGitHubSyncPreview,
+              let index = preview.changes.firstIndex(where: { $0.snippetID == snippetID && $0.kind == .conflict })
+        else { return }
+
+        let change = preview.changes[index]
+        let resolution = GitHubSyncConflictResolution(
+            snippetID: snippetID,
+            choice: choice,
+            mergedTitle: mergedConflictTitle(for: change, choice: choice),
+            mergedMarkdown: mergedConflictMarkdown(for: change, choice: choice)
+        )
+        guard let result = GitHubSyncConflictResolutionService.resolve(
+            change: change,
+            resolution: resolution,
+            in: library,
+            defaultPrefix: library.manifest.settings.defaultPrefix
+        )
+        else { return }
+
+        isApplyingSyncedLibrary = true
+        library = result.library
+        isApplyingSyncedLibrary = false
+        preview.changes[index] = result.previewChange
+        preview.warnings.removeAll { $0.contains(change.localTitle ?? change.title) || $0.contains(change.remoteTitle ?? change.title) }
+        pendingGitHubSyncPreview = preview
+        recordGitHubSyncEvent(result.timelineEvent)
+
+        if preview.hasBlockingConflicts {
+            syncStatus = "Resolve remaining sync conflicts before applying"
+            syncState = .error("Resolve remaining sync conflicts before applying")
+        } else {
+            syncStatus = "Sync conflicts resolved; reviewed sync ready"
+            syncState = .unsynced
         }
     }
 
@@ -1313,6 +1373,34 @@ final class JanusStore: ObservableObject {
         if gitHubSyncTimeline.count > 24 {
             gitHubSyncTimeline.removeFirst(gitHubSyncTimeline.count - 24)
         }
+    }
+
+    private func mergedConflictTitle(
+        for change: GitHubSyncSnippetChange,
+        choice: GitHubSyncConflictResolutionChoice
+    ) -> String? {
+        guard choice == .manualMerge else { return nil }
+        let local = change.localTitle ?? change.title
+        let remote = change.remoteTitle ?? change.title
+        return local == remote ? local : "\(local) / \(remote)"
+    }
+
+    private func mergedConflictMarkdown(
+        for change: GitHubSyncSnippetChange,
+        choice: GitHubSyncConflictResolutionChoice
+    ) -> String? {
+        guard choice == .manualMerge else { return nil }
+        let local = change.localSnippet?.markdown ?? ""
+        let remote = change.remoteSnippet?.markdown ?? ""
+        if local.isEmpty { return remote }
+        if remote.isEmpty || local == remote { return local }
+        return """
+        \(local)
+
+        ---
+
+        \(remote)
+        """
     }
 
     private func startSyncStatusPolling() {

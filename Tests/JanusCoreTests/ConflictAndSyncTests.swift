@@ -242,4 +242,123 @@ struct ConflictAndSyncTests {
         #expect(preview.warnings.count == 1)
         #expect(preview.changes.first?.kind == .conflict)
     }
+
+    @Test("resolves sync conflict by accepting unsafe remote as review required")
+    func resolvesSyncConflictByAcceptingRemoteForReview() throws {
+        let id = UUID()
+        let date = Date(timeIntervalSince1970: 400)
+        let localSnippet = Snippet(
+            id: id,
+            title: "Local",
+            triggers: [SnippetTrigger(kind: .prefix, value: "safe", usesDefaultPrefix: true)],
+            markdown: "local",
+            trust: .trusted,
+            updatedAt: date
+        )
+        let remoteSnippet = Snippet(
+            id: id,
+            title: "Remote Action",
+            triggers: [SnippetTrigger(kind: .prefix, value: "safe", usesDefaultPrefix: true)],
+            markdown: "remote",
+            insertionMode: .action,
+            packageProvenance: PackageProvenance(packageName: "remote"),
+            trust: .trusted,
+            action: ActionDefinition(kind: .shell, source: "date", requestedCapabilities: [.shell]),
+            updatedAt: date
+        )
+        let local = JanusLibrary(snippets: [localSnippet])
+        let remote = JanusLibrary(snippets: [remoteSnippet])
+        let preview = GitHubSyncPlanner.preview(local: local, remote: remote, remoteURL: "https://github.com/example/snippets.git", branch: "main")
+        let change = try #require(preview.changes.first)
+
+        let result = try #require(GitHubSyncConflictResolutionService.resolve(
+            change: change,
+            resolution: GitHubSyncConflictResolution(
+                snippetID: id,
+                choice: .acceptRemoteReviewRequired,
+                resolvedAt: Date(timeIntervalSince1970: 500)
+            ),
+            in: local
+        ))
+
+        #expect(result.library.snippets.first?.title == "Remote Action")
+        #expect(result.library.snippets.first?.trust == .packageReviewRequired)
+        #expect(result.previewChange.kind == .downloadRemote)
+        #expect(result.previewChange.requiresReview)
+        #expect(result.previewChange.reviewReasons.contains("Remote change introduces action execution."))
+        #expect(result.timelineEvent.message.contains("Accepted remote"))
+    }
+
+    @Test("resolves sync conflict by duplicating remote and keeping local")
+    func resolvesSyncConflictByDuplicatingRemote() throws {
+        let id = UUID()
+        let date = Date(timeIntervalSince1970: 450)
+        let local = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Local",
+                triggers: [SnippetTrigger(kind: .prefix, value: "same", usesDefaultPrefix: true)],
+                markdown: "local",
+                updatedAt: date
+            )
+        ])
+        let remote = JanusLibrary(snippets: [
+            Snippet(
+                id: id,
+                title: "Remote",
+                triggers: [SnippetTrigger(kind: .prefix, value: "same", usesDefaultPrefix: true)],
+                markdown: "{{clipboard}}",
+                updatedAt: date
+            )
+        ])
+        let preview = GitHubSyncPlanner.preview(local: local, remote: remote, remoteURL: "https://github.com/example/snippets.git", branch: "main")
+        let change = try #require(preview.changes.first)
+
+        let result = try #require(GitHubSyncConflictResolutionService.resolve(
+            change: change,
+            resolution: GitHubSyncConflictResolution(
+                snippetID: id,
+                choice: .duplicateRemote,
+                resolvedAt: Date(timeIntervalSince1970: 550)
+            ),
+            in: local
+        ))
+
+        #expect(result.library.snippets.count == 2)
+        #expect(result.library.snippets.contains { $0.id == id && $0.title == "Local" })
+        #expect(result.library.snippets.contains { $0.id != id && $0.title == "Remote (Remote)" && $0.trust == .packageReviewRequired })
+        #expect(result.previewChange.kind == .uploadLocal)
+        #expect(result.previewChange.requiresReview)
+    }
+
+    @Test("resolves sync conflict by manually merging content")
+    func resolvesSyncConflictByManualMerge() throws {
+        let id = UUID()
+        let date = Date(timeIntervalSince1970: 460)
+        let local = JanusLibrary(snippets: [
+            Snippet(id: id, title: "Local", triggers: [], markdown: "local", updatedAt: date)
+        ])
+        let remote = JanusLibrary(snippets: [
+            Snippet(id: id, title: "Remote", triggers: [], markdown: "remote", updatedAt: date)
+        ])
+        let preview = GitHubSyncPlanner.preview(local: local, remote: remote, remoteURL: "https://github.com/example/snippets.git", branch: "main")
+        let change = try #require(preview.changes.first)
+
+        let result = try #require(GitHubSyncConflictResolutionService.resolve(
+            change: change,
+            resolution: GitHubSyncConflictResolution(
+                snippetID: id,
+                choice: .manualMerge,
+                mergedTitle: "Merged",
+                mergedMarkdown: "local\nremote",
+                resolvedAt: Date(timeIntervalSince1970: 560)
+            ),
+            in: local
+        ))
+
+        #expect(result.library.snippets.first?.title == "Merged")
+        #expect(result.library.snippets.first?.markdown == "local\nremote")
+        #expect(result.previewChange.kind == .uploadLocal)
+        #expect(!result.previewChange.requiresReview)
+    }
 }

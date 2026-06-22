@@ -516,14 +516,15 @@ Acceptance criteria:
 Current state:
 
 - GitHub sync preview, branch selection, timeline, diff summary, remote trust review, and review-required sanitation exist.
-- Conflicts are detected and block reviewed sync, but there is no dedicated local-versus-remote resolver.
+- Conflicts are detected and block reviewed sync until explicitly resolved.
+- A core sync conflict resolver supports keep local, accept remote as review-required when needed, duplicate remote, rename local trigger, disable local, and manual merge choices.
+- The Settings sync preview exposes conflict resolution controls and records each resolution in the sync timeline.
 
 Remaining work:
 
-- Add a conflict resolver for sync preview conflicts.
-- Support explicit choices: keep local, accept remote as review-required when needed, duplicate remote, rename trigger, disable one side, or manually merge snippet content.
-- Preserve remote provenance and trust-review reasons when accepting remote content.
-- Record the chosen resolution in the sync timeline.
+- Make resolved preview choices survive a fresh remote fetch during Apply Reviewed Sync.
+- Add a richer manual merge editor for side-by-side title, trigger, body, trust, and metadata review.
+- Add remote-side disable/rename workflows where the user intentionally wants to write a transformed remote snippet back.
 
 Acceptance criteria:
 
