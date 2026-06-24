@@ -17,7 +17,7 @@ struct SidebarView: View {
                             title: "All Snippets",
                             icon: "line.3.horizontal",
                             count: store.library.snippets.count,
-                            isSelected: store.selectedFolderID == nil && store.selectedPackageID == nil && store.selectedChannelID == nil,
+                            isSelected: store.selectedFolderID == nil && store.selectedTagID == nil && store.selectedPackageID == nil && store.selectedChannelID == nil,
                             theme: theme
                         ) {
                             store.selectAllSnippets()
@@ -43,10 +43,12 @@ struct SidebarView: View {
                         store.createFolder()
                     }
 
-                    SidebarSection("Tags") {
+                    SidebarSection("Tags", trailingSystemImage: "plus") {
                         ForEach(store.library.manifest.tags) { tag in
                             TagRow(tag: tag, theme: theme)
                         }
+                    } trailingAction: {
+                        store.createTag()
                     }
 
                     SidebarSection("Channels") {
@@ -255,12 +257,56 @@ private struct TagRow: View {
                 get: { tag.name },
                 set: { value in store.renameTag(tag.id, to: value) }
             ))
-            .font(.callout)
+            .font(.callout.weight(store.selectedTagID == tag.id ? .semibold : .regular))
             .textFieldStyle(.plain)
             .foregroundStyle(Color.primary)
+
+            Spacer()
+
+            Text("\(snippetCount)")
+                .font(.callout)
+                .foregroundStyle(theme.subtleText)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(store.selectedTagID == tag.id ? theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            store.selectTag(tag.id)
+        }
+        .contextMenu {
+            Button("Delete Tag", role: .destructive) {
+                store.deleteTag(tag.id)
+            }
+        }
+        .onDrop(of: [.text], isTargeted: nil) { providers in
+            handleDrop(providers)
+        }
+    }
+
+    private var snippetCount: Int {
+        store.library.snippets.filter { $0.tagIDs.contains(tag.id) }.count
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first else { return false }
+        provider.loadItem(forTypeIdentifier: UTType.text.identifier, options: nil) { item, _ in
+            let value: String?
+            if let data = item as? Data {
+                value = String(data: data, encoding: .utf8)
+            } else {
+                value = item as? String
+            }
+
+            guard let value else { return }
+
+            Task { @MainActor in
+                let snippetIDs = store.snippetIDs(fromDragPayload: value)
+                guard !snippetIDs.isEmpty else { return }
+                store.addTag(tag.id, to: snippetIDs)
+            }
+        }
+        return true
     }
 }
 
@@ -308,7 +354,7 @@ private struct FolderRow: View {
                     store.deleteFolder(folder.id)
                 }
             }
-            .draggable("folder:\(folder.id.uuidString)")
+            .draggable(store.folderDragPayload(for: folder.id))
             .onDrop(of: [.text], isTargeted: nil) { providers in
                 handleDrop(providers)
             }
@@ -336,13 +382,14 @@ private struct FolderRow: View {
             guard let value else { return }
 
             Task { @MainActor in
-                if value.hasPrefix("folder:"),
-                   let id = UUID(uuidString: String(value.dropFirst("folder:".count))) {
+                if let id = store.folderID(fromDragPayload: value) {
                     store.moveFolder(id, toParent: folder.id)
-                } else if value.hasPrefix("snippet:"),
-                          let id = UUID(uuidString: String(value.dropFirst("snippet:".count))),
-                          store.selectedSnippetID == id {
-                    store.moveSelectedSnippet(to: folder)
+                    return
+                }
+
+                let snippetIDs = store.snippetIDs(fromDragPayload: value)
+                if !snippetIDs.isEmpty {
+                    store.moveSnippetIDs(snippetIDs, toFolderID: folder.id)
                 }
             }
         }

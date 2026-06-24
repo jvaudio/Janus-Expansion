@@ -1,3 +1,4 @@
+import AppKit
 import JanusCore
 import SwiftUI
 
@@ -7,14 +8,21 @@ struct SnippetListView: View {
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
+        let visibleSnippets = store.visibleSnippets
+        let visibleSnippetIDs = visibleSnippets.map(\.id)
 
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(selectedFolderName)
                     .font(.headline.weight(.semibold))
-                Text("\(store.visibleSnippets.count) items")
+                Text("\(visibleSnippets.count) items")
                     .font(.caption)
                     .foregroundStyle(theme.subtleText)
+                if store.selectedSnippetCount > 1 {
+                    Text("\(store.selectedSnippetCount) selected")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                }
                 Spacer()
                 Image(systemName: "line.3.horizontal.decrease")
                     .font(.caption)
@@ -26,18 +34,28 @@ struct SnippetListView: View {
 
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    ForEach(store.visibleSnippets) { snippet in
+                    ForEach(visibleSnippets) { snippet in
                         SnippetCard(
                             snippet: snippet,
-                            isSelected: store.selectedSnippetID == snippet.id,
+                            isSelected: store.selectedSnippetIDs.contains(snippet.id),
+                            isPrimarySelection: store.selectedSnippetID == snippet.id,
                             theme: theme,
                             folderName: folderName(for: snippet),
                             tagColors: tagColors(for: snippet),
                             defaultPrefix: store.library.manifest.settings.defaultPrefix
                         ) {
-                            store.selectedSnippetID = snippet.id
+                            let modifiers = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                            store.selectSnippet(
+                                snippet.id,
+                                allowingMultiple: modifiers.contains(.command),
+                                selectingRange: modifiers.contains(.shift),
+                                visibleSnippetIDs: visibleSnippetIDs
+                            )
                         }
-                        .draggable("snippet:\(snippet.id.uuidString)")
+                        .contextMenu {
+                            SnippetOrganizationContextMenu(snippetID: snippet.id)
+                        }
+                        .draggable(store.snippetDragPayload(for: snippet.id))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -54,8 +72,12 @@ struct SnippetListView: View {
 
     private var selectedFolderName: String {
         if let selectedPackageID = store.selectedPackageID,
-           let package = store.library.manifest.packages.first(where: { $0.id == selectedPackageID }) {
+            let package = store.library.manifest.packages.first(where: { $0.id == selectedPackageID }) {
             return package.title
+        }
+
+        if let tag = store.selectedTag {
+            return tag.name
         }
 
         if let channel = store.selectedChannel {
@@ -89,6 +111,7 @@ struct SnippetListView: View {
 private struct SnippetCard: View {
     var snippet: Snippet
     var isSelected: Bool
+    var isPrimarySelection: Bool
     var theme: JanusTheme
     var folderName: String
     var tagColors: [Color]
@@ -144,10 +167,88 @@ private struct SnippetCard: View {
             .background(isSelected ? theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(isSelected ? theme.accent.opacity(0.65) : Color.clear, lineWidth: 1)
+                    .stroke(isPrimarySelection ? theme.accent.opacity(0.75) : (isSelected ? theme.accent.opacity(0.35) : Color.clear), lineWidth: 1)
             }
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct SnippetOrganizationContextMenu: View {
+    @EnvironmentObject private var store: JanusStore
+    var snippetID: UUID
+
+    var body: some View {
+        let targetIDs = store.activeSnippetIDs(for: snippetID)
+
+        Menu("Move to Folder") {
+            Button("Unfiled") {
+                store.moveSnippetIDs(targetIDs, toFolderID: nil)
+            }
+
+            Divider()
+
+            FolderMoveMenuItems(parentID: nil, targetIDs: targetIDs)
+        }
+
+        Menu("Add Tag") {
+            ForEach(store.library.manifest.tags) { tag in
+                Button(tag.name) {
+                    store.addTag(tag.id, to: targetIDs)
+                }
+            }
+        }
+
+        Menu("Remove Tag") {
+            ForEach(store.library.manifest.tags) { tag in
+                Button(tag.name) {
+                    store.removeTag(tag.id, from: targetIDs)
+                }
+                .disabled(!targetIDs.contains { snippetID in
+                    store.library.snippets.first { $0.id == snippetID }?.tagIDs.contains(tag.id) == true
+                })
+            }
+        }
+    }
+}
+
+private struct FolderMoveMenuItems: View {
+    @EnvironmentObject private var store: JanusStore
+    var parentID: UUID?
+    var targetIDs: Set<UUID>
+
+    var body: some View {
+        ForEach(store.childFolders(of: parentID)) { folder in
+            FolderMoveMenuItem(folder: folder, targetIDs: targetIDs)
+        }
+    }
+}
+
+private struct FolderMoveMenuItem: View {
+    @EnvironmentObject private var store: JanusStore
+    var folder: SnippetFolder
+    var targetIDs: Set<UUID>
+
+    var body: some View {
+        let children = store.childFolders(of: folder.id)
+
+        if children.isEmpty {
+            Button(folder.name) {
+                store.moveSnippetIDs(targetIDs, toFolderID: folder.id)
+            }
+        } else {
+            Menu(folder.name) {
+                Button("Move Here") {
+                    store.moveSnippetIDs(targetIDs, toFolderID: folder.id)
+                }
+
+                Divider()
+
+                ForEach(children) { child in
+                    FolderMoveMenuItem(folder: child, targetIDs: targetIDs)
+                }
+            }
+        }
     }
 }
 

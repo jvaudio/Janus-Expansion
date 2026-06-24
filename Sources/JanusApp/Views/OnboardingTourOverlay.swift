@@ -311,7 +311,7 @@ private extension OnboardingStep {
         case "triggers":
             return "Use short prefix triggers for common snippets, exact triggers for deliberate phrases, and regex triggers for advanced matching that should be tested carefully."
         case "tags-organization":
-            return "Folders are best for ownership or topic areas. Tags are better for cross-cutting labels like urgency, department, approval state, or customer stage."
+            return "Folders are best for a snippet's primary home. Tags are better for cross-cutting labels; drag snippets onto a tag to add it, or use the right-click menu for add and remove."
         case "app-scope":
             return "Scope rules are useful when the same trigger should mean different things in different apps, or when a snippet should never expand outside a trusted workflow."
         case "trust-package-safety":

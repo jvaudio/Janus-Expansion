@@ -133,7 +133,7 @@ public enum OnboardingStepCatalog {
         OnboardingStep(
             id: "tags-organization",
             title: "Organize the Library",
-            body: "Folders group snippets, tags add colored labels, channels separate personal and shared material, and packages keep imported content recognizable.",
+            body: "Command-click or Shift-click snippets to select several, then right-click or drag them into folders and tags. Folders move snippets; tags add cross-cutting labels.",
             target: .tags
         ),
         OnboardingStep(

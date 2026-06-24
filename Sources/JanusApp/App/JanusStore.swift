@@ -16,9 +16,15 @@ final class JanusStore: ObservableObject {
         }
     }
     @Published var selectedFolderID: UUID?
+    @Published var selectedTagID: UUID?
     @Published var selectedPackageID: UUID?
     @Published var selectedChannelID: UUID?
-    @Published var selectedSnippetID: UUID?
+    @Published var selectedSnippetID: UUID? {
+        didSet {
+            synchronizeSelectionWithPrimary()
+        }
+    }
+    @Published var selectedSnippetIDs: Set<UUID> = []
     @Published var searchText = ""
     @Published var syncStatus = "Not connected"
     @Published var permissionStatus = PermissionStatus()
@@ -57,6 +63,8 @@ final class JanusStore: ObservableObject {
     private var syncStatusPollingTask: Task<Void, Never>?
     private var pendingUpdatePackageID: UUID?
     private var selectionTransformFocusedApplication: FocusedApplication?
+    private var selectionAnchorSnippetID: UUID?
+    private var isSynchronizingSelection = false
 
     init(library: JanusLibrary? = nil) {
         self.library = LibraryChannelService.normalizedLibrary(library ?? LibraryPersistence.load() ?? SampleLibrary.make())
@@ -64,7 +72,12 @@ final class JanusStore: ObservableObject {
         persistenceEnabled = true
         saveLibrary()
         self.selectedFolderID = nil
+        self.selectedTagID = nil
         self.selectedSnippetID = self.library.snippets.first?.id
+        if let selectedSnippetID = self.selectedSnippetID {
+            self.selectedSnippetIDs = [selectedSnippetID]
+            self.selectionAnchorSnippetID = selectedSnippetID
+        }
         startSyncStatusPolling()
     }
 
@@ -99,16 +112,156 @@ final class JanusStore: ObservableObject {
         }
     }
 
+    func selectSnippet(
+        _ snippetID: UUID,
+        allowingMultiple: Bool = false,
+        selectingRange: Bool = false,
+        visibleSnippetIDs: [UUID]? = nil
+    ) {
+        let visibleIDs = visibleSnippetIDs ?? visibleSnippets.map(\.id)
+
+        if selectingRange,
+           let anchorID = selectionAnchorSnippetID ?? selectedSnippetID,
+           let anchorIndex = visibleIDs.firstIndex(of: anchorID),
+           let targetIndex = visibleIDs.firstIndex(of: snippetID) {
+            let bounds = anchorIndex <= targetIndex ? anchorIndex...targetIndex : targetIndex...anchorIndex
+            let rangeIDs = Set(visibleIDs[bounds])
+            setSelectedSnippets(
+                allowingMultiple ? selectedSnippetIDs.union(rangeIDs) : rangeIDs,
+                primary: snippetID,
+                anchor: anchorID,
+                visibleSnippetIDs: visibleIDs
+            )
+            return
+        }
+
+        if allowingMultiple {
+            var nextSelection = selectedSnippetIDs
+            if nextSelection.contains(snippetID), nextSelection.count > 1 {
+                nextSelection.remove(snippetID)
+                let nextPrimary = selectedSnippetID == snippetID
+                    ? visibleIDs.first { nextSelection.contains($0) }
+                    : selectedSnippetID
+                setSelectedSnippets(nextSelection, primary: nextPrimary, anchor: snippetID, visibleSnippetIDs: visibleIDs)
+            } else {
+                nextSelection.insert(snippetID)
+                setSelectedSnippets(nextSelection, primary: snippetID, anchor: snippetID, visibleSnippetIDs: visibleIDs)
+            }
+            return
+        }
+
+        setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID, visibleSnippetIDs: visibleIDs)
+    }
+
+    func activeSnippetIDs(for snippetID: UUID? = nil) -> Set<UUID> {
+        if let snippetID {
+            return selectedSnippetIDs.contains(snippetID) ? selectedSnippetIDs : [snippetID]
+        }
+
+        if !selectedSnippetIDs.isEmpty {
+            return selectedSnippetIDs
+        }
+
+        if let selectedSnippetID {
+            return [selectedSnippetID]
+        }
+
+        return []
+    }
+
+    func snippetDragPayload(for snippetID: UUID) -> String {
+        let ids = activeSnippetIDs(for: snippetID)
+            .map(\.uuidString)
+            .sorted()
+            .joined(separator: ",")
+        return "snippets:\(ids)"
+    }
+
+    func folderDragPayload(for folderID: UUID) -> String {
+        "folder:\(folderID.uuidString)"
+    }
+
+    func snippetIDs(fromDragPayload payload: String) -> Set<UUID> {
+        if payload.hasPrefix("snippet:"),
+           let id = UUID(uuidString: String(payload.dropFirst("snippet:".count))) {
+            return [id]
+        }
+
+        guard payload.hasPrefix("snippets:") else { return [] }
+        return Set(payload
+            .dropFirst("snippets:".count)
+            .split(separator: ",")
+            .compactMap { UUID(uuidString: String($0)) })
+    }
+
+    func folderID(fromDragPayload payload: String) -> UUID? {
+        guard payload.hasPrefix("folder:") else { return nil }
+        return UUID(uuidString: String(payload.dropFirst("folder:".count)))
+    }
+
+    private func setSelectedSnippets(
+        _ snippetIDs: Set<UUID>,
+        primary primaryID: UUID?,
+        anchor anchorID: UUID?,
+        visibleSnippetIDs: [UUID]? = nil
+    ) {
+        let existingIDs = Set(library.snippets.map(\.id))
+        let filteredIDs = snippetIDs.intersection(existingIDs)
+        let visibleIDs = visibleSnippetIDs ?? visibleSnippets.map(\.id)
+        let nextPrimary = primaryID.flatMap { filteredIDs.contains($0) ? $0 : nil }
+            ?? selectedSnippetID.flatMap { filteredIDs.contains($0) ? $0 : nil }
+            ?? visibleIDs.first { filteredIDs.contains($0) }
+            ?? filteredIDs.first
+
+        isSynchronizingSelection = true
+        selectedSnippetIDs = filteredIDs
+        selectedSnippetID = nextPrimary
+        selectionAnchorSnippetID = anchorID.flatMap { existingIDs.contains($0) ? $0 : nil } ?? nextPrimary
+        isSynchronizingSelection = false
+    }
+
+    private func synchronizeSelectionWithPrimary() {
+        guard !isSynchronizingSelection else { return }
+
+        if let selectedSnippetID {
+            selectedSnippetIDs = [selectedSnippetID]
+            selectionAnchorSnippetID = selectedSnippetID
+        } else {
+            selectedSnippetIDs = []
+            selectionAnchorSnippetID = nil
+        }
+    }
+
+    private func pruneSelectionToExistingSnippets() {
+        let existingIDs = Set(library.snippets.map(\.id))
+        let nextSelection = selectedSnippetIDs.intersection(existingIDs)
+        let nextPrimary = selectedSnippetID.flatMap { existingIDs.contains($0) ? $0 : nil }
+            ?? library.snippets.first?.id
+        let fallbackSelection: Set<UUID> = nextPrimary.map { Set([$0]) } ?? []
+        setSelectedSnippets(nextSelection.isEmpty ? fallbackSelection : nextSelection, primary: nextPrimary, anchor: nextPrimary)
+    }
+
+    private func pruneSelectionToVisibleSnippets() {
+        let visibleIDs = visibleSnippets.map(\.id)
+        let visibleIDSet = Set(visibleIDs)
+        let nextSelection = selectedSnippetIDs.intersection(visibleIDSet)
+        let nextPrimary = selectedSnippetID.flatMap { visibleIDSet.contains($0) ? $0 : nil }
+            ?? visibleIDs.first
+        let fallbackSelection: Set<UUID> = nextPrimary.map { Set([$0]) } ?? []
+        setSelectedSnippets(nextSelection.isEmpty ? fallbackSelection : nextSelection, primary: nextPrimary, anchor: nextPrimary, visibleSnippetIDs: visibleIDs)
+    }
+
     var visibleSnippets: [Snippet] {
         library.snippets.filter { snippet in
             let folderMatches = selectedFolderID == nil || snippet.folderID == selectedFolderID
+            let tagMatches = selectedTagID.map { snippet.tagIDs.contains($0) } ?? true
             let packageMatches = selectedPackageID == nil || snippet.packageProvenance?.packageID == selectedPackageID
             let channelMatches = selectedChannelID == nil || LibraryChannelService.channelID(for: snippet) == selectedChannelID
             let queryMatches = searchText.isEmpty
                 || snippet.title.localizedCaseInsensitiveContains(searchText)
                 || snippet.markdown.localizedCaseInsensitiveContains(searchText)
                 || snippet.triggers.contains { $0.value.localizedCaseInsensitiveContains(searchText) }
-            return folderMatches && packageMatches && channelMatches && queryMatches
+            return folderMatches && tagMatches && packageMatches && channelMatches && queryMatches
         }
         .sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -124,6 +277,15 @@ final class JanusStore: ObservableObject {
     var selectedChannel: LibraryChannel? {
         guard let selectedChannelID else { return nil }
         return library.manifest.channels.first { $0.id == selectedChannelID }
+    }
+
+    var selectedTag: SnippetTag? {
+        guard let selectedTagID else { return nil }
+        return library.manifest.tags.first { $0.id == selectedTagID }
+    }
+
+    var selectedSnippetCount: Int {
+        selectedSnippetIDs.count
     }
 
     var quickInsertResults: [Snippet] {
@@ -187,37 +349,53 @@ final class JanusStore: ObservableObject {
             markdown: "New snippet"
         )
         library.snippets.insert(snippet, at: 0)
-        selectedSnippetID = snippet.id
+        setSelectedSnippets([snippet.id], primary: snippet.id, anchor: snippet.id)
     }
 
     func selectAllSnippets() {
         selectedFolderID = nil
+        selectedTagID = nil
         selectedPackageID = nil
         selectedChannelID = nil
+        pruneSelectionToVisibleSnippets()
     }
 
     func selectFolder(_ folderID: UUID) {
         selectedFolderID = folderID
+        selectedTagID = nil
         selectedPackageID = nil
         selectedChannelID = nil
+        pruneSelectionToVisibleSnippets()
+    }
+
+    func selectTag(_ tagID: UUID) {
+        selectedTagID = tagID
+        selectedFolderID = nil
+        selectedPackageID = nil
+        selectedChannelID = nil
+        pruneSelectionToVisibleSnippets()
     }
 
     func selectPackage(_ packageID: UUID) {
         selectedPackageID = packageID
         selectedFolderID = nil
+        selectedTagID = nil
         selectedChannelID = nil
+        pruneSelectionToVisibleSnippets()
     }
 
     func selectChannel(_ channelID: UUID) {
         selectedChannelID = channelID
         selectedPackageID = nil
         selectedFolderID = nil
+        selectedTagID = nil
+        pruneSelectionToVisibleSnippets()
     }
 
     func deleteSelectedSnippet() {
         guard let selectedSnippetID else { return }
         library.snippets.removeAll { $0.id == selectedSnippetID }
-        self.selectedSnippetID = library.snippets.first?.id
+        pruneSelectionToExistingSnippets()
     }
 
     func toggleExpansion() {
@@ -572,11 +750,14 @@ final class JanusStore: ObservableObject {
             }
             selectedPackageID = package.id
             selectedFolderID = nil
+            selectedTagID = nil
             selectedChannelID = nil
         }
 
         library.snippets.append(contentsOf: result.snippets)
-        selectedSnippetID = result.snippets.first?.id ?? selectedSnippetID
+        if let importedSnippetID = result.snippets.first?.id {
+            setSelectedSnippets([importedSnippetID], primary: importedSnippetID, anchor: importedSnippetID)
+        }
         importWarnings = result.warnings
         pendingImportResult = nil
         pendingImportSourceLabel = ""
@@ -639,7 +820,7 @@ final class JanusStore: ObservableObject {
         if selectedPackageID == packageID {
             selectedPackageID = nil
         }
-        selectedSnippetID = library.snippets.first?.id
+        pruneSelectionToExistingSnippets()
         expansionService.reconfigure()
     }
 
@@ -685,8 +866,11 @@ final class JanusStore: ObservableObject {
         library.snippets.append(contentsOf: snapshot.snippets)
         selectedPackageID = snapshot.package.id
         selectedFolderID = nil
+        selectedTagID = nil
         selectedChannelID = nil
-        selectedSnippetID = snapshot.snippets.first?.id ?? library.snippets.first?.id
+        if let restoredSnippetID = snapshot.snippets.first?.id ?? library.snippets.first?.id {
+            setSelectedSnippets([restoredSnippetID], primary: restoredSnippetID, anchor: restoredSnippetID)
+        }
         packageImportStatus = "Restored \(snapshot.package.title) from rollback snapshot."
         expansionService.reconfigure()
     }
@@ -729,6 +913,7 @@ final class JanusStore: ObservableObject {
         selectedChannelID = channel.id
         selectedPackageID = nil
         selectedFolderID = nil
+        selectedTagID = nil
     }
 
     func unsubscribeChannel(_ channelID: UUID) {
@@ -739,7 +924,7 @@ final class JanusStore: ObservableObject {
         if selectedChannelID == channelID {
             selectedChannelID = nil
         }
-        selectedSnippetID = library.snippets.first?.id
+        pruneSelectionToExistingSnippets()
         expansionService.reconfigure()
     }
 
@@ -943,7 +1128,7 @@ final class JanusStore: ObservableObject {
         guard let draft = library.manifest.aiDrafts.first(where: { $0.id == draftID }) else { return }
         let snippet = AIAssistanceService.snippet(from: draft, defaultPrefix: library.manifest.settings.defaultPrefix)
         library.snippets.insert(snippet, at: 0)
-        selectedSnippetID = snippet.id
+        setSelectedSnippets([snippet.id], primary: snippet.id, anchor: snippet.id)
         updateAIDraft(draftID, status: .saved)
         aiDraftStatus = "Saved AI draft as snippet"
         expansionService.reconfigure()
@@ -1040,12 +1225,13 @@ final class JanusStore: ObservableObject {
             library.snippets[index].triggers.append(SnippetTrigger(kind: .prefix, value: normalized, usesDefaultPrefix: true))
             library.snippets[index].updatedAt = Date()
             dismissSuggestion(suggestion)
-            selectedSnippetID = snippetID
+            setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
             isLibraryHealthPresented = false
         case .conflictWarning, .similarSnippet, .unusedCleanup, .staleCleanup, .reviewRequired:
             if let snippetID = suggestion.snippetID {
-                selectedSnippetID = snippetID
+                setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
                 selectedFolderID = nil
+                selectedTagID = nil
                 selectedPackageID = nil
                 isLibraryHealthPresented = false
             }
@@ -1054,8 +1240,9 @@ final class JanusStore: ObservableObject {
 
     func selectHealthIssue(_ issue: LibraryHealthIssue) {
         guard let snippetID = issue.snippetID else { return }
-        selectedSnippetID = snippetID
+        setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
         selectedFolderID = nil
+        selectedTagID = nil
         selectedPackageID = nil
         isLibraryHealthPresented = false
     }
@@ -1205,8 +1392,27 @@ final class JanusStore: ObservableObject {
     }
 
     func moveSelectedSnippet(to folder: SnippetFolder) {
-        updateSelectedSnippet { snippet in
-            snippet.folderID = folder.id
+        moveSnippetIDs(activeSnippetIDs(), toFolderID: folder.id)
+    }
+
+    func moveSnippetIDs(_ snippetIDs: Set<UUID>, toFolderID folderID: UUID?) {
+        let changed = SnippetOrganizationService.moveSnippets(snippetIDs, toFolder: folderID, in: &library)
+        if changed > 0 {
+            pruneSelectionToVisibleSnippets()
+        }
+    }
+
+    func addTag(_ tagID: UUID, to snippetIDs: Set<UUID>) {
+        let changed = SnippetOrganizationService.addTag(tagID, to: snippetIDs, in: &library)
+        if changed > 0 {
+            pruneSelectionToVisibleSnippets()
+        }
+    }
+
+    func removeTag(_ tagID: UUID, from snippetIDs: Set<UUID>) {
+        let changed = SnippetOrganizationService.removeTag(tagID, from: snippetIDs, in: &library)
+        if changed > 0 {
+            pruneSelectionToVisibleSnippets()
         }
     }
 
@@ -1217,7 +1423,21 @@ final class JanusStore: ObservableObject {
             sortOrder: nextFolderSortOrder(parentID: parentID)
         )
         library.manifest.folders.append(folder)
-        selectedFolderID = folder.id
+        selectFolder(folder.id)
+    }
+
+    func createTag() {
+        let existingNames = Set(library.manifest.tags.map(\.name))
+        var name = "New Tag"
+        var suffix = 2
+        while existingNames.contains(name) {
+            name = "New Tag \(suffix)"
+            suffix += 1
+        }
+
+        let tag = SnippetTag(name: name, colorHex: nextTagColorHex())
+        library.manifest.tags.append(tag)
+        selectTag(tag.id)
     }
 
     func renameFolder(_ folderID: UUID, to name: String) {
@@ -1230,16 +1450,22 @@ final class JanusStore: ObservableObject {
         library.manifest.tags[index].name = name
     }
 
+    func deleteTag(_ tagID: UUID) {
+        SnippetOrganizationService.deleteTag(tagID, in: &library)
+        if selectedTagID == tagID {
+            selectedTagID = nil
+        }
+        pruneSelectionToVisibleSnippets()
+    }
+
     func deleteFolder(_ folderID: UUID) {
         let childIDs = descendantFolderIDs(of: folderID)
         let deletedIDs = Set(childIDs + [folderID])
-        library.manifest.folders.removeAll { deletedIDs.contains($0.id) }
-        for index in library.snippets.indices where library.snippets[index].folderID.map(deletedIDs.contains) == true {
-            library.snippets[index].folderID = nil
-        }
+        SnippetOrganizationService.deleteFolder(folderID, in: &library)
         if selectedFolderID.map(deletedIDs.contains) == true {
             selectedFolderID = nil
         }
+        pruneSelectionToVisibleSnippets()
     }
 
     func childFolders(of parentID: UUID?) -> [SnippetFolder] {
@@ -1274,6 +1500,11 @@ final class JanusStore: ObservableObject {
             .filter { $0.parentID == parentID }
             .map(\.sortOrder)
             .max() ?? -1) + 1
+    }
+
+    private func nextTagColorHex() -> String {
+        let colors = ["#D92D20", "#F79009", "#FEC84B", "#12B76A", "#15B8A6", "#2E90FA", "#6172F3", "#EE46BC"]
+        return colors[library.manifest.tags.count % colors.count]
     }
 
     func updateTrigger(_ triggerID: UUID, update: (inout SnippetTrigger) -> Void) {
