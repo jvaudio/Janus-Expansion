@@ -172,11 +172,103 @@ struct SnippetOrganizationServiceTests {
         #expect(library.snippets.first { $0.id == siblingSnippetID }?.updatedAt == oldDate)
     }
 
+    @Test("deletes snippets and related persisted metadata")
+    func deletesSnippetsAndRelatedMetadata() {
+        let deletedID = UUID()
+        let retainedID = UUID()
+        var library = JanusLibrary(
+            manifest: LibraryManifest(
+                reviewRecords: [
+                    SnippetReviewRecord(kind: .importedSnippetReview, snippetID: deletedID, title: "Delete review"),
+                    SnippetReviewRecord(kind: .importedSnippetReview, snippetID: retainedID, title: "Keep review")
+                ],
+                actionPermissionGrants: [
+                    ActionPermissionGrant(snippetID: deletedID, capabilities: [.shell]),
+                    ActionPermissionGrant(snippetID: retainedID, capabilities: [.javaScript])
+                ]
+            ),
+            snippets: [
+                snippet(id: deletedID, title: "Delete me", updatedAt: Date(timeIntervalSince1970: 100)),
+                snippet(id: retainedID, title: "Keep me", updatedAt: Date(timeIntervalSince1970: 200))
+            ],
+            usageMetrics: [
+                SnippetUsageMetric(snippetID: deletedID, expansionCount: 4),
+                SnippetUsageMetric(snippetID: retainedID, expansionCount: 2)
+            ]
+        )
+
+        let changed = SnippetOrganizationService.deleteSnippets([deletedID, UUID()], in: &library)
+
+        #expect(changed == 1)
+        #expect(library.snippets.map(\.id) == [retainedID])
+        #expect(library.usageMetrics.map(\.snippetID) == [retainedID])
+        #expect(library.manifest.reviewRecords.compactMap(\.snippetID) == [retainedID])
+        #expect(library.manifest.actionPermissionGrants.map(\.snippetID) == [retainedID])
+    }
+
+    @Test("sorts snippets by recent name folder tag trigger and trust")
+    func sortsSnippetsByOrganizationFields() {
+        let betaFolderID = UUID()
+        let alphaFolderID = UUID()
+        let urgentTagID = UUID()
+        let clinicTagID = UUID()
+        let firstID = UUID()
+        let secondID = UUID()
+        let thirdID = UUID()
+        let first = snippet(
+            id: firstID,
+            title: "Alpha",
+            folderID: betaFolderID,
+            tagIDs: [urgentTagID],
+            triggerValue: "zeta",
+            trust: .trusted,
+            updatedAt: Date(timeIntervalSince1970: 100)
+        )
+        let second = snippet(
+            id: secondID,
+            title: "Bravo",
+            folderID: alphaFolderID,
+            tagIDs: [clinicTagID],
+            triggerValue: "alpha",
+            trust: .packageReviewRequired,
+            updatedAt: Date(timeIntervalSince1970: 300)
+        )
+        let third = snippet(
+            id: thirdID,
+            title: "Charlie",
+            triggerValue: "middle",
+            trust: .disabled,
+            updatedAt: Date(timeIntervalSince1970: 200)
+        )
+        let library = JanusLibrary(
+            manifest: LibraryManifest(
+                folders: [
+                    SnippetFolder(id: betaFolderID, name: "Beta"),
+                    SnippetFolder(id: alphaFolderID, name: "Alpha")
+                ],
+                tags: [
+                    SnippetTag(id: urgentTagID, name: "Urgent", colorHex: "#D92D20"),
+                    SnippetTag(id: clinicTagID, name: "Clinic", colorHex: "#2E90FA")
+                ]
+            ),
+            snippets: [first, second, third]
+        )
+
+        #expect(SnippetOrganizationService.sortedSnippets(library.snippets, in: library, by: .updatedNewest).map(\.id) == [secondID, thirdID, firstID])
+        #expect(SnippetOrganizationService.sortedSnippets(library.snippets, in: library, by: .nameAscending).map(\.id) == [firstID, secondID, thirdID])
+        #expect(SnippetOrganizationService.sortedSnippets(library.snippets, in: library, by: .folderAscending).map(\.id) == [secondID, firstID, thirdID])
+        #expect(SnippetOrganizationService.sortedSnippets(library.snippets, in: library, by: .tagAscending).map(\.id) == [secondID, firstID, thirdID])
+        #expect(SnippetOrganizationService.sortedSnippets(library.snippets, in: library, by: .triggerAscending).map(\.id) == [secondID, thirdID, firstID])
+        #expect(SnippetOrganizationService.sortedSnippets(library.snippets, in: library, by: .trustAscending).map(\.id) == [thirdID, secondID, firstID])
+    }
+
     private func snippet(
         id: UUID,
         title: String,
         folderID: UUID? = nil,
         tagIDs: [UUID] = [],
+        triggerValue: String? = nil,
+        trust: TrustState = .trusted,
         updatedAt: Date
     ) -> Snippet {
         Snippet(
@@ -184,8 +276,9 @@ struct SnippetOrganizationServiceTests {
             title: title,
             folderID: folderID,
             tagIDs: tagIDs,
-            triggers: [SnippetTrigger(kind: .prefix, value: title.lowercased(), usesDefaultPrefix: true)],
+            triggers: [SnippetTrigger(kind: .prefix, value: triggerValue ?? title.lowercased(), usesDefaultPrefix: true)],
             markdown: title,
+            trust: trust,
             updatedAt: updatedAt
         )
     }

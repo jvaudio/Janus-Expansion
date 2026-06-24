@@ -25,6 +25,7 @@ final class JanusStore: ObservableObject {
         }
     }
     @Published var selectedSnippetIDs: Set<UUID> = []
+    @Published var snippetSortOption: SnippetSortOption = .updatedNewest
     @Published var searchText = ""
     @Published var syncStatus = "Not connected"
     @Published var permissionStatus = PermissionStatus()
@@ -252,7 +253,7 @@ final class JanusStore: ObservableObject {
     }
 
     var visibleSnippets: [Snippet] {
-        library.snippets.filter { snippet in
+        let filtered = library.snippets.filter { snippet in
             let folderMatches = selectedFolderID == nil || snippet.folderID == selectedFolderID
             let tagMatches = selectedTagID.map { snippet.tagIDs.contains($0) } ?? true
             let packageMatches = selectedPackageID == nil || snippet.packageProvenance?.packageID == selectedPackageID
@@ -263,7 +264,8 @@ final class JanusStore: ObservableObject {
                 || snippet.triggers.contains { $0.value.localizedCaseInsensitiveContains(searchText) }
             return folderMatches && tagMatches && packageMatches && channelMatches && queryMatches
         }
-        .sorted { $0.updatedAt > $1.updatedAt }
+
+        return SnippetOrganizationService.sortedSnippets(filtered, in: library, by: snippetSortOption)
     }
 
     var recentSnippets: [Snippet] {
@@ -393,9 +395,7 @@ final class JanusStore: ObservableObject {
     }
 
     func deleteSelectedSnippet() {
-        guard let selectedSnippetID else { return }
-        library.snippets.removeAll { $0.id == selectedSnippetID }
-        pruneSelectionToExistingSnippets()
+        deleteSnippetIDs(activeSnippetIDs())
     }
 
     func toggleExpansion() {
@@ -1414,6 +1414,13 @@ final class JanusStore: ObservableObject {
         if changed > 0 {
             pruneSelectionToVisibleSnippets()
         }
+    }
+
+    func deleteSnippetIDs(_ snippetIDs: Set<UUID>) {
+        let changed = SnippetOrganizationService.deleteSnippets(snippetIDs, in: &library)
+        guard changed > 0 else { return }
+        pruneSelectionToExistingSnippets()
+        expansionService.reconfigure()
     }
 
     func createFolder(parentID: UUID? = nil) {

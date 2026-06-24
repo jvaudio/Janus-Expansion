@@ -407,7 +407,8 @@ private struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .help(help)
@@ -422,6 +423,7 @@ private struct JanusToolbarButtonStyle: ButtonStyle {
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, 10)
             .frame(minWidth: 78, minHeight: 32)
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .background(configuration.isPressed ? theme.selected : theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -439,6 +441,7 @@ private struct PrimaryToolbarButtonStyle: ButtonStyle {
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .frame(minWidth: 78, minHeight: 32)
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .background(configuration.isPressed ? theme.accent.opacity(0.78) : theme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }

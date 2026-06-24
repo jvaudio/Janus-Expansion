@@ -24,9 +24,22 @@ struct SnippetListView: View {
                         .foregroundStyle(theme.accent)
                 }
                 Spacer()
-                Image(systemName: "line.3.horizontal.decrease")
-                    .font(.caption)
-                    .foregroundStyle(theme.subtleText)
+                Menu {
+                    ForEach(SnippetSortOption.allCases) { option in
+                        Button {
+                            store.snippetSortOption = option
+                        } label: {
+                            Label(option.label, systemImage: store.snippetSortOption == option ? "checkmark" : option.systemImage)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .font(.caption)
+                        .foregroundStyle(theme.subtleText)
+                }
+                .buttonStyle(.borderless)
+                .menuStyle(.borderlessButton)
+                .help("Sort snippets by \(store.snippetSortOption.label.lowercased())")
             }
             .padding(.horizontal, 18)
             .padding(.top, 16)
@@ -209,6 +222,14 @@ private struct SnippetOrganizationContextMenu: View {
                 })
             }
         }
+
+        Divider()
+
+        Button(role: .destructive) {
+            store.deleteSnippetIDs(targetIDs)
+        } label: {
+            Text(targetIDs.count == 1 ? "Delete Snippet" : "Delete \(targetIDs.count) Snippets")
+        }
     }
 }
 
@@ -248,6 +269,42 @@ private struct FolderMoveMenuItem: View {
                     FolderMoveMenuItem(folder: child, targetIDs: targetIDs)
                 }
             }
+        }
+    }
+}
+
+private extension SnippetSortOption {
+    var label: String {
+        switch self {
+        case .updatedNewest:
+            return "Recently Updated"
+        case .nameAscending:
+            return "Name"
+        case .folderAscending:
+            return "Folder"
+        case .tagAscending:
+            return "Tag"
+        case .triggerAscending:
+            return "Trigger"
+        case .trustAscending:
+            return "Trust Status"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .updatedNewest:
+            return "clock.arrow.circlepath"
+        case .nameAscending:
+            return "textformat"
+        case .folderAscending:
+            return "folder"
+        case .tagAscending:
+            return "tag"
+        case .triggerAscending:
+            return "keyboard"
+        case .trustAscending:
+            return "shield"
         }
     }
 }
