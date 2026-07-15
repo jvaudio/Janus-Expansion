@@ -177,6 +177,7 @@ private struct SnippetCard: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .background(isSelected ? theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)

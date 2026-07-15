@@ -54,10 +54,25 @@ public struct OptionalSectionDefinition: Codable, Equatable, Identifiable, Senda
 public struct DateTokenDefinition: Codable, Equatable, Sendable {
     public var format: String
     public var relativeOffsetDays: Int
+    public var relativeOffsetMonths: Int
 
-    public init(format: String = "yyyy-MM-dd", relativeOffsetDays: Int = 0) {
+    public init(format: String = "yyyy-MM-dd", relativeOffsetDays: Int = 0, relativeOffsetMonths: Int = 0) {
         self.format = format
         self.relativeOffsetDays = relativeOffsetDays
+        self.relativeOffsetMonths = relativeOffsetMonths
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case format
+        case relativeOffsetDays
+        case relativeOffsetMonths
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        format = try container.decodeIfPresent(String.self, forKey: .format) ?? "yyyy-MM-dd"
+        relativeOffsetDays = try container.decodeIfPresent(Int.self, forKey: .relativeOffsetDays) ?? 0
+        relativeOffsetMonths = try container.decodeIfPresent(Int.self, forKey: .relativeOffsetMonths) ?? 0
     }
 }
 
@@ -189,6 +204,12 @@ public enum TemplateParser {
         if directive == "date" || directive.hasPrefix("date:") || directive.hasPrefix("date+") || directive.hasPrefix("date-") {
             return dateToken(for: directive)
         }
+        if directive == "time" || directive.hasPrefix("time:") {
+            let format = directive == "time"
+                ? BuiltInSnippetCatalog.defaultTimeFormat
+                : String(directive.dropFirst("time:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return .date(DateTokenDefinition(format: format.isEmpty ? BuiltInSnippetCatalog.defaultTimeFormat : format))
+        }
         if directive.hasPrefix("var:") {
             let name = String(directive.dropFirst("var:".count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -246,7 +267,17 @@ public enum TemplateParser {
 
         let offset = sign == "-" ? -days : days
         let formatStart = remainder.index(remainder.startIndex, offsetBy: 1 + digits.count)
-        let formatRemainder = String(remainder[formatStart...])
+        var formatRemainder = String(remainder[formatStart...])
+        if formatRemainder.hasPrefix("month") {
+            formatRemainder.removeFirst("month".count)
+            let format = formatRemainder.hasPrefix(":")
+                ? String(formatRemainder.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+                : ""
+            return .date(DateTokenDefinition(
+                format: format.isEmpty ? "yyyy-MM-dd" : format,
+                relativeOffsetMonths: offset
+            ))
+        }
         let format = formatRemainder.hasPrefix(":")
             ? String(formatRemainder.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
             : ""
@@ -439,10 +470,34 @@ public enum TemplateRenderer {
     }
 
     private static func formattedDate(_ definition: DateTokenDefinition, context: ExpansionContext) -> String {
+        var calendar = Calendar.current
+        calendar.locale = Locale(identifier: context.localeIdentifier)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: context.localeIdentifier)
+        formatter.calendar = calendar
         formatter.dateFormat = definition.format
-        let date = Calendar.current.date(byAdding: .day, value: definition.relativeOffsetDays, to: context.currentDate) ?? context.currentDate
+        var date = context.currentDate
+        if definition.relativeOffsetMonths != 0 {
+            date = dateByAddingMonthsClamped(definition.relativeOffsetMonths, to: date, calendar: calendar)
+        }
+        date = calendar.date(byAdding: .day, value: definition.relativeOffsetDays, to: date) ?? date
         return formatter.string(from: date)
+    }
+
+    private static func dateByAddingMonthsClamped(_ months: Int, to date: Date, calendar: Calendar) -> Date {
+        let originalDay = calendar.component(.day, from: date)
+        guard let monthStart = calendar.date(from: calendar.dateComponents([.era, .year, .month], from: date)),
+              let targetMonthStart = calendar.date(byAdding: .month, value: months, to: monthStart),
+              let dayRange = calendar.range(of: .day, in: .month, for: targetMonthStart)
+        else { return date }
+
+        var target = calendar.dateComponents([.era, .year, .month], from: targetMonthStart)
+        let time = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: date)
+        target.day = min(originalDay, dayRange.count)
+        target.hour = time.hour
+        target.minute = time.minute
+        target.second = time.second
+        target.nanosecond = time.nanosecond
+        return calendar.date(from: target) ?? date
     }
 }

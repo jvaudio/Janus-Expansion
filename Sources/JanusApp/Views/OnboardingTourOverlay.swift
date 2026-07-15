@@ -342,6 +342,7 @@ private extension OnboardingStep {
     }
 }
 
+#if canImport(PreviewsMacros)
 #Preview("Onboarding overlay") {
     let library = SampleLibrary.make()
     let store = JanusStore(library: library)
@@ -353,3 +354,4 @@ private extension OnboardingStep {
         .environmentObject(coordinator)
         .frame(width: 1180, height: 760)
 }
+#endif

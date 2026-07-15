@@ -68,7 +68,9 @@ final class JanusStore: ObservableObject {
     private var isSynchronizingSelection = false
 
     init(library: JanusLibrary? = nil) {
-        self.library = LibraryChannelService.normalizedLibrary(library ?? LibraryPersistence.load() ?? SampleLibrary.make())
+        var initialLibrary = LibraryChannelService.normalizedLibrary(library ?? LibraryPersistence.load() ?? SampleLibrary.make())
+        BuiltInSnippetCatalog.installIfNeeded(in: &initialLibrary)
+        self.library = initialLibrary
         normalizeTriggers()
         persistenceEnabled = true
         saveLibrary()
@@ -587,6 +589,53 @@ final class JanusStore: ObservableObject {
 
         update(&library.snippets[index])
         library.snippets[index].updatedAt = Date()
+    }
+
+    func updateBuiltInDateFormat(_ format: String) {
+        let normalized = format.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        library.manifest.settings.builtInDateFormat = normalized
+        BuiltInSnippetCatalog.refreshTemplates(in: &library)
+    }
+
+    func updateBuiltInTimeFormat(_ format: String) {
+        let normalized = format.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
+        library.manifest.settings.builtInTimeFormat = normalized
+        BuiltInSnippetCatalog.refreshTemplates(in: &library)
+    }
+
+    func updateBuiltInTrigger(_ kind: BuiltInSnippetKind, value: String) {
+        guard let snippetIndex = library.snippets.firstIndex(where: { $0.builtInKind == kind }),
+              let triggerIndex = library.snippets[snippetIndex].triggers.indices.first
+        else { return }
+
+        let defaultPrefix = library.manifest.settings.defaultPrefix
+        var normalized = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !defaultPrefix.isEmpty, normalized.hasPrefix(defaultPrefix) {
+            normalized.removeFirst(defaultPrefix.count)
+        }
+        guard !normalized.isEmpty else { return }
+        library.snippets[snippetIndex].triggers[triggerIndex].kind = .prefix
+        library.snippets[snippetIndex].triggers[triggerIndex].usesDefaultPrefix = true
+        library.snippets[snippetIndex].triggers[triggerIndex].value = normalized
+        library.snippets[snippetIndex].updatedAt = Date()
+    }
+
+    func restoreBuiltInSnippetDefaults() {
+        library.manifest.settings.builtInDateFormat = BuiltInSnippetCatalog.defaultDateFormat
+        library.manifest.settings.builtInTimeFormat = BuiltInSnippetCatalog.defaultTimeFormat
+        for kind in BuiltInSnippetKind.allCases {
+            guard let snippetIndex = library.snippets.firstIndex(where: { $0.builtInKind == kind }),
+                  let triggerIndex = library.snippets[snippetIndex].triggers.indices.first
+            else { continue }
+            library.snippets[snippetIndex].triggers[triggerIndex] = SnippetTrigger(
+                kind: .prefix,
+                value: BuiltInSnippetCatalog.defaultTrigger(for: kind),
+                usesDefaultPrefix: true
+            )
+        }
+        BuiltInSnippetCatalog.refreshTemplates(in: &library)
     }
 
     func addEspansoSampleImport() {

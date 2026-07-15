@@ -185,6 +185,10 @@ PLIST
 
 write_entitlements
 
+# External drives may create AppleDouble sidecars that codesign rejects as
+# unexpected bundle subcomponents.
+find "$APP_BUNDLE" -name '._*' -type f -delete
+
 SIGNING_IDENTITY="$(signing_identity)"
 
 if is_release_mode; then

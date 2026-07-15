@@ -314,6 +314,8 @@ struct SettingsView: View {
                     compact: true
                 )
             }
+
+            BuiltInSnippetsSettingsView()
         }
     }
 
@@ -749,6 +751,7 @@ struct SettingsView: View {
         store.library.manifest.settings.defaultPrefix = ":"
         store.library.manifest.settings.expansionEnabled = true
         store.library.manifest.settings.richPasteEnabled = true
+        store.restoreBuiltInSnippetDefaults()
     }
 
     private func restoreDefaultsForSelectedTab() {

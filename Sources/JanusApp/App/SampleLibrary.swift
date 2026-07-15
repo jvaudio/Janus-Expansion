@@ -45,7 +45,7 @@ enum SampleLibrary {
             Snippet(
                 title: "Package Shell Example",
                 folderID: folders[1].id,
-                triggers: [SnippetTrigger(kind: .prefix, value: "date", usesDefaultPrefix: true)],
+                triggers: [SnippetTrigger(kind: .prefix, value: "packagedate", usesDefaultPrefix: true)],
                 channelID: sampleChannelID,
                 markdown: "{{current_date}}",
                 insertionMode: .action,
@@ -55,7 +55,7 @@ enum SampleLibrary {
             )
         ]
 
-        return JanusLibrary(
+        var library = JanusLibrary(
             manifest: LibraryManifest(
                 settings: .default,
                 folders: folders,
@@ -68,5 +68,7 @@ enum SampleLibrary {
             ),
             snippets: snippets
         )
+        BuiltInSnippetCatalog.installIfNeeded(in: &library)
+        return library
     }
 }

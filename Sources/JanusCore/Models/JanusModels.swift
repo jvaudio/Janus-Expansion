@@ -118,6 +118,9 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var snippetSuggestionsEnabled: Bool
     public var dismissedSuggestionIDs: [String]
     public var aiAssistance: AIAssistanceSettings
+    public var builtInDateFormat: String
+    public var builtInTimeFormat: String
+    public var installedBuiltInSnippetCatalogVersion: Int
 
     public init(
         defaultPrefix: String = ":",
@@ -136,7 +139,10 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         usageTrackingEnabled: Bool = true,
         snippetSuggestionsEnabled: Bool = true,
         dismissedSuggestionIDs: [String] = [],
-        aiAssistance: AIAssistanceSettings = .disabled
+        aiAssistance: AIAssistanceSettings = .disabled,
+        builtInDateFormat: String = BuiltInSnippetCatalog.defaultDateFormat,
+        builtInTimeFormat: String = BuiltInSnippetCatalog.defaultTimeFormat,
+        installedBuiltInSnippetCatalogVersion: Int = 0
     ) {
         self.defaultPrefix = defaultPrefix
         self.expansionEnabled = expansionEnabled
@@ -155,6 +161,9 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.snippetSuggestionsEnabled = snippetSuggestionsEnabled
         self.dismissedSuggestionIDs = dismissedSuggestionIDs
         self.aiAssistance = aiAssistance
+        self.builtInDateFormat = builtInDateFormat
+        self.builtInTimeFormat = builtInTimeFormat
+        self.installedBuiltInSnippetCatalogVersion = installedBuiltInSnippetCatalogVersion
     }
 
     public static let `default` = JanusSettings()
@@ -177,6 +186,9 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case snippetSuggestionsEnabled
         case dismissedSuggestionIDs
         case aiAssistance
+        case builtInDateFormat
+        case builtInTimeFormat
+        case installedBuiltInSnippetCatalogVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -202,6 +214,9 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.snippetSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .snippetSuggestionsEnabled) ?? true
         self.dismissedSuggestionIDs = try container.decodeIfPresent([String].self, forKey: .dismissedSuggestionIDs) ?? []
         self.aiAssistance = try container.decodeIfPresent(AIAssistanceSettings.self, forKey: .aiAssistance) ?? .disabled
+        self.builtInDateFormat = try container.decodeIfPresent(String.self, forKey: .builtInDateFormat) ?? BuiltInSnippetCatalog.defaultDateFormat
+        self.builtInTimeFormat = try container.decodeIfPresent(String.self, forKey: .builtInTimeFormat) ?? BuiltInSnippetCatalog.defaultTimeFormat
+        self.installedBuiltInSnippetCatalogVersion = try container.decodeIfPresent(Int.self, forKey: .installedBuiltInSnippetCatalogVersion) ?? 0
     }
 }
 
@@ -266,6 +281,7 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
     public var trust: TrustState
     public var action: ActionDefinition?
     public var updatedAt: Date
+    public var builtInKind: BuiltInSnippetKind?
 
     public init(
         id: UUID = UUID(),
@@ -280,7 +296,8 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         packageProvenance: PackageProvenance? = nil,
         trust: TrustState = .trusted,
         action: ActionDefinition? = nil,
-        updatedAt: Date = Date()
+        updatedAt: Date = Date(),
+        builtInKind: BuiltInSnippetKind? = nil
     ) {
         self.id = id
         self.title = title
@@ -295,7 +312,21 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         self.trust = trust
         self.action = action
         self.updatedAt = updatedAt
+        self.builtInKind = builtInKind
     }
+}
+
+public enum BuiltInSnippetKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case date
+    case time
+    case tomorrow
+    case yesterday
+    case nextWeek
+    case lastWeek
+    case nextMonth
+    case lastMonth
+
+    public var id: String { rawValue }
 }
 
 public struct SnippetTrigger: Codable, Equatable, Hashable, Identifiable, Sendable {
