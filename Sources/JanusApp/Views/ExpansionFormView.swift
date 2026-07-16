@@ -26,6 +26,12 @@ struct ExpansionFormView: View {
                 }
                 .formStyle(.grouped)
 
+                if !validationErrors(for: request).isEmpty {
+                    ForEach(validationErrors(for: request), id: \.self) { message in
+                        Label(message, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
+                    }
+                }
+
                 HStack {
                     Button("Cancel") {
                         store.cancelExpansionForm()
@@ -39,7 +45,7 @@ struct ExpansionFormView: View {
                         Label("Insert", systemImage: "text.cursor")
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!isComplete(request.fields))
+                    .disabled(!isComplete(request.fields) || !validationErrors(for: request).isEmpty)
                 }
             } else {
                 ContentUnavailableView("No Fill-In", systemImage: "text.badge.checkmark", description: Text("There is no pending fill-in snippet."))
@@ -98,5 +104,14 @@ struct ExpansionFormView: View {
                 submitted[field.id] = "false"
             }
         }
+    }
+
+    private func validationErrors(for request: PendingExpansionForm) -> [String] {
+        ExpansionRenderer.render(
+            snippet: request.match.snippet,
+            context: ExpansionContext(focusedApplication: request.focusedApplication, mockedValues: submittedValues(for: request.fields)),
+            library: store.library,
+            defaultPrefix: store.library.manifest.settings.defaultPrefix
+        ).validationErrors
     }
 }

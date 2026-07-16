@@ -9,18 +9,47 @@ struct WYSIWYGMarkdownEditor: View {
     var mode: InsertionMode
     @State private var selectedRange = NSRange(location: 0, length: 0)
     @State private var editorMode: MarkdownEditorMode = .code
+    @State private var isDynamicBuilderPresented = false
+    @State private var isTableBuilderPresented = false
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
 
         VStack(spacing: 0) {
-            FormattingToolbar(editorMode: $editorMode, theme: theme) { command in
+            FormattingToolbar(editorMode: $editorMode, theme: theme, apply: { command in
                 let result = MarkdownFormatter.apply(command, to: markdown, selectedRange: selectedRange)
                 markdown = result.text
                 selectedRange = result.selectedRange
-            }
+            }, insertImage: {
+                store.chooseImageForSelectedSnippet { asset in insert("{{image:\(asset.id.uuidString)}}") }
+            }, insertTable: {
+                isTableBuilderPresented = true
+            }, insertDynamic: { value in
+                if value.isEmpty { isDynamicBuilderPresented = true } else { insert(value) }
+            })
 
             Rectangle().fill(theme.border).frame(height: 1)
+
+            if let assets = store.selectedSnippet?.assets, !assets.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(assets) { asset in
+                            if let data = SnippetAssetStore.data(for: asset), let image = NSImage(data: data) {
+                                VStack(alignment: .leading) {
+                                    Image(nsImage: image).resizable().scaledToFit().frame(width: 90, height: 56)
+                                    HStack {
+                                        TextField("Alt text", text: Binding(get: { asset.accessibilityDescription }, set: { store.updateAssetDescription(asset.id, description: $0) }))
+                                            .textFieldStyle(.plain).font(.caption2).frame(width: 110)
+                                        Button(role: .destructive) { store.removeAsset(asset.id) } label: { Image(systemName: "trash") }
+                                            .buttonStyle(.borderless)
+                                    }
+                                }.padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                            }
+                        }
+                    }.padding(.horizontal, 10).padding(.vertical, 6)
+                }.frame(height: 80)
+                Rectangle().fill(theme.border).frame(height: 1)
+            }
 
             switch activeMode {
             case .code:
@@ -37,6 +66,21 @@ struct WYSIWYGMarkdownEditor: View {
                 }
             }
         }
+        .sheet(isPresented: $isDynamicBuilderPresented) {
+            DynamicContentBuilder(fields: TemplateParser.formFields(in: markdown)) { value in
+                insert(value); isDynamicBuilderPresented = false
+            }
+        }
+        .sheet(isPresented: $isTableBuilderPresented) {
+            MarkdownTableBuilder { value in insert(value); isTableBuilderPresented = false }
+        }
+    }
+
+    private func insert(_ value: String) {
+        let source = markdown as NSString
+        let range = NSRange(location: min(selectedRange.location, source.length), length: min(selectedRange.length, max(0, source.length - selectedRange.location)))
+        markdown = source.replacingCharacters(in: range, with: value)
+        selectedRange = NSRange(location: range.location + (value as NSString).length, length: 0)
     }
 
     private var activeMode: MarkdownEditorMode {
@@ -64,6 +108,9 @@ private struct FormattingToolbar: View {
     @Binding var editorMode: MarkdownEditorMode
     var theme: JanusTheme
     var apply: (MarkdownFormatCommand) -> Void
+    var insertImage: () -> Void
+    var insertTable: () -> Void
+    var insertDynamic: (String) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -98,12 +145,92 @@ private struct FormattingToolbar: View {
 
             FormatButton(systemImage: "link", help: "Link") { apply(.link) }
             FormatButton(systemImage: "curlybraces", help: "Code Block") { apply(.codeBlock) }
+            FormatButton(systemImage: "photo", help: "Insert Image") { insertImage() }
+            FormatButton(systemImage: "tablecells", help: "Insert Table") { insertTable() }
+            Menu {
+                Button("Open Builder…") { insertDynamic("") }
+                Divider()
+                Button("Formula") { insertDynamic("{{formula:amount * 1.0}}") }
+                Button("Condition") { insertDynamic("{{if:condition}}Text{{else}}Other{{endif}}") }
+                Button("Validation") { insertDynamic("{{validate:amount > 0|Amount must be greater than zero.}}") }
+                Button("Repeat") { insertDynamic("{{repeat:count as item}}{{formula:item}}{{endrepeat}}") }
+            } label: { Image(systemName: "function").frame(width: 24, height: 22) }
+            .menuStyle(.borderlessButton).fixedSize().help("Insert Dynamic Content")
 
             Spacer()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(theme.background)
+    }
+}
+
+private enum DynamicContentKind: String, CaseIterable, Identifiable {
+    case formula = "Formula", condition = "Condition", validation = "Validation", repeatSection = "Repeat"
+    var id: String { rawValue }
+}
+
+private struct MarkdownTableBuilder: View {
+    @Environment(\.dismiss) private var dismiss
+    var insert: (String) -> Void
+    @State private var rows = 2
+    @State private var columns = 2
+    @State private var cells: [String: String] = [:]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Insert Table").font(.title3.weight(.semibold))
+            HStack { Stepper("Rows: \(rows)", value: $rows, in: 1...10); Stepper("Columns: \(columns)", value: $columns, in: 1...8) }
+            Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(0...rows, id: \.self) { row in
+                    GridRow { ForEach(0..<columns, id: \.self) { column in TextField(row == 0 ? "Header \(column + 1)" : "Value", text: binding(row, column)).textFieldStyle(.roundedBorder).frame(width: 120) } }
+                }
+            }
+            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Insert") { insert(markdown) }.buttonStyle(.borderedProminent) }
+        }.padding(20)
+    }
+    private func binding(_ row: Int, _ column: Int) -> Binding<String> { Binding(get: { cells["\(row):\(column)"] ?? "" }, set: { cells["\(row):\(column)"] = $0 }) }
+    private var markdown: String {
+        let lines = (0...rows).map { row in "| " + (0..<columns).map { (cells["\(row):\($0)"] ?? "").replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |" }
+        let separator = "| " + Array(repeating: "---", count: columns).joined(separator: " | ") + " |"
+        return ([lines[0], separator] + Array(lines.dropFirst())).joined(separator: "\n")
+    }
+}
+
+private struct DynamicContentBuilder: View {
+    @Environment(\.dismiss) private var dismiss
+    var fields: [FormFieldDefinition]
+    var insert: (String) -> Void
+    @State private var kind: DynamicContentKind = .formula
+    @State private var expression = ""
+    @State private var message = "Value is not valid."
+    @State private var variable = "item"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Insert Dynamic Content").font(.title3.weight(.semibold))
+            Picker("Type", selection: $kind) { ForEach(DynamicContentKind.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+            if !fields.isEmpty {
+                HStack {
+                    Text("Fields").foregroundStyle(.secondary)
+                    ForEach(fields.prefix(6)) { field in Button(field.id) { expression += expression.isEmpty ? field.id : " \(field.id)" } }
+                }
+            }
+            TextField(kind == .repeatSection ? "Count or list expression" : "Expression", text: $expression)
+                .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
+            if kind == .validation { TextField("Validation message", text: $message).textFieldStyle(.roundedBorder) }
+            if kind == .repeatSection { TextField("Item variable", text: $variable).textFieldStyle(.roundedBorder) }
+            GroupBox("Generated template") { Text(generated).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(6) }
+            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Insert") { insert(generated) }.buttonStyle(.borderedProminent).disabled(expression.trimmingCharacters(in: .whitespaces).isEmpty) }
+        }.padding(20).frame(width: 540)
+    }
+
+    private var generated: String {
+        switch kind {
+        case .formula: "{{formula:\(expression)}}"
+        case .condition: "{{if:\(expression)}}Text{{else}}Other{{endif}}"
+        case .validation: "{{validate:\(expression)|\(message)}}"
+        case .repeatSection: "{{repeat:\(expression) as \(variable)}}{{formula:\(variable)}}{{endrepeat}}"
+        }
     }
 }
 

@@ -250,6 +250,9 @@ private struct SnippetRenderedPreview: View {
             if !rendered.warnings.isEmpty {
                 IssueList(title: "Warnings", values: rendered.warnings)
             }
+            if !rendered.validationErrors.isEmpty {
+                IssueList(title: "Validation", values: rendered.validationErrors)
+            }
 
             GroupBox("Tokens") {
                 ScrollView {
@@ -290,6 +293,8 @@ private struct SnippetRenderedPreview: View {
             return "Action Review"
         case .requiresFormValues:
             return "Fields Required"
+        case .validationFailed:
+            return "Validation Failed"
         }
     }
 
@@ -299,7 +304,7 @@ private struct SnippetRenderedPreview: View {
             return .green
         case .triggerMismatch, .requiresFormValues:
             return .orange
-        case .trustDenied, .appScopeDenied, .actionDenied:
+        case .trustDenied, .appScopeDenied, .actionDenied, .validationFailed:
             return .red
         }
     }
@@ -341,6 +346,16 @@ private struct SnippetRenderedPreview: View {
             return "random(\(choices.joined(separator: "|")))"
         case let .counter(name):
             return "counter(\(name))"
+        case let .image(id):
+            return "image(\(id.uuidString))"
+        case let .formula(expression):
+            return "formula(\(expression))"
+        case let .conditional(expression, _, _):
+            return "if(\(expression))"
+        case let .repeatSection(expression, variable, _):
+            return "repeat(\(expression) as \(variable))"
+        case let .validation(expression, _):
+            return "validate(\(expression))"
         }
     }
 }

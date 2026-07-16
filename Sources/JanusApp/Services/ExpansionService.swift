@@ -540,6 +540,16 @@ final class ExpansionService: ObservableObject {
             onPendingFormRequestChanged?()
             return
         }
+        if !rendered.validationErrors.isEmpty {
+            buffer = ""
+            isExpanding = false
+            lastExpansionStatus = rendered.validationErrors.joined(separator: " ")
+            onUsageEvent?(SnippetUsageEvent(snippetID: match.snippet.id, kind: .failed, focusedApplication: focusedApplication))
+            emit(kind: .actionDenied, severity: .warning, message: lastExpansionStatus,
+                 snippetID: match.snippet.id, snippetTitle: match.snippet.title,
+                 trigger: match.matchedText, focusedApplication: focusedApplication)
+            return
+        }
 
         paste(
             rendered,
@@ -806,13 +816,33 @@ final class ExpansionService: ObservableObject {
         if let markdown = rendered.markdown {
             item.setString(markdown, forType: .markdown)
         }
-        if let html = rendered.html {
+        let enrichedHTML = richHTML(for: rendered) ?? rendered.html
+        if let html = enrichedHTML {
             item.setString(html, forType: .html)
         }
-        if let rtfData = rendered.rtfData ?? rendered.html.flatMap(rtfData(fromHTML:)) {
+        if let rtfData = rendered.rtfData ?? enrichedHTML.flatMap(rtfData(fromHTML:)) {
             item.setData(rtfData, forType: .rtf)
         }
+        if rendered.contentSegments.count == 1, case .image(let asset) = rendered.contentSegments[0], let data = SnippetAssetStore.data(for: asset) {
+            item.setData(data, forType: NSPasteboard.PasteboardType(asset.mediaType))
+        }
         pasteboard.writeObjects([item])
+    }
+
+    private func richHTML(for rendered: RenderedInsertion) -> String? {
+        guard rendered.contentSegments.contains(where: { if case .image = $0 { true } else { false } }) else { return nil }
+        let body = rendered.contentSegments.compactMap { segment -> String? in
+            switch segment {
+            case .text(let value):
+                return value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                    .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: "<br>")
+            case .image(let asset):
+                guard let data = SnippetAssetStore.data(for: asset) else { return nil }
+                let alt = asset.accessibilityDescription.replacingOccurrences(of: "\"", with: "&quot;")
+                return "<img src=\"data:\(asset.mediaType);base64,\(data.base64EncodedString())\" alt=\"\(alt)\">"
+            }
+        }.joined()
+        return "<!doctype html><html><body>\(body)</body></html>"
     }
 
     private func rtfData(fromHTML html: String) -> Data? {
@@ -1188,13 +1218,22 @@ private struct PasteboardSnapshot {
     }
 }
 
-private extension FocusedApplication {
+extension FocusedApplication {
     static func current() -> FocusedApplication? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let applicationElement = AXUIElementCreateApplication(app.processIdentifier)
+        var focusedWindow: CFTypeRef?
+        var titleValue: CFTypeRef?
+        var windowTitle: String?
+        if AXUIElementCopyAttributeValue(applicationElement, kAXFocusedWindowAttribute as CFString, &focusedWindow) == .success,
+           let focusedWindow,
+           AXUIElementCopyAttributeValue(focusedWindow as! AXUIElement, kAXTitleAttribute as CFString, &titleValue) == .success {
+            windowTitle = titleValue as? String
+        }
         return FocusedApplication(
             bundleIdentifier: app.bundleIdentifier,
             processName: app.localizedName ?? app.executableURL?.lastPathComponent ?? "Unknown",
-            windowTitle: nil
+            windowTitle: windowTitle
         )
     }
 }

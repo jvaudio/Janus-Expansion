@@ -35,6 +35,14 @@ The roadmap is now mostly implemented at a foundation and first-product-slice le
 - P1 dynamic snippets is broadly implemented: typed template tokens, fill-in forms, built-in context tokens, nested snippet rendering, recursion denial, and rich paste payloads exist.
 - P2 safe automation has the trust boundary implemented: capabilities, persisted per-snippet grants, action policies, review summaries, redacted logs, sandboxed JavaScript runtime execution, shell and AppleScript runtime execution, app-side key macro emission, deterministic selection transforms, and key macro semantics exist.
 - P3 library intelligence and collaboration has first-pass implementations: local usage metrics, Library Health, deterministic suggestions, GitHub sync preview/timeline/trust review, library channels, snippet review records, and optional AI draft review flows exist. Several collaboration and sync workflows still need deeper productization.
+- P4 contextual, visual, and no-code snippets are implemented: invocation-bound Quick Insert recommendations, content-addressed image assets with Git sync, Markdown tables, and a deterministic formula/condition/repeat/validation language now extend the existing renderer without granting action capabilities.
+
+## P4 Delivered Product Slices
+
+- Quick Insert ranks trusted non-action snippets from query, app scope, clipboard or explicitly captured selection, recent use, and app-specific usage. Every recommendation includes an explainable reason; context is never persisted.
+- Rich snippets can reference locally copied PNG, JPEG, GIF, HEIC, and TIFF assets using `{{image:<asset-id>}}`. Assets are validated, deduplicated by SHA-256, protected on disk, previewed in the editor, and copied through Git sync's `assets/` directory.
+- GitHub-flavored Markdown tables render as HTML tables while retaining readable plain-text and Markdown fallback.
+- Templates support `formula`, `if`/`else`, `repeat`, and `validate` directives through a bounded deterministic evaluator. Failed validations block insertion and appear live in fill-in forms and the test harness.
 
 The remaining work below should be treated as the canonical pickup list. The older phase sections remain as product context and acceptance criteria.
 

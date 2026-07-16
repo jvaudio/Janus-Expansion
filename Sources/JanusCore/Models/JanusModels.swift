@@ -43,7 +43,7 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var actionPermissionGrants: [ActionPermissionGrant]
 
     public init(
-        schemaVersion: Int = 1,
+        schemaVersion: Int = 3,
         settings: JanusSettings = .default,
         folders: [SnippetFolder] = SnippetFolder.defaults,
         tags: [SnippetTag] = SnippetTag.defaults,
@@ -116,6 +116,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var uiFontSize: Double
     public var usageTrackingEnabled: Bool
     public var snippetSuggestionsEnabled: Bool
+    public var contextualRecommendationsEnabled: Bool
+    public var clipboardRecommendationsEnabled: Bool
     public var dismissedSuggestionIDs: [String]
     public var aiAssistance: AIAssistanceSettings
     public var builtInDateFormat: String
@@ -138,6 +140,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         uiFontSize: Double = UIFontSizeValidator.defaultSize,
         usageTrackingEnabled: Bool = true,
         snippetSuggestionsEnabled: Bool = true,
+        contextualRecommendationsEnabled: Bool = true,
+        clipboardRecommendationsEnabled: Bool = true,
         dismissedSuggestionIDs: [String] = [],
         aiAssistance: AIAssistanceSettings = .disabled,
         builtInDateFormat: String = BuiltInSnippetCatalog.defaultDateFormat,
@@ -159,6 +163,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.uiFontSize = UIFontSizeValidator.clamped(uiFontSize)
         self.usageTrackingEnabled = usageTrackingEnabled
         self.snippetSuggestionsEnabled = snippetSuggestionsEnabled
+        self.contextualRecommendationsEnabled = contextualRecommendationsEnabled
+        self.clipboardRecommendationsEnabled = clipboardRecommendationsEnabled
         self.dismissedSuggestionIDs = dismissedSuggestionIDs
         self.aiAssistance = aiAssistance
         self.builtInDateFormat = builtInDateFormat
@@ -184,6 +190,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case uiFontSize
         case usageTrackingEnabled
         case snippetSuggestionsEnabled
+        case contextualRecommendationsEnabled
+        case clipboardRecommendationsEnabled
         case dismissedSuggestionIDs
         case aiAssistance
         case builtInDateFormat
@@ -212,6 +220,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         )
         self.usageTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .usageTrackingEnabled) ?? true
         self.snippetSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .snippetSuggestionsEnabled) ?? true
+        self.contextualRecommendationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .contextualRecommendationsEnabled) ?? true
+        self.clipboardRecommendationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardRecommendationsEnabled) ?? true
         self.dismissedSuggestionIDs = try container.decodeIfPresent([String].self, forKey: .dismissedSuggestionIDs) ?? []
         self.aiAssistance = try container.decodeIfPresent(AIAssistanceSettings.self, forKey: .aiAssistance) ?? .disabled
         self.builtInDateFormat = try container.decodeIfPresent(String.self, forKey: .builtInDateFormat) ?? BuiltInSnippetCatalog.defaultDateFormat
@@ -282,6 +292,7 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
     public var action: ActionDefinition?
     public var updatedAt: Date
     public var builtInKind: BuiltInSnippetKind?
+    public var assets: [SnippetAsset]
 
     public init(
         id: UUID = UUID(),
@@ -297,7 +308,8 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         trust: TrustState = .trusted,
         action: ActionDefinition? = nil,
         updatedAt: Date = Date(),
-        builtInKind: BuiltInSnippetKind? = nil
+        builtInKind: BuiltInSnippetKind? = nil,
+        assets: [SnippetAsset] = []
     ) {
         self.id = id
         self.title = title
@@ -313,6 +325,55 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         self.action = action
         self.updatedAt = updatedAt
         self.builtInKind = builtInKind
+        self.assets = assets
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, folderID, tagIDs, triggers, appScopes, channelID, markdown
+        case insertionMode, packageProvenance, trust, action, updatedAt, builtInKind, assets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
+        tagIDs = try container.decodeIfPresent([UUID].self, forKey: .tagIDs) ?? []
+        triggers = try container.decodeIfPresent([SnippetTrigger].self, forKey: .triggers) ?? []
+        appScopes = try container.decodeIfPresent([AppScopeRule].self, forKey: .appScopes) ?? []
+        channelID = try container.decodeIfPresent(UUID.self, forKey: .channelID)
+        markdown = try container.decodeIfPresent(String.self, forKey: .markdown) ?? ""
+        insertionMode = try container.decodeIfPresent(InsertionMode.self, forKey: .insertionMode) ?? .plainText
+        packageProvenance = try container.decodeIfPresent(PackageProvenance.self, forKey: .packageProvenance)
+        trust = try container.decodeIfPresent(TrustState.self, forKey: .trust) ?? .trusted
+        action = try container.decodeIfPresent(ActionDefinition.self, forKey: .action)
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        builtInKind = try container.decodeIfPresent(BuiltInSnippetKind.self, forKey: .builtInKind)
+        assets = try container.decodeIfPresent([SnippetAsset].self, forKey: .assets) ?? []
+    }
+}
+
+public struct SnippetAsset: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var contentHash: String
+    public var mediaType: String
+    public var originalFilename: String
+    public var byteSize: Int
+    public var pixelWidth: Int?
+    public var pixelHeight: Int?
+    public var accessibilityDescription: String
+
+    public init(id: UUID = UUID(), contentHash: String, mediaType: String, originalFilename: String,
+                byteSize: Int, pixelWidth: Int? = nil, pixelHeight: Int? = nil,
+                accessibilityDescription: String) {
+        self.id = id
+        self.contentHash = contentHash
+        self.mediaType = mediaType
+        self.originalFilename = originalFilename
+        self.byteSize = byteSize
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.accessibilityDescription = accessibilityDescription
     }
 }
 

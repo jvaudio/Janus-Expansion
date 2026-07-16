@@ -14,6 +14,8 @@ public enum SnippetDocumentCodec {
         var trust: TrustState
         var action: ActionDefinition?
         var updatedAt: Date
+        var builtInKind: BuiltInSnippetKind?
+        var assets: [SnippetAsset]?
     }
 
     private static let encoder: JSONEncoder = {
@@ -42,7 +44,9 @@ public enum SnippetDocumentCodec {
             packageProvenance: snippet.packageProvenance,
             trust: snippet.trust,
             action: snippet.action,
-            updatedAt: snippet.updatedAt
+            updatedAt: snippet.updatedAt,
+            builtInKind: snippet.builtInKind,
+            assets: snippet.assets
         )
         let metadataData = try encoder.encode(metadata)
         let frontmatter = String(decoding: metadataData, as: UTF8.self)
@@ -75,7 +79,9 @@ public enum SnippetDocumentCodec {
             packageProvenance: metadata.packageProvenance,
             trust: metadata.trust,
             action: metadata.action,
-            updatedAt: metadata.updatedAt
+            updatedAt: metadata.updatedAt,
+            builtInKind: metadata.builtInKind,
+            assets: metadata.assets ?? []
         )
     }
 }

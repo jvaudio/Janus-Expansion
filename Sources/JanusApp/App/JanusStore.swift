@@ -49,6 +49,7 @@ final class JanusStore: ObservableObject {
     @Published var isSelectionTransformPresented = false
     @Published var isAIDraftingPresented = false
     @Published var quickInsertSearch = ""
+    @Published var quickInsertContext = RecommendationContext()
     @Published var selectionTransformSourceText = ""
     @Published var selectionTransformStatus = "No selection captured"
     @Published var aiDraftPrompt = ""
@@ -56,6 +57,7 @@ final class JanusStore: ObservableObject {
     @Published var aiDraftKind: AIDraftKind = .snippetDraft
     @Published var aiDraftStatus = "AI assistance is off"
     @Published var aiDraftSourceSnippetID: UUID?
+    @Published var assetStatus = ""
 
     let expansionService = ExpansionService()
     private var persistenceEnabled = false
@@ -69,6 +71,7 @@ final class JanusStore: ObservableObject {
 
     init(library: JanusLibrary? = nil) {
         var initialLibrary = LibraryChannelService.normalizedLibrary(library ?? LibraryPersistence.load() ?? SampleLibrary.make())
+        initialLibrary.manifest.schemaVersion = max(initialLibrary.manifest.schemaVersion, 3)
         BuiltInSnippetCatalog.installIfNeeded(in: &initialLibrary)
         self.library = initialLibrary
         normalizeTriggers()
@@ -294,6 +297,21 @@ final class JanusStore: ObservableObject {
 
     var quickInsertResults: [Snippet] {
         SnippetSearchService.search(library: library, query: quickInsertSearch)
+    }
+
+    var quickInsertRecommendations: [SnippetRecommendation] {
+        var context = quickInsertContext
+        context.query = quickInsertSearch
+        return SnippetRecommendationService.recommendations(library: library, context: context)
+    }
+
+    func quickInsertSnippet(for recommendation: SnippetRecommendation) -> Snippet? {
+        library.snippets.first { $0.id == recommendation.snippetID }
+    }
+
+    var quickInsertRecent: [Snippet] {
+        library.usageMetrics.sorted { ($0.lastUsedAt ?? .distantPast) > ($1.lastUsedAt ?? .distantPast) }
+            .prefix(8).compactMap { metric in library.snippets.first { $0.id == metric.snippetID } }
     }
 
     var conflictReport: ConflictReport {
@@ -589,6 +607,34 @@ final class JanusStore: ObservableObject {
 
         update(&library.snippets[index])
         library.snippets[index].updatedAt = Date()
+    }
+
+    func chooseImageForSelectedSnippet(completion: @escaping (SnippetAsset) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .heic, .tiff]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let imported = try SnippetAssetStore.importImage(from: url, accessibilityDescription: url.deletingPathExtension().lastPathComponent)
+            let asset = selectedSnippet?.assets.first(where: { $0.contentHash == imported.contentHash }) ?? imported
+            updateSelectedSnippet { snippet in if !snippet.assets.contains(where: { $0.id == asset.id }) { snippet.assets.append(asset) } }
+            assetStatus = "Imported \(asset.originalFilename)"
+            completion(asset)
+        } catch { assetStatus = error.localizedDescription }
+    }
+
+    func updateAssetDescription(_ assetID: UUID, description: String) {
+        updateSelectedSnippet { snippet in
+            guard let index = snippet.assets.firstIndex(where: { $0.id == assetID }) else { return }
+            snippet.assets[index].accessibilityDescription = description
+        }
+    }
+
+    func removeAsset(_ assetID: UUID) {
+        updateSelectedSnippet { snippet in
+            snippet.assets.removeAll { $0.id == assetID }
+            snippet.markdown = snippet.markdown.replacingOccurrences(of: "{{image:\(assetID.uuidString)}}", with: "")
+        }
     }
 
     func updateBuiltInDateFormat(_ format: String) {
@@ -1080,7 +1126,20 @@ final class JanusStore: ObservableObject {
 
     func showQuickInsert() {
         quickInsertSearch = ""
+        let settings = library.manifest.settings
+        quickInsertContext = RecommendationContext(
+            focusedApplication: FocusedApplication.current(),
+            clipboardText: settings.clipboardRecommendationsEnabled ? NSPasteboard.general.string(forType: .string) : nil
+        )
         isQuickInsertPresented = true
+    }
+
+    func useSelectionForQuickInsert() {
+        expansionService.captureSelectedText { [weak self] text, application, _ in
+            guard let self else { return }
+            self.quickInsertContext.selectedText = text
+            self.quickInsertContext.focusedApplication = application ?? self.quickInsertContext.focusedApplication
+        }
     }
 
     func showSnippetTestHarness() {

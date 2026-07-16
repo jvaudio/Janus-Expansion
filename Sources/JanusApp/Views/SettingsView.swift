@@ -315,6 +315,27 @@ struct SettingsView: View {
                 )
             }
 
+            SettingsSection(title: "Quick Insert") {
+                GeneralToggleCard(
+                    title: "Contextual recommendations",
+                    description: "Rank trusted snippets using the active app, explicit search, recent use, and invocation-only context.",
+                    systemImage: nil,
+                    isOn: Binding(
+                        get: { store.library.manifest.settings.contextualRecommendationsEnabled },
+                        set: { store.library.manifest.settings.contextualRecommendationsEnabled = $0 }
+                    ), showsIcon: false, compact: true
+                )
+                GeneralToggleCard(
+                    title: "Use clipboard context",
+                    description: "Read the current clipboard only when Quick Insert opens. Clipboard content is never saved.",
+                    systemImage: nil,
+                    isOn: Binding(
+                        get: { store.library.manifest.settings.clipboardRecommendationsEnabled },
+                        set: { store.library.manifest.settings.clipboardRecommendationsEnabled = $0 }
+                    ), showsIcon: false, compact: true
+                )
+            }
+
             BuiltInSnippetsSettingsView()
         }
     }

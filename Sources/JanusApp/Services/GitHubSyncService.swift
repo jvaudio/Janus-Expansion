@@ -159,6 +159,7 @@ enum GitHubSyncService {
             command: "git ls-remote --heads origin \(branch)"
         ))
         let pulled = try await pullRemoteIfAvailable(at: repositoryURL, branch: branch)
+        try importRemoteAssets(from: repositoryURL)
         append(GitHubSyncTimelineEvent(
             phase: .remoteFetched,
             status: pulled ? .succeeded : .skipped,
@@ -196,6 +197,7 @@ enum GitHubSyncService {
             message: "Writing syncable library."
         ))
         try LibraryPersistence.write(syncableCopy(of: mergedLibrary), to: syncFileURL)
+        try exportAssets(for: mergedLibrary, to: repositoryURL)
         try writeReadmeIfNeeded(at: repositoryURL)
         append(GitHubSyncTimelineEvent(
             phase: .libraryWritten,
@@ -203,7 +205,7 @@ enum GitHubSyncService {
             message: "Wrote library.json and README.md."
         ))
 
-        try await runGit(["add", "README.md", "library.json"], in: repositoryURL)
+        try await runGit(["add", "-A", "README.md", "library.json", "assets"], in: repositoryURL)
         let status = try await runGit(["status", "--porcelain"], in: repositoryURL)
         if !status.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             append(GitHubSyncTimelineEvent(
@@ -334,6 +336,33 @@ enum GitHubSyncService {
         This private repository stores the Janus snippet library for Git-backed sync.
         Do not store GitHub tokens or other secrets in this repository.
         """.write(to: readmeURL, atomically: true, encoding: .utf8)
+    }
+
+    private static func importRemoteAssets(from repositoryURL: URL) throws {
+        let remote = repositoryURL.appendingPathComponent("assets", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: remote.path) else { return }
+        try FileManager.default.createDirectory(at: SnippetAssetStore.directoryURL, withIntermediateDirectories: true)
+        for source in try FileManager.default.contentsOfDirectory(at: remote, includingPropertiesForKeys: nil) {
+            let destination = SnippetAssetStore.directoryURL.appendingPathComponent(source.lastPathComponent)
+            if !FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.copyItem(at: source, to: destination) }
+        }
+    }
+
+    private static func exportAssets(for library: JanusLibrary, to repositoryURL: URL) throws {
+        let directory = repositoryURL.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let assets = library.snippets.flatMap(\.assets) + library.manifest.packageRollbackSnapshots.flatMap { $0.snippets.flatMap(\.assets) }
+        let hashes = Set(assets.map(\.contentHash))
+        for asset in assets {
+            guard let data = SnippetAssetStore.data(for: asset) else { continue }
+            let ext = URL(fileURLWithPath: asset.originalFilename).pathExtension.lowercased()
+            let destination = directory.appendingPathComponent("\(asset.contentHash).\(ext.isEmpty ? "img" : ext)")
+            if !FileManager.default.fileExists(atPath: destination.path) { try data.write(to: destination, options: .atomic) }
+        }
+        for existing in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        where !hashes.contains(existing.deletingPathExtension().lastPathComponent) {
+            try FileManager.default.removeItem(at: existing)
+        }
     }
 
     @discardableResult

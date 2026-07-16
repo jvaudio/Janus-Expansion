@@ -55,6 +55,8 @@ public struct RenderedInsertion: Codable, Equatable, Sendable {
     public var rtfData: Data?
     public var warnings: [String]
     public var requiredFormIDs: [String]
+    public var contentSegments: [RenderedContentSegment]
+    public var validationErrors: [String]
 
     public init(
         text: String,
@@ -63,7 +65,9 @@ public struct RenderedInsertion: Codable, Equatable, Sendable {
         html: String? = nil,
         rtfData: Data? = nil,
         warnings: [String] = [],
-        requiredFormIDs: [String] = []
+        requiredFormIDs: [String] = [],
+        contentSegments: [RenderedContentSegment] = [],
+        validationErrors: [String] = []
     ) {
         self.text = text
         self.cursorOffset = cursorOffset
@@ -72,11 +76,18 @@ public struct RenderedInsertion: Codable, Equatable, Sendable {
         self.rtfData = rtfData
         self.warnings = warnings
         self.requiredFormIDs = requiredFormIDs
+        self.contentSegments = contentSegments
+        self.validationErrors = validationErrors
     }
 
     public var normalizedInsertion: NormalizedInsertion {
         NormalizedInsertion(text: text, cursorOffset: cursorOffset)
     }
+}
+
+public enum RenderedContentSegment: Codable, Equatable, Sendable {
+    case text(String)
+    case image(SnippetAsset)
 }
 
 public enum ExpansionRenderer {
@@ -123,7 +134,7 @@ public enum ExpansionRenderer {
         }
 
         let parsed = TemplateParser.parse(snippet.markdown)
-        var rendered = TemplateRenderer.render(tokens: parsed.tokens, context: context) { reference in
+        var rendered = TemplateRenderer.render(tokens: parsed.tokens, context: context, assets: snippet.assets) { reference in
             guard let library else {
                 return RenderedInsertion(
                     text: "",
@@ -236,6 +247,10 @@ public enum ExpansionRenderer {
                 return [reference]
             case let .optionalSection(section):
                 return nestedReferences(in: section.tokens)
+            case let .conditional(_, thenTokens, elseTokens):
+                return nestedReferences(in: thenTokens) + nestedReferences(in: elseTokens)
+            case let .repeatSection(_, _, tokens):
+                return nestedReferences(in: tokens)
             default:
                 return []
             }
@@ -261,16 +276,34 @@ public enum MarkdownHTMLRenderer {
             }
         }
 
-        for line in blocks {
+        var lineIndex = 0
+        while lineIndex < blocks.count {
+            let line = blocks[lineIndex]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty else {
                 flushLists()
+                lineIndex += 1
+                continue
+            }
+
+            if lineIndex + 1 < blocks.count, isTableSeparator(blocks[lineIndex + 1]), trimmed.contains("|") {
+                flushLists()
+                let headers = tableCells(trimmed)
+                var rows: [[String]] = []
+                lineIndex += 2
+                while lineIndex < blocks.count, blocks[lineIndex].contains("|"), !blocks[lineIndex].trimmingCharacters(in: .whitespaces).isEmpty {
+                    rows.append(tableCells(blocks[lineIndex])); lineIndex += 1
+                }
+                let head = headers.map { "<th>\(inlineHTML($0))</th>" }.joined()
+                let body = rows.map { row in "<tr>" + headers.indices.map { index in "<td>\(inlineHTML(index < row.count ? row[index] : ""))</td>" }.joined() + "</tr>" }.joined()
+                html.append("<table><thead><tr>\(head)</tr></thead><tbody>\(body)</tbody></table>")
                 continue
             }
 
             if let heading = headingLevelAndText(trimmed) {
                 flushLists()
                 html.append("<h\(heading.level)>\(inlineHTML(heading.text))</h\(heading.level)>")
+                lineIndex += 1
                 continue
             }
 
@@ -279,27 +312,44 @@ public enum MarkdownHTMLRenderer {
                 let checked = trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ")
                 let body = String(trimmed.dropFirst(6))
                 unorderedItems.append("<li>\(checked ? "[x] " : "[ ] ")\(inlineHTML(body))</li>")
+                lineIndex += 1
                 continue
             }
 
             if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
                 orderedItems.removeAll()
                 unorderedItems.append("<li>\(inlineHTML(String(trimmed.dropFirst(2))))</li>")
+                lineIndex += 1
                 continue
             }
 
             if let ordered = orderedListText(trimmed) {
                 unorderedItems.removeAll()
                 orderedItems.append("<li>\(inlineHTML(ordered))</li>")
+                lineIndex += 1
                 continue
             }
 
             flushLists()
             html.append("<p>\(inlineHTML(trimmed))</p>")
+            lineIndex += 1
         }
 
         flushLists()
         return "<!doctype html><html><body>\(html.joined())</body></html>"
+    }
+
+    private static func tableCells(_ line: String) -> [String] {
+        line.trimmingCharacters(in: CharacterSet(charactersIn: "| ")).split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func isTableSeparator(_ line: String) -> Bool {
+        let cells = tableCells(line)
+        return !cells.isEmpty && cells.allSatisfy { cell in
+            let value = cell.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+            return value.count >= 3 && value.allSatisfy { $0 == "-" }
+        }
     }
 
     private static func headingLevelAndText(_ line: String) -> (level: Int, text: String)? {

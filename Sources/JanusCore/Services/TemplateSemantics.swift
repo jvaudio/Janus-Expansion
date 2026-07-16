@@ -12,6 +12,11 @@ public indirect enum SnippetToken: Codable, Equatable, Sendable {
     case nestedSnippet(NestedSnippetReference)
     case randomChoice([String])
     case counter(String)
+    case image(UUID)
+    case formula(String)
+    case conditional(expression: String, thenTokens: [SnippetToken], elseTokens: [SnippetToken])
+    case repeatSection(expression: String, variable: String, tokens: [SnippetToken])
+    case validation(expression: String, message: String)
 }
 
 public enum FormFieldKind: String, Codable, CaseIterable, Sendable {
@@ -110,6 +115,9 @@ public struct TemplateParseResult: Codable, Equatable, Sendable {
 
 public enum TemplateParser {
     public static func parse(_ markdown: String) -> TemplateParseResult {
+        if markdown.contains("{{if:") || markdown.contains("{{repeat:") {
+            return parseBlocks(markdown)
+        }
         var tokens: [SnippetToken] = []
         var issues: [TemplateValidationIssue] = []
         var index = markdown.startIndex
@@ -143,6 +151,56 @@ public enum TemplateParser {
         return TemplateParseResult(tokens: tokens, issues: issues)
     }
 
+    private static func parseBlocks(_ markdown: String) -> TemplateParseResult {
+        var issues: [TemplateValidationIssue] = []
+        func sequence(_ source: Substring, terminators: Set<String>) -> (tokens: [SnippetToken], remainder: Substring, terminator: String?) {
+            var tokens: [SnippetToken] = []
+            var rest = source
+            while !rest.isEmpty {
+                guard let start = rest.range(of: "{{"), let end = rest[start.upperBound...].range(of: "}}") else {
+                    appendText(String(rest), to: &tokens); return (tokens, "", nil)
+                }
+                appendText(String(rest[..<start.lowerBound]), to: &tokens)
+                let directive = String(rest[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let after = rest[end.upperBound...]
+                if terminators.contains(directive) { return (tokens, after, directive) }
+                if directive.hasPrefix("if:") {
+                    let expression = String(directive.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    let thenPart = sequence(after, terminators: ["else", "endif"])
+                    var elseTokens: [SnippetToken] = []
+                    var finalRemainder = thenPart.remainder
+                    if thenPart.terminator == "else" {
+                        let elsePart = sequence(thenPart.remainder, terminators: ["endif"])
+                        elseTokens = elsePart.tokens; finalRemainder = elsePart.remainder
+                        if elsePart.terminator == nil { issues.append(.init(message: "Unclosed if block.")) }
+                    } else if thenPart.terminator == nil { issues.append(.init(message: "Unclosed if block.")) }
+                    tokens.append(.conditional(expression: expression, thenTokens: thenPart.tokens, elseTokens: elseTokens))
+                    rest = finalRemainder; continue
+                }
+                if directive.hasPrefix("repeat:") {
+                    let body = String(directive.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+                    let parts = body.components(separatedBy: " as ")
+                    let expression = parts.first?.trimmingCharacters(in: .whitespaces) ?? ""
+                    let variable = parts.count == 2 ? parts[1].trimmingCharacters(in: .whitespaces) : "item"
+                    let repeated = sequence(after, terminators: ["endrepeat"])
+                    if repeated.terminator == nil { issues.append(.init(message: "Unclosed repeat block.")) }
+                    tokens.append(.repeatSection(expression: expression, variable: variable, tokens: repeated.tokens))
+                    rest = repeated.remainder; continue
+                }
+                if ["else", "endif", "endrepeat"].contains(directive) {
+                    issues.append(.init(message: "Unexpected template terminator: \(directive)."))
+                    rest = after; continue
+                }
+                if let token = token(for: directive) { tokens.append(token) }
+                else { appendText(String(rest[start.lowerBound..<end.upperBound]), to: &tokens); issues.append(.init(message: "Unsupported template token: \(directive).")) }
+                rest = after
+            }
+            return (tokens, "", nil)
+        }
+        let result = sequence(markdown[...], terminators: [])
+        return TemplateParseResult(tokens: result.tokens, issues: issues)
+    }
+
     public static func formFields(in markdown: String) -> [FormFieldDefinition] {
         formFields(in: parse(markdown).tokens)
     }
@@ -170,6 +228,10 @@ public enum TemplateParser {
                 for field in formFields(in: section.tokens) {
                     appendUnique(field)
                 }
+            case let .conditional(_, thenTokens, elseTokens):
+                for field in formFields(in: thenTokens) + formFields(in: elseTokens) { appendUnique(field) }
+            case let .repeatSection(_, _, repeatedTokens):
+                for field in formFields(in: repeatedTokens) { appendUnique(field) }
             default:
                 break
             }
@@ -238,6 +300,18 @@ public enum TemplateParser {
             let trigger = String(directive.dropFirst("snippet:".count))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return trigger.isEmpty ? nil : .nestedSnippet(NestedSnippetReference(trigger: trigger))
+        }
+        if directive.hasPrefix("image:"), let id = UUID(uuidString: String(directive.dropFirst(6)).trimmingCharacters(in: .whitespaces)) {
+            return .image(id)
+        }
+        if directive.hasPrefix("formula:") {
+            let expression = String(directive.dropFirst(8)).trimmingCharacters(in: .whitespaces)
+            return expression.isEmpty ? nil : .formula(expression)
+        }
+        if directive.hasPrefix("validate:") {
+            let parts = String(directive.dropFirst(9)).split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return nil }
+            return .validation(expression: parts[0].trimmingCharacters(in: .whitespaces), message: parts[1].trimmingCharacters(in: .whitespaces))
         }
 
         return nil
@@ -356,12 +430,27 @@ public enum TemplateRenderer {
     public static func render(
         tokens: [SnippetToken],
         context: ExpansionContext = .preview,
+        assets: [SnippetAsset] = [],
         nestedSnippetRenderer: ((NestedSnippetReference) -> RenderedInsertion)? = nil
     ) -> RenderedInsertion {
         var text = ""
         var cursorOffset: Int?
         var warnings: [String] = []
         var requiredFormIDs: [String] = []
+        var contentSegments: [RenderedContentSegment] = []
+        var validationErrors: [String] = []
+
+        func append(_ value: String) {
+            text += value
+            if !value.isEmpty { contentSegments.append(.text(value)) }
+        }
+        func merge(_ rendered: RenderedInsertion) {
+            text += rendered.text
+            contentSegments += rendered.contentSegments.isEmpty && !rendered.text.isEmpty ? [.text(rendered.text)] : rendered.contentSegments
+            warnings += rendered.warnings
+            validationErrors += rendered.validationErrors
+            appendRequiredFormIDs(rendered.requiredFormIDs)
+        }
 
         func appendRequiredFormIDs(_ ids: [String]) {
             for id in ids where !requiredFormIDs.contains(id) {
@@ -372,18 +461,18 @@ public enum TemplateRenderer {
         for token in tokens {
             switch token {
             case let .text(value):
-                text += value
+                append(value)
             case .cursor:
                 cursorOffset = text.count
             case let .variable(name):
                 if let value = variableValue(name, context: context) {
-                    text += value
+                    append(value)
                 } else {
                     warnings.append("Variable \(name) is not available.")
                 }
             case let .formField(field):
                 if let value = context.mockedValues[field.id] {
-                    text += value
+                    append(value)
                 } else {
                     if field.isRequired, !requiredFormIDs.contains(field.id) {
                         requiredFormIDs.append(field.id)
@@ -395,11 +484,10 @@ public enum TemplateRenderer {
                     let rendered = render(
                         tokens: section.tokens,
                         context: context,
+                        assets: assets,
                         nestedSnippetRenderer: nestedSnippetRenderer
                     )
-                    text += rendered.text
-                    warnings.append(contentsOf: rendered.warnings)
-                    appendRequiredFormIDs(rendered.requiredFormIDs)
+                    merge(rendered)
                 } else if context.mockedValues[section.id] == "false" {
                     break
                 } else {
@@ -409,17 +497,17 @@ public enum TemplateRenderer {
                     warnings.append("Optional section \(section.label) requires a choice.")
                 }
             case let .date(definition):
-                text += formattedDate(definition, context: context)
+                append(formattedDate(definition, context: context))
             case .clipboard:
                 if let clipboardText = context.clipboardText {
-                    text += clipboardText
+                    append(clipboardText)
                     warnings.append("Clipboard text was read from the expansion context.")
                 } else {
                     warnings.append("Clipboard text is not available in the expansion context.")
                 }
             case .selection:
                 if let selectedText = context.selectedText {
-                    text += selectedText
+                    append(selectedText)
                     warnings.append("Selected text was read from the expansion context.")
                 } else {
                     warnings.append("Selected text is not available in the expansion context.")
@@ -430,24 +518,63 @@ public enum TemplateRenderer {
                     if cursorOffset == nil, let nestedCursorOffset = nested.cursorOffset {
                         cursorOffset = text.count + nestedCursorOffset
                     }
-                    text += nested.text
-                    warnings.append(contentsOf: nested.warnings)
-                    appendRequiredFormIDs(nested.requiredFormIDs)
+                    merge(nested)
                 } else {
                     warnings.append("Nested snippet \(reference.trigger ?? reference.snippetID?.uuidString ?? "reference") requires library rendering support.")
                 }
             case let .randomChoice(choices):
-                text += context.mockedValues["randomChoice"] ?? choices.first ?? ""
+                append(context.mockedValues["randomChoice"] ?? choices.first ?? "")
             case let .counter(name):
-                text += context.mockedValues["counter:\(name)"] ?? context.userVariables["counter:\(name)"] ?? "1"
+                append(context.mockedValues["counter:\(name)"] ?? context.userVariables["counter:\(name)"] ?? "1")
+            case let .image(id):
+                if let asset = assets.first(where: { $0.id == id }) {
+                    contentSegments.append(.image(asset))
+                    text += asset.accessibilityDescription.isEmpty ? "[Image]" : asset.accessibilityDescription
+                } else {
+                    append("[Image]")
+                    warnings.append("Image asset \(id.uuidString) is missing.")
+                }
+            case let .formula(expression):
+                do { append(try TemplateExpressionEvaluator.evaluate(expression, variables: context.mockedValues.merging(context.userVariables) { a, _ in a }).stringValue) }
+                catch { warnings.append(error.localizedDescription) }
+            case let .conditional(expression, thenTokens, elseTokens):
+                do {
+                    let condition = try TemplateExpressionEvaluator.evaluate(expression, variables: context.mockedValues.merging(context.userVariables) { a, _ in a }).boolValue
+                    let rendered = render(tokens: condition ? thenTokens : elseTokens, context: context, assets: assets, nestedSnippetRenderer: nestedSnippetRenderer)
+                    merge(rendered)
+                } catch { warnings.append(error.localizedDescription) }
+            case let .repeatSection(expression, variable, repeatedTokens):
+                do {
+                    let value = try TemplateExpressionEvaluator.evaluate(expression, variables: context.mockedValues.merging(context.userVariables) { a, _ in a })
+                    let values: [TemplateValue]
+                    if case .number(let count) = value { values = (0..<min(max(Int(count), 0), 100)).map { .number(Double($0 + 1)) } }
+                    else if case .list(let list) = value { values = Array(list.prefix(100)) }
+                    else { values = [.string(value.stringValue)] }
+                    for value in values {
+                        var repeatedContext = context; repeatedContext.mockedValues[variable] = value.stringValue
+                        let rendered = render(tokens: repeatedTokens, context: repeatedContext, assets: assets, nestedSnippetRenderer: nestedSnippetRenderer)
+                        merge(rendered)
+                        if text.utf8.count > 1_048_576 { warnings.append("Rendered output exceeded 1 MiB and was truncated."); break }
+                    }
+                } catch { warnings.append(error.localizedDescription) }
+            case let .validation(expression, message):
+                do { if !(try TemplateExpressionEvaluator.evaluate(expression, variables: context.mockedValues.merging(context.userVariables) { a, _ in a }).boolValue) { validationErrors.append(message) } }
+                catch { validationErrors.append(error.localizedDescription) }
             }
         }
 
+        if text.utf8.count > 1_048_576 {
+            text = String(text.prefix(1_048_576))
+            contentSegments = [.text(text)]
+            warnings.append("Rendered output exceeded 1 MiB and was truncated.")
+        }
         return RenderedInsertion(
             text: text,
             cursorOffset: cursorOffset,
             warnings: warnings,
-            requiredFormIDs: requiredFormIDs
+            requiredFormIDs: requiredFormIDs,
+            contentSegments: contentSegments,
+            validationErrors: validationErrors
         )
     }
 

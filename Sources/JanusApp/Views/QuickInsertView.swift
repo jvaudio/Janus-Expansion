@@ -17,35 +17,58 @@ struct QuickInsertView: View {
                 }
             }
 
-            TextField("Search snippets, triggers, tags, folders, packages...", text: $store.quickInsertSearch)
-                .textFieldStyle(.roundedBorder)
-                .focused($searchFocused)
+            HStack {
+                TextField("Search snippets, triggers, tags, folders, packages...", text: $store.quickInsertSearch)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                Button(store.quickInsertContext.selectedText == nil ? "Use Selection" : "Selection Used") {
+                    store.useSelectionForQuickInsert()
+                }
+                .disabled(store.quickInsertContext.selectedText != nil)
+            }
 
-            List(store.quickInsertResults.prefix(30)) { snippet in
-                QuickInsertRow(snippet: snippet) {
+            List {
+                if store.quickInsertSearch.isEmpty, !store.quickInsertRecommendations.isEmpty {
+                    Section("Recommended") {
+                        ForEach(store.quickInsertRecommendations) { recommendation in
+                            if let snippet = store.quickInsertSnippet(for: recommendation) {
+                                QuickInsertRow(snippet: snippet, reason: recommendation.reasons.first) { insert(snippet) }
+                            }
+                        }
+                    }
+                }
+                if store.quickInsertSearch.isEmpty, !store.quickInsertRecent.isEmpty {
+                    Section("Recent") { ForEach(store.quickInsertRecent) { snippet in QuickInsertRow(snippet: snippet) { insert(snippet) } } }
+                }
+                Section(store.quickInsertSearch.isEmpty ? "All Snippets" : "Search Results") {
+                    ForEach(store.quickInsertResults.prefix(30)) { snippet in
+                        QuickInsertRow(snippet: snippet) { insert(snippet) }
+                    }
+                }
+            }
+            .listStyle(.inset)
+        }
+        .padding(18)
+        .frame(width: 680, height: 560)
+        .onboardingAnchor(.quickInsert)
+        .accessibilityLabel("Quick Insert sheet")
+        .onAppear { searchFocused = true }
+    }
+
+    private func insert(_ snippet: Snippet) {
                     guard snippet.trust == .trusted, snippet.insertionMode != .action else {
                         store.selectedSnippetID = snippet.id
                         dismiss()
                         return
                     }
                     store.insertQuickSnippet(snippet)
-                }
-            }
-            .listStyle(.inset)
-        }
-        .padding(18)
-        .frame(width: 620, height: 520)
-        .onboardingAnchor(.quickInsert)
-        .accessibilityLabel("Quick Insert sheet")
-        .onAppear {
-            searchFocused = true
-        }
     }
 }
 
 private struct QuickInsertRow: View {
     @EnvironmentObject private var store: JanusStore
     var snippet: Snippet
+    var reason: String? = nil
     var action: () -> Void
 
     var body: some View {
@@ -63,6 +86,12 @@ private struct QuickInsertRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+
+                if !snippet.assets.isEmpty {
+                    HStack { ForEach(snippet.assets.prefix(3)) { AssetThumbnail(asset: $0) } }
+                }
+
+                if let reason { Label(reason, systemImage: "sparkles").font(.caption2).foregroundStyle(.blue) }
 
                 HStack(spacing: 6) {
                     Label(insertionModeLabel, systemImage: insertionModeIcon)
@@ -208,6 +237,19 @@ private struct QuickInsertRow: View {
 
     private func appScopeColor(_ evaluation: AppScopeEvaluation) -> Color {
         evaluation.isAllowed ? .blue : .orange
+    }
+}
+
+private struct AssetThumbnail: View {
+    var asset: SnippetAsset
+    var body: some View {
+        Group {
+            if let data = SnippetAssetStore.data(for: asset), let image = NSImage(data: data) {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else { Image(systemName: "photo.badge.exclamationmark") }
+        }
+        .frame(width: 44, height: 32).background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
+        .accessibilityLabel(asset.accessibilityDescription)
     }
 }
 

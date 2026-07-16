@@ -7,6 +7,7 @@ public enum SnippetPreviewStatus: String, Codable, Equatable, Sendable {
     case appScopeDenied
     case actionDenied
     case requiresFormValues
+    case validationFailed
 }
 
 public struct SnippetPreviewReport: Codable, Equatable, Sendable {
@@ -124,6 +125,10 @@ public enum SnippetPreviewService {
         if !rendered.requiredFormIDs.isEmpty {
             messages.append("Required form values are missing.")
             return (.requiresFormValues, messages)
+        }
+        if !rendered.validationErrors.isEmpty {
+            messages.append(contentsOf: rendered.validationErrors)
+            return (.validationFailed, messages)
         }
 
         messages.append("Preview is ready for insertion.")

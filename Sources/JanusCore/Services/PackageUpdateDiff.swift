@@ -231,6 +231,16 @@ public struct PackageUpdateDiff: Equatable, Sendable {
                 return ["random:\(choices.joined(separator: "|"))"]
             case let .counter(name):
                 return ["counter:\(name)"]
+            case let .image(id):
+                return ["image:\(id.uuidString)"]
+            case let .formula(expression):
+                return ["formula:\(expression)"]
+            case let .conditional(expression, thenTokens, elseTokens):
+                return ["if:\(expression)"] + dynamicMarkers(in: thenTokens) + dynamicMarkers(in: elseTokens)
+            case let .repeatSection(expression, variable, repeatedTokens):
+                return ["repeat:\(expression):\(variable)"] + dynamicMarkers(in: repeatedTokens)
+            case let .validation(expression, message):
+                return ["validate:\(expression):\(message)"]
             }
         }
     }
