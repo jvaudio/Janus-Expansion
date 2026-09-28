@@ -25,8 +25,12 @@ ENTITLEMENTS_PLIST="$ROOT_DIR/.build/Janus.entitlements"
 APP_ICON_SOURCE="$ROOT_DIR/Resources/Janus.icns"
 APP_ICON_NAME="Janus.icns"
 SPARKLE_FRAMEWORK_SOURCE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+SPARKLE_GENERATE_APPCAST="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/generate_appcast"
+SPARKLE_SIGN_UPDATE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/sign_update"
 SPARKLE_FEED_URL="https://github.com/jvaudio/Janus-Expansion/releases/latest/download/appcast.xml"
 SPARKLE_PUBLIC_KEY="MbLRUFAHl3PBS1R2UmwfQAUw+LA8A1/Gge22yq6jBfk="
+SPARKLE_KEY_ACCOUNT="${JANUS_SPARKLE_KEY_ACCOUNT:-com.janusapp.Janus}"
+RELEASE_DOWNLOAD_PREFIX="https://github.com/jvaudio/Janus-Expansion/releases/download/v$APP_VERSION/"
 
 is_release_mode() {
   [[ "$MODE" == "--release" || "$MODE" == "release" ]]
@@ -163,6 +167,55 @@ sign_embedded_sparkle() {
   sign_sparkle_component "$APP_FRAMEWORKS/Sparkle.framework"
 }
 
+generate_release_appcast() {
+  local dmg_path="$1"
+  local appcast_path="$DIST_DIR/appcast.xml"
+  local appcast_input_dir
+  local dmg_name
+  local -a appcast_args
+
+  if [[ ! -x "$SPARKLE_GENERATE_APPCAST" || ! -x "$SPARKLE_SIGN_UPDATE" ]]; then
+    echo "error: Sparkle release tools were not resolved under $ROOT_DIR/.build/artifacts" >&2
+    exit 8
+  fi
+
+  appcast_input_dir="$(mktemp -d "${TMPDIR:-/tmp}/janus-appcast.XXXXXX")"
+  dmg_name="$(basename "$dmg_path")"
+  trap 'rm -rf "$appcast_input_dir"' RETURN
+  COPYFILE_DISABLE=1 /bin/cp "$dmg_path" "$appcast_input_dir/$dmg_name"
+
+  appcast_args=(
+    --account "$SPARKLE_KEY_ACCOUNT"
+    --download-url-prefix "$RELEASE_DOWNLOAD_PREFIX"
+    --link "https://github.com/jvaudio/Janus-Expansion"
+    --maximum-versions 1
+    --maximum-deltas 0
+    -o "$appcast_path"
+  )
+
+  if [[ -n "${JANUS_RELEASE_NOTES_PATH:-}" ]]; then
+    if [[ ! -f "$JANUS_RELEASE_NOTES_PATH" ]]; then
+      echo "error: release notes file not found: $JANUS_RELEASE_NOTES_PATH" >&2
+      exit 8
+    fi
+    COPYFILE_DISABLE=1 /bin/cp \
+      "$JANUS_RELEASE_NOTES_PATH" \
+      "$appcast_input_dir/${dmg_name%.dmg}.md"
+    appcast_args+=(--embed-release-notes)
+  fi
+
+  "$SPARKLE_GENERATE_APPCAST" "${appcast_args[@]}" "$appcast_input_dir"
+  /usr/bin/xmllint --noout "$appcast_path"
+  /usr/bin/grep -q "<sparkle:version>$APP_BUILD</sparkle:version>" "$appcast_path"
+  /usr/bin/grep -q "<sparkle:shortVersionString>$APP_VERSION</sparkle:shortVersionString>" "$appcast_path"
+  /usr/bin/grep -q 'sparkle:edSignature=' "$appcast_path"
+  /usr/bin/grep -q '<!-- sparkle-signatures:' "$appcast_path"
+  "$SPARKLE_SIGN_UPDATE" --account "$SPARKLE_KEY_ACCOUNT" --verify "$appcast_path"
+  /usr/bin/shasum -a 256 "$appcast_path"
+  trap - RETURN
+  rm -rf "$appcast_input_dir"
+}
+
 package_release() {
   local dmg_path="$DIST_DIR/$APP_NAME-$APP_VERSION-$RELEASE_ARCH.dmg"
   rm -f "$dmg_path"
@@ -185,6 +238,8 @@ package_release() {
     --wait
   /usr/bin/xcrun stapler staple "$dmg_path"
   /usr/bin/xcrun stapler validate "$dmg_path"
+  /usr/bin/hdiutil verify "$dmg_path"
+  /usr/bin/codesign --verify --strict --verbose=2 "$dmg_path"
   /usr/sbin/spctl \
     --assess \
     --type open \
@@ -192,7 +247,9 @@ package_release() {
     --verbose \
     "$dmg_path"
   /usr/bin/shasum -a 256 "$dmg_path"
+  generate_release_appcast "$dmg_path"
   echo "Signed and notarized release disk image verified at $dmg_path"
+  echo "Signed Sparkle update feed verified at $DIST_DIR/appcast.xml"
 }
 
 if [[ "$MODE" == "--init-signing" || "$MODE" == "init-signing" ]]; then
