@@ -9,6 +9,7 @@ final class JanusStore: ObservableObject {
         didSet {
             guard persistenceEnabled else { return }
             scheduleLibrarySave()
+            spotlightIndexer.update(with: library)
             if isApplyingSyncedLibrary || isRecordingUsageMetric {
                 return
             }
@@ -60,6 +61,7 @@ final class JanusStore: ObservableObject {
     @Published var assetStatus = ""
 
     let expansionService = ExpansionService()
+    private let spotlightIndexer = SnippetSpotlightIndexer()
     private var persistenceEnabled = false
     private var isApplyingSyncedLibrary = false
     private var isRecordingUsageMetric = false
@@ -80,6 +82,7 @@ final class JanusStore: ObservableObject {
         normalizeTriggers()
         persistenceEnabled = true
         flushLibraryPersistence()
+        spotlightIndexer.update(with: self.library)
         self.selectedFolderID = nil
         self.selectedTagID = nil
         self.selectedSnippetID = self.library.snippets.first?.id
@@ -87,6 +90,7 @@ final class JanusStore: ObservableObject {
             self.selectedSnippetIDs = [selectedSnippetID]
             self.selectionAnchorSnippetID = selectedSnippetID
         }
+        JanusAppIntentBridge.shared.store = self
         startSyncStatusPolling()
     }
 
@@ -422,9 +426,30 @@ final class JanusStore: ObservableObject {
     }
 
     func toggleExpansion() {
-        library.manifest.settings.expansionEnabled.toggle()
+        setExpansionEnabled(!library.manifest.settings.expansionEnabled)
+    }
+
+    func setExpansionEnabled(_ isEnabled: Bool) {
+        guard library.manifest.settings.expansionEnabled != isEnabled else { return }
+        library.manifest.settings.expansionEnabled = isEnabled
         expansionService.reconfigure()
         syncExpansionServiceStatus()
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme == "janus",
+              url.host == "snippet",
+              let snippetID = UUID(uuidString: url.lastPathComponent),
+              library.snippets.contains(where: { $0.id == snippetID })
+        else {
+            return
+        }
+        setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
+        selectedFolderID = nil
+        selectedTagID = nil
+        selectedPackageID = nil
+        selectedChannelID = nil
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     func updateGitHubRemote(_ remote: String) {

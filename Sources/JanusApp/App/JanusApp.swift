@@ -30,6 +30,9 @@ struct JanusApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.flushLibraryPersistence()
                 }
+                .onOpenURL { url in
+                    store.handleDeepLink(url)
+                }
         }
         .commands {
             SidebarCommands()

@@ -334,6 +334,15 @@ struct SettingsView: View {
                         set: { store.library.manifest.settings.clipboardRecommendationsEnabled = $0 }
                     ), showsIcon: false, compact: true
                 )
+                GeneralToggleCard(
+                    title: "Show snippets in Spotlight",
+                    description: "Opt in to indexing titles for trusted text snippets. Janus never indexes snippet bodies, triggers, or actions.",
+                    systemImage: nil,
+                    isOn: Binding(
+                        get: { store.library.manifest.settings.spotlightIndexingEnabled },
+                        set: { store.library.manifest.settings.spotlightIndexingEnabled = $0 }
+                    ), showsIcon: false, compact: true
+                )
             }
 
             BuiltInSnippetsSettingsView()

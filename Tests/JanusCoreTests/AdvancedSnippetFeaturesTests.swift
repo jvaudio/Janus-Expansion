@@ -45,6 +45,25 @@ struct AdvancedSnippetFeaturesTests {
         #expect(library.snippets[0].assets.isEmpty)
         #expect(library.manifest.settings.contextualRecommendationsEnabled)
         #expect(!library.manifest.settings.clipboardRecommendationsEnabled)
+        #expect(!library.manifest.settings.spotlightIndexingEnabled)
+    }
+
+    @Test("system search metadata excludes content and unsafe snippets")
+    func systemSearchMetadata() {
+        let safe = Snippet(title: "  Meeting Notes  ", triggers: [], markdown: "Private body")
+        let action = Snippet(
+            title: "Run Script",
+            triggers: [],
+            markdown: "secret command",
+            insertionMode: .action,
+            action: ActionDefinition(kind: .shell, source: "true")
+        )
+        let untrusted = Snippet(title: "Imported Secret", triggers: [], markdown: "private", trust: .untrusted)
+        let metadata = SystemSearchMetadataService.searchableSnippets(
+            in: JanusLibrary(snippets: [safe, action, untrusted])
+        )
+
+        #expect(metadata == [SnippetSearchMetadata(snippetID: safe.id, title: "Meeting Notes")])
     }
 
     @Test("clipboard access is requested only by reachable template content")
