@@ -574,11 +574,11 @@ final class ExpansionService: ObservableObject {
         let pasteboard = NSPasteboard.general
         let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
 
-        if shouldDeleteTypedTrigger {
-            deleteTypedTrigger(characterCount: match.matchedText.count)
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
+        afterRemovingTypedTrigger(
+            characterCount: match.matchedText.count,
+            shouldDelete: shouldDeleteTypedTrigger,
+            focusedApplication: focusedApplication
+        ) {
             pasteboard.clearContents()
             self.write(rendered, to: pasteboard, prefersRichPaste: prefersRichPaste)
             self.emit(
@@ -680,10 +680,6 @@ final class ExpansionService: ObservableObject {
             return
         }
 
-        if shouldDeleteTypedTrigger {
-            deleteTypedTrigger(characterCount: match.matchedText.count)
-        }
-
         emit(
             kind: .pasteStarted,
             message: "Key macro started for \(match.snippet.title).",
@@ -693,7 +689,11 @@ final class ExpansionService: ObservableObject {
             focusedApplication: focusedApplication
         )
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035) {
+        afterRemovingTypedTrigger(
+            characterCount: match.matchedText.count,
+            shouldDelete: shouldDeleteTypedTrigger,
+            focusedApplication: focusedApplication
+        ) {
             let emittedCount = self.postKeyMacro(definition)
             let result = ActionExecutionResult(
                 status: emittedCount > 0 ? .succeeded : .failed,
@@ -729,25 +729,52 @@ final class ExpansionService: ObservableObject {
     }
 
     private func pasteboardRestoreDelay(for application: FocusedApplication?) -> TimeInterval {
-        guard let application else {
-            return 0.75
+        requiresAsyncTextInputSettlement(application) ? 1.5 : 0.75
+    }
+
+    private func triggerCommitDelay(for application: FocusedApplication?) -> TimeInterval {
+        requiresAsyncTextInputSettlement(application) ? 0.075 : 0
+    }
+
+    private func afterRemovingTypedTrigger(
+        characterCount: Int,
+        shouldDelete: Bool,
+        focusedApplication: FocusedApplication?,
+        operation: @escaping @MainActor @Sendable () -> Void
+    ) {
+        let removeAndContinue: @MainActor @Sendable () -> Void = {
+            if shouldDelete {
+                self.deleteTypedTrigger(characterCount: characterCount)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: operation)
         }
 
+        let commitDelay = shouldDelete ? triggerCommitDelay(for: focusedApplication) : 0
+        guard commitDelay > 0 else {
+            removeAndContinue()
+            return
+        }
+
+        // Electron-backed editors can report a key event before their renderer has
+        // committed it. Deleting immediately can therefore cross a line boundary
+        // while the trigger is still pending in the renderer's input queue.
+        DispatchQueue.main.asyncAfter(deadline: .now() + commitDelay, execute: removeAndContinue)
+    }
+
+    private func requiresAsyncTextInputSettlement(_ application: FocusedApplication?) -> Bool {
+        guard let application else { return false }
         let bundleIdentifier = application.bundleIdentifier?.lowercased() ?? ""
         let processName = application.processName.lowercased()
-        let asyncPasteApps = [
+        let asynchronousTextInputApps = [
             "md.obsidian",
             "obsidian",
             "electron",
             "chromium",
             "chrome"
         ]
-
-        if asyncPasteApps.contains(where: { bundleIdentifier.contains($0) || processName.contains($0) }) {
-            return 1.5
+        return asynchronousTextInputApps.contains {
+            bundleIdentifier.contains($0) || processName.contains($0)
         }
-
-        return 0.75
     }
 
     private func deleteTypedTrigger(characterCount: Int) {
