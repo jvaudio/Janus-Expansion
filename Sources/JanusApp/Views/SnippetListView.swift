@@ -139,7 +139,7 @@ private struct SnippetCard: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     Spacer()
-                    TrustBadge(trust: snippet.trust)
+                    LegacyListTrustBadge(trust: snippet.trust)
                 }
 
                 HStack(spacing: 6) {
@@ -310,7 +310,7 @@ private extension SnippetSortOption {
     }
 }
 
-private struct TrustBadge: View {
+private struct LegacyListTrustBadge: View {
     var trust: TrustState
 
     var body: some View {
