@@ -218,6 +218,27 @@ struct TemplateRendererTests {
         #expect(rendered.warnings.contains("Nested snippet recursion denied for First."))
     }
 
+    @Test("bounds acyclic nested snippet chains")
+    func boundsAcyclicNestedSnippetChains() {
+        let snippets = (0..<40).map { index in
+            Snippet(
+                title: "Nested \(index)",
+                triggers: [SnippetTrigger(kind: .prefix, value: "nested\(index)", usesDefaultPrefix: true)],
+                markdown: index == 39 ? "End" : "{{snippet:nested\(index + 1)}}"
+            )
+        }
+        let library = JanusLibrary(snippets: snippets)
+
+        let rendered = ExpansionRenderer.render(
+            snippet: snippets[0],
+            library: library,
+            defaultPrefix: ":"
+        )
+
+        #expect(rendered.text.isEmpty)
+        #expect(rendered.warnings.contains { $0.hasPrefix("Nested snippet depth limit exceeded") })
+    }
+
     @Test("discovers required form fields inside nested snippets")
     func discoversNestedFormFields() {
         let child = Snippet(

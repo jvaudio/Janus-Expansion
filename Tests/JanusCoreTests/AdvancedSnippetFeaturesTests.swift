@@ -60,6 +60,26 @@ struct AdvancedSnippetFeaturesTests {
         #expect(rendered.warnings.contains("Repeat count must be a finite number."))
     }
 
+    @Test("template recursion and repeated work are bounded")
+    func templateWorkLimits() throws {
+        #expect(throws: TemplateExpressionError.depthLimit) {
+            try TemplateExpressionEvaluator.evaluate(String(repeating: "!", count: 80) + "true", variables: [:])
+        }
+
+        let nestedBlocks = String(repeating: "{{if:true}}", count: 80)
+            + "value"
+            + String(repeating: "{{endif}}", count: 80)
+        let parsedBlocks = TemplateParser.parse(nestedBlocks)
+        #expect(parsedBlocks.issues.contains { $0.message == "Template block nesting limit exceeded." })
+
+        let repeated = TemplateParser.parse("""
+        {{repeat:100 as a}}{{repeat:100 as b}}{{repeat:100 as c}}x{{endrepeat}}{{endrepeat}}{{endrepeat}}
+        """)
+        let rendered = TemplateRenderer.render(tokens: repeated.tokens)
+        #expect(rendered.text.count <= 100_000)
+        #expect(rendered.warnings.contains("Template render work limit exceeded."))
+    }
+
     @Test("conditions repeats formulas and validation render safely")
     func controlFlow() {
         let snippet = Snippet(title: "Quote", triggers: [], markdown: """

@@ -91,6 +91,8 @@ public enum RenderedContentSegment: Codable, Equatable, Sendable {
 }
 
 public enum ExpansionRenderer {
+    private static let maximumNestedSnippetDepth = 12
+
     public static func render(
         snippet: Snippet,
         context: ExpansionContext = .preview,
@@ -130,6 +132,12 @@ public enum ExpansionRenderer {
             return RenderedInsertion(
                 text: "",
                 warnings: ["Nested snippet recursion denied for \(snippet.title)."]
+            )
+        }
+        guard stack.count < maximumNestedSnippetDepth else {
+            return RenderedInsertion(
+                text: "",
+                warnings: ["Nested snippet depth limit exceeded for \(snippet.title)."]
             )
         }
 

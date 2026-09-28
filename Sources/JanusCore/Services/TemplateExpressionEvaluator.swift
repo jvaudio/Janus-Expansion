@@ -49,7 +49,19 @@ private struct Parser {
     mutating func comparison() throws -> TemplateValue { var v = try term(); while true { var op: String?; for candidate in [">=", "<=", ">", "<"] where op == nil { if take(candidate) { op = candidate } }; guard let op else { return v }; let r = try term(); guard let a = number(v), let b = number(r) else { throw TemplateExpressionError.invalid("Comparison requires numbers.") }; v = .boolean(op == ">" ? a > b : op == "<" ? a < b : op == ">=" ? a >= b : a <= b) } }
     mutating func term() throws -> TemplateValue { var v = try factor(); while true { if take("+") { let r = try factor(); if let a = number(v), let b = number(r) { v = .number(a+b) } else { v = .string(v.stringValue+r.stringValue) } } else if take("-") { v = .number(try numeric(v, factor(), -)) } else { return v } } }
     mutating func factor() throws -> TemplateValue { var v = try unary(); while true { if take("*") { v = .number(try numeric(v, unary(), *)) } else if take("/") { let r = try unary(); guard number(r) != 0 else { throw TemplateExpressionError.divisionByZero }; v = .number(try numeric(v, r, /)) } else { return v } } }
-    mutating func unary() throws -> TemplateValue { if take("!") { return .boolean(!(try unary()).boolValue) }; if take("-") { guard let v = number(try unary()) else { throw TemplateExpressionError.invalid("Unary minus requires a number.") }; return .number(-v) }; return try primary() }
+    mutating func unary() throws -> TemplateValue {
+        depth += 1
+        defer { depth -= 1 }
+        guard depth <= depthLimit else { throw TemplateExpressionError.depthLimit }
+        if take("!") { return .boolean(!(try unary()).boolValue) }
+        if take("-") {
+            guard let value = number(try unary()) else {
+                throw TemplateExpressionError.invalid("Unary minus requires a number.")
+            }
+            return .number(-value)
+        }
+        return try primary()
+    }
     mutating func primary() throws -> TemplateValue {
         depth += 1; defer { depth -= 1 }; guard depth <= depthLimit else { throw TemplateExpressionError.depthLimit }
         let token = advance()

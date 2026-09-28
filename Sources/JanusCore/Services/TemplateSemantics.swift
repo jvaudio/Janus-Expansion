@@ -114,6 +114,8 @@ public struct TemplateParseResult: Codable, Equatable, Sendable {
 }
 
 public enum TemplateParser {
+    private static let maximumBlockDepth = 64
+
     public static func parse(_ markdown: String) -> TemplateParseResult {
         if markdown.contains("{{if:") || markdown.contains("{{repeat:") {
             return parseBlocks(markdown)
@@ -153,8 +155,17 @@ public enum TemplateParser {
 
     private static func parseBlocks(_ markdown: String) -> TemplateParseResult {
         var issues: [TemplateValidationIssue] = []
-        func sequence(_ source: Substring, terminators: Set<String>) -> (tokens: [SnippetToken], remainder: Substring, terminator: String?) {
+        func sequence(
+            _ source: Substring,
+            terminators: Set<String>,
+            depth: Int
+        ) -> (tokens: [SnippetToken], remainder: Substring, terminator: String?) {
             var tokens: [SnippetToken] = []
+            guard depth <= maximumBlockDepth else {
+                appendText(String(source), to: &tokens)
+                issues.append(.init(message: "Template block nesting limit exceeded."))
+                return (tokens, "", nil)
+            }
             var rest = source
             while !rest.isEmpty {
                 guard let start = rest.range(of: "{{"), let end = rest[start.upperBound...].range(of: "}}") else {
@@ -166,11 +177,11 @@ public enum TemplateParser {
                 if terminators.contains(directive) { return (tokens, after, directive) }
                 if directive.hasPrefix("if:") {
                     let expression = String(directive.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                    let thenPart = sequence(after, terminators: ["else", "endif"])
+                    let thenPart = sequence(after, terminators: ["else", "endif"], depth: depth + 1)
                     var elseTokens: [SnippetToken] = []
                     var finalRemainder = thenPart.remainder
                     if thenPart.terminator == "else" {
-                        let elsePart = sequence(thenPart.remainder, terminators: ["endif"])
+                        let elsePart = sequence(thenPart.remainder, terminators: ["endif"], depth: depth + 1)
                         elseTokens = elsePart.tokens; finalRemainder = elsePart.remainder
                         if elsePart.terminator == nil { issues.append(.init(message: "Unclosed if block.")) }
                     } else if thenPart.terminator == nil { issues.append(.init(message: "Unclosed if block.")) }
@@ -182,7 +193,7 @@ public enum TemplateParser {
                     let parts = body.components(separatedBy: " as ")
                     let expression = parts.first?.trimmingCharacters(in: .whitespaces) ?? ""
                     let variable = parts.count == 2 ? parts[1].trimmingCharacters(in: .whitespaces) : "item"
-                    let repeated = sequence(after, terminators: ["endrepeat"])
+                    let repeated = sequence(after, terminators: ["endrepeat"], depth: depth + 1)
                     if repeated.terminator == nil { issues.append(.init(message: "Unclosed repeat block.")) }
                     tokens.append(.repeatSection(expression: expression, variable: variable, tokens: repeated.tokens))
                     rest = repeated.remainder; continue
@@ -197,7 +208,7 @@ public enum TemplateParser {
             }
             return (tokens, "", nil)
         }
-        let result = sequence(markdown[...], terminators: [])
+        let result = sequence(markdown[...], terminators: [], depth: 0)
         return TemplateParseResult(tokens: result.tokens, issues: issues)
     }
 
@@ -427,12 +438,36 @@ public enum TemplateParser {
 }
 
 public enum TemplateRenderer {
+    private static let maximumRenderDepth = 64
+    private static let maximumRenderOperations = 100_000
+
     public static func render(
         tokens: [SnippetToken],
         context: ExpansionContext = .preview,
         assets: [SnippetAsset] = [],
         nestedSnippetRenderer: ((NestedSnippetReference) -> RenderedInsertion)? = nil
     ) -> RenderedInsertion {
+        render(
+            tokens: tokens,
+            context: context,
+            assets: assets,
+            nestedSnippetRenderer: nestedSnippetRenderer,
+            depth: 0,
+            budget: TemplateRenderBudget(remainingOperations: maximumRenderOperations)
+        )
+    }
+
+    private static func render(
+        tokens: [SnippetToken],
+        context: ExpansionContext,
+        assets: [SnippetAsset],
+        nestedSnippetRenderer: ((NestedSnippetReference) -> RenderedInsertion)?,
+        depth: Int,
+        budget: TemplateRenderBudget
+    ) -> RenderedInsertion {
+        guard depth <= maximumRenderDepth else {
+            return RenderedInsertion(text: "", warnings: ["Template render nesting limit exceeded."])
+        }
         var text = ""
         var cursorOffset: Int?
         var warnings: [String] = []
@@ -459,6 +494,10 @@ public enum TemplateRenderer {
         }
 
         for token in tokens {
+            guard budget.consume() else {
+                warnings.append("Template render work limit exceeded.")
+                break
+            }
             switch token {
             case let .text(value):
                 append(value)
@@ -485,7 +524,9 @@ public enum TemplateRenderer {
                         tokens: section.tokens,
                         context: context,
                         assets: assets,
-                        nestedSnippetRenderer: nestedSnippetRenderer
+                        nestedSnippetRenderer: nestedSnippetRenderer,
+                        depth: depth + 1,
+                        budget: budget
                     )
                     merge(rendered)
                 } else if context.mockedValues[section.id] == "false" {
@@ -540,7 +581,14 @@ public enum TemplateRenderer {
             case let .conditional(expression, thenTokens, elseTokens):
                 do {
                     let condition = try TemplateExpressionEvaluator.evaluate(expression, variables: context.mockedValues.merging(context.userVariables) { a, _ in a }).boolValue
-                    let rendered = render(tokens: condition ? thenTokens : elseTokens, context: context, assets: assets, nestedSnippetRenderer: nestedSnippetRenderer)
+                    let rendered = render(
+                        tokens: condition ? thenTokens : elseTokens,
+                        context: context,
+                        assets: assets,
+                        nestedSnippetRenderer: nestedSnippetRenderer,
+                        depth: depth + 1,
+                        budget: budget
+                    )
                     merge(rendered)
                 } catch { warnings.append(error.localizedDescription) }
             case let .repeatSection(expression, variable, repeatedTokens):
@@ -559,7 +607,14 @@ public enum TemplateRenderer {
                     else { values = [.string(value.stringValue)] }
                     for value in values {
                         var repeatedContext = context; repeatedContext.mockedValues[variable] = value.stringValue
-                        let rendered = render(tokens: repeatedTokens, context: repeatedContext, assets: assets, nestedSnippetRenderer: nestedSnippetRenderer)
+                        let rendered = render(
+                            tokens: repeatedTokens,
+                            context: repeatedContext,
+                            assets: assets,
+                            nestedSnippetRenderer: nestedSnippetRenderer,
+                            depth: depth + 1,
+                            budget: budget
+                        )
                         merge(rendered)
                         if text.utf8.count > 1_048_576 { warnings.append("Rendered output exceeded 1 MiB and was truncated."); break }
                     }
@@ -633,5 +688,19 @@ public enum TemplateRenderer {
         target.second = time.second
         target.nanosecond = time.nanosecond
         return calendar.date(from: target) ?? date
+    }
+}
+
+private final class TemplateRenderBudget {
+    private var remainingOperations: Int
+
+    init(remainingOperations: Int) {
+        self.remainingOperations = remainingOperations
+    }
+
+    func consume() -> Bool {
+        guard remainingOperations > 0 else { return false }
+        remainingOperations -= 1
+        return true
     }
 }
