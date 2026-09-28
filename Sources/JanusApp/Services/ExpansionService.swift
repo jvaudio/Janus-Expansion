@@ -204,9 +204,36 @@ final class ExpansionService: ObservableObject {
         )
     }
 
-    func insertSnippet(_ snippet: Snippet, prefersRichPaste: Bool) {
+    func insertSnippet(
+        _ snippet: Snippet,
+        prefersRichPaste: Bool,
+        focusedApplication: FocusedApplication? = nil
+    ) {
+        if let focusedApplication {
+            focusedApplication.activate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                self.performInsertSnippet(
+                    snippet,
+                    prefersRichPaste: prefersRichPaste,
+                    focusedApplication: focusedApplication
+                )
+            }
+            return
+        }
+
+        performInsertSnippet(
+            snippet,
+            prefersRichPaste: prefersRichPaste,
+            focusedApplication: FocusedApplication.current()
+        )
+    }
+
+    private func performInsertSnippet(
+        _ snippet: Snippet,
+        prefersRichPaste: Bool,
+        focusedApplication: FocusedApplication?
+    ) {
         let trigger = snippet.triggers.first ?? SnippetTrigger(kind: .exact, value: snippet.title)
-        let focusedApplication = FocusedApplication.current()
         let pasteboard = NSPasteboard.general
         let library = libraryProvider?()
         let rendered = ExpansionRenderer.render(
@@ -231,8 +258,25 @@ final class ExpansionService: ObservableObject {
         expand(match, focusedApplication: focusedApplication, shouldDeleteTypedTrigger: false, prefersRichPaste: prefersRichPaste)
     }
 
-    func captureSelectedText(completion: @escaping (String?, FocusedApplication?, String?) -> Void) {
-        let focusedApplication = FocusedApplication.current()
+    func captureSelectedText(
+        from focusedApplication: FocusedApplication? = nil,
+        completion: @escaping (String?, FocusedApplication?, String?) -> Void
+    ) {
+        if let focusedApplication {
+            focusedApplication.activate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                self.performSelectionCapture(from: focusedApplication, completion: completion)
+            }
+            return
+        }
+
+        performSelectionCapture(from: FocusedApplication.current(), completion: completion)
+    }
+
+    private func performSelectionCapture(
+        from focusedApplication: FocusedApplication?,
+        completion: @escaping (String?, FocusedApplication?, String?) -> Void
+    ) {
         let pasteboard = NSPasteboard.general
         let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
 
@@ -1397,6 +1441,14 @@ private struct FocusedTextState {
 }
 
 extension FocusedApplication {
+    func activate() {
+        let applications = NSWorkspace.shared.runningApplications
+        let application = bundleIdentifier.flatMap { bundleIdentifier in
+            applications.first { $0.bundleIdentifier == bundleIdentifier }
+        } ?? applications.first { $0.localizedName == processName }
+        application?.activate(options: [])
+    }
+
     static func current() -> FocusedApplication? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let applicationElement = AXUIElementCreateApplication(app.processIdentifier)

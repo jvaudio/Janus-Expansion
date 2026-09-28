@@ -1135,7 +1135,7 @@ final class JanusStore: ObservableObject {
     }
 
     func useSelectionForQuickInsert() {
-        expansionService.captureSelectedText { [weak self] text, application, _ in
+        expansionService.captureSelectedText(from: quickInsertContext.focusedApplication) { [weak self] text, application, _ in
             guard let self else { return }
             self.quickInsertContext.selectedText = text
             self.quickInsertContext.focusedApplication = application ?? self.quickInsertContext.focusedApplication
@@ -1274,7 +1274,11 @@ final class JanusStore: ObservableObject {
     func insertQuickSnippet(_ snippet: Snippet) {
         isQuickInsertPresented = false
         selectedSnippetID = snippet.id
-        expansionService.insertSnippet(snippet, prefersRichPaste: library.manifest.settings.richPasteEnabled)
+        expansionService.insertSnippet(
+            snippet,
+            prefersRichPaste: library.manifest.settings.richPasteEnabled,
+            focusedApplication: quickInsertContext.focusedApplication
+        )
         isExpansionFormPresented = expansionService.pendingFormRequest != nil
         syncExpansionServiceStatus()
     }
