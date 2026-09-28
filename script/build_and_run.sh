@@ -125,19 +125,8 @@ PLIST
 PLIST
 }
 
-verify_release() {
+verify_signed_app() {
   /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
-
-  if [[ -n "${JANUS_NOTARY_PROFILE:-}" ]]; then
-    ARCHIVE="$DIST_DIR/$APP_NAME.zip"
-    /usr/bin/ditto -c -k --keepParent "$APP_BUNDLE" "$ARCHIVE"
-    /usr/bin/xcrun notarytool submit "$ARCHIVE" --keychain-profile "$JANUS_NOTARY_PROFILE" --wait
-    /usr/bin/xcrun stapler staple "$APP_BUNDLE"
-    /usr/bin/xcrun stapler validate "$APP_BUNDLE"
-    /usr/sbin/spctl --assess --type execute --verbose "$APP_BUNDLE"
-  else
-    echo "warning: release is Developer-ID signed but not notarized because JANUS_NOTARY_PROFILE is not set" >&2
-  fi
 }
 
 package_release() {
@@ -150,8 +139,26 @@ package_release() {
     -format UDZO \
     "$dmg_path"
   /usr/bin/hdiutil verify "$dmg_path"
+  /usr/bin/codesign \
+    --force \
+    --timestamp \
+    --sign "$SIGNING_IDENTITY" \
+    "$dmg_path"
+  /usr/bin/codesign --verify --strict --verbose=2 "$dmg_path"
+  /usr/bin/xcrun notarytool submit \
+    "$dmg_path" \
+    --keychain-profile "$JANUS_NOTARY_PROFILE" \
+    --wait
+  /usr/bin/xcrun stapler staple "$dmg_path"
+  /usr/bin/xcrun stapler validate "$dmg_path"
+  /usr/sbin/spctl \
+    --assess \
+    --type open \
+    --context context:primary-signature \
+    --verbose \
+    "$dmg_path"
   /usr/bin/shasum -a 256 "$dmg_path"
-  echo "Release disk image verified at $dmg_path"
+  echo "Signed and notarized release disk image verified at $dmg_path"
 }
 
 if [[ "$MODE" == "--init-signing" || "$MODE" == "init-signing" ]]; then
@@ -167,6 +174,11 @@ if is_release_mode; then
   if [[ ! "$APP_BUILD" =~ ^[0-9]+$ ]] || (( APP_BUILD < 1 )); then
     echo "error: JANUS_APP_BUILD must be a positive integer" >&2
     exit 5
+  fi
+  if [[ -z "${JANUS_NOTARY_PROFILE:-}" ]]; then
+    echo "error: JANUS_NOTARY_PROFILE is required for release builds" >&2
+    echo "Configure a notarytool keychain profile before creating a distributable DMG." >&2
+    exit 6
   fi
 fi
 
@@ -235,7 +247,7 @@ if is_release_mode; then
     --identifier "$BUNDLE_ID" \
     --entitlements "$ENTITLEMENTS_PLIST" \
     "$APP_BUNDLE"
-  verify_release
+  verify_signed_app
 else
   /usr/bin/codesign \
     --force \
