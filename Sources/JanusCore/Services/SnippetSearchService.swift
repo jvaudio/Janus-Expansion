@@ -147,13 +147,13 @@ private struct SearchIndex {
     var channelsByID: [UUID: LibraryChannel]
 
     init(library: JanusLibrary) {
-        self.foldersByID = Dictionary(uniqueKeysWithValues: library.manifest.folders.map { ($0.id, $0) })
-        self.tagsByID = Dictionary(uniqueKeysWithValues: library.manifest.tags.map { ($0.id, $0) })
-        self.packagesByID = Dictionary(uniqueKeysWithValues: library.manifest.packages.map { ($0.id, $0) })
+        self.foldersByID = Dictionary(library.manifest.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.tagsByID = Dictionary(library.manifest.tags.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.packagesByID = Dictionary(library.manifest.packages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.packagesByName = Dictionary(
             library.manifest.packages.map { ($0.name.lowercased(), $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        self.channelsByID = Dictionary(uniqueKeysWithValues: library.manifest.channels.map { ($0.id, $0) })
+        self.channelsByID = Dictionary(library.manifest.channels.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 }

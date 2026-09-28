@@ -35,7 +35,7 @@ public enum SnippetRecommendationService {
     public static func recommendations(library: JanusLibrary, context: RecommendationContext,
                                        limit: Int = 8) -> [SnippetRecommendation] {
         guard library.manifest.settings.contextualRecommendationsEnabled else { return [] }
-        let metrics = Dictionary(uniqueKeysWithValues: library.usageMetrics.map { ($0.snippetID, $0) })
+        let metrics = Dictionary(library.usageMetrics.map { ($0.snippetID, $0) }, uniquingKeysWith: { first, _ in first })
         let queryWords = words(in: context.query)
         let contextWords = words(in: [context.clipboardText, context.selectedText]
             .compactMap { $0 }.joined(separator: " "))

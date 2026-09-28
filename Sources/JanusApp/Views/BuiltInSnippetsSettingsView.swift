@@ -175,7 +175,7 @@ struct BuiltInSnippetsSettingsView: View {
     }
 
     private func loadTriggerDrafts() {
-        triggerDrafts = Dictionary(uniqueKeysWithValues: BuiltInSnippetKind.allCases.compactMap { kind in
+        triggerDrafts = Dictionary(BuiltInSnippetKind.allCases.compactMap { kind in
             guard let snippet = store.library.snippets.first(where: { $0.builtInKind == kind }),
                   let trigger = snippet.triggers.first
             else { return nil }
@@ -183,6 +183,6 @@ struct BuiltInSnippetsSettingsView: View {
                 trigger,
                 defaultPrefix: store.library.manifest.settings.defaultPrefix
             ))
-        })
+        }, uniquingKeysWith: { first, _ in first })
     }
 }

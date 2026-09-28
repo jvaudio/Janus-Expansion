@@ -13,8 +13,8 @@ public enum LibraryTrustSanitizer {
         merged.manifest.aiDrafts = mergedByID(local.manifest.aiDrafts, remote.manifest.aiDrafts)
         merged.manifest.packageRollbackSnapshots = mergedByID(local.manifest.packageRollbackSnapshots, remote.manifest.packageRollbackSnapshots)
 
-        let localByID = Dictionary(uniqueKeysWithValues: local.snippets.map { ($0.id, $0) })
-        let remoteByID = Dictionary(uniqueKeysWithValues: remote.snippets.map { ($0.id, $0) })
+        let localByID = Dictionary(local.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let remoteByID = Dictionary(remote.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let allIDs = Set(localByID.keys).union(remoteByID.keys)
         merged.snippets = allIDs.compactMap { id in
             switch (localByID[id], remoteByID[id]) {

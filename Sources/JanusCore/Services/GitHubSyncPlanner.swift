@@ -150,8 +150,8 @@ public struct GitHubSyncPreview: Equatable, Sendable {
 
 public enum GitHubSyncPlanner {
     public static func plan(local: [SnippetRevision], remote: [SnippetRevision]) -> SyncPlan {
-        let localByID = Dictionary(uniqueKeysWithValues: local.map { ($0.id, $0) })
-        let remoteByID = Dictionary(uniqueKeysWithValues: remote.map { ($0.id, $0) })
+        let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let remoteByID = Dictionary(remote.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let allIDs = Set(localByID.keys).union(remoteByID.keys)
 
         let decisions = allIDs.sorted { $0.uuidString < $1.uuidString }.map { id -> SyncDecision in
@@ -189,8 +189,8 @@ public enum GitHubSyncPlanner {
         let localRevisions = local.snippets.map(SnippetRevision.init(snippet:))
         let remoteRevisions = remote.snippets.map(SnippetRevision.init(snippet:))
         let plan = plan(local: localRevisions, remote: remoteRevisions)
-        let localByID = Dictionary(uniqueKeysWithValues: local.snippets.map { ($0.id, $0) })
-        let remoteByID = Dictionary(uniqueKeysWithValues: remote.snippets.map { ($0.id, $0) })
+        let localByID = Dictionary(local.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let remoteByID = Dictionary(remote.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         var warnings: [String] = []
         let changes = plan.decisions.compactMap { decision -> GitHubSyncSnippetChange? in

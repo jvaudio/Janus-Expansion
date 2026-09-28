@@ -17,8 +17,8 @@ public enum SnippetOrganizationService {
         in library: JanusLibrary,
         by option: SnippetSortOption
     ) -> [Snippet] {
-        let foldersByID = Dictionary(uniqueKeysWithValues: library.manifest.folders.map { ($0.id, $0) })
-        let tagsByID = Dictionary(uniqueKeysWithValues: library.manifest.tags.map { ($0.id, $0) })
+        let foldersByID = Dictionary(library.manifest.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let tagsByID = Dictionary(library.manifest.tags.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let defaultPrefix = library.manifest.settings.defaultPrefix
 
         return snippets.sorted { lhs, rhs in

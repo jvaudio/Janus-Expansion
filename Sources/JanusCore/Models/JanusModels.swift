@@ -1,5 +1,13 @@
 import Foundation
 
+private func stableUnique<Element, Key: Hashable>(
+    _ elements: [Element],
+    keyedBy keyPath: KeyPath<Element, Key>
+) -> [Element] {
+    var seen = Set<Key>()
+    return elements.filter { seen.insert($0[keyPath: keyPath]).inserted }
+}
+
 public struct JanusLibrary: Codable, Equatable, Sendable {
     public var manifest: LibraryManifest
     public var snippets: [Snippet]
@@ -24,8 +32,14 @@ public struct JanusLibrary: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.manifest = try container.decodeIfPresent(LibraryManifest.self, forKey: .manifest) ?? .default
-        self.snippets = try container.decodeIfPresent([Snippet].self, forKey: .snippets) ?? []
-        self.usageMetrics = try container.decodeIfPresent([SnippetUsageMetric].self, forKey: .usageMetrics) ?? []
+        self.snippets = stableUnique(
+            try container.decodeIfPresent([Snippet].self, forKey: .snippets) ?? [],
+            keyedBy: \.id
+        )
+        self.usageMetrics = stableUnique(
+            try container.decodeIfPresent([SnippetUsageMetric].self, forKey: .usageMetrics) ?? [],
+            keyedBy: \.snippetID
+        )
     }
 }
 
@@ -88,15 +102,15 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
         self.settings = try container.decodeIfPresent(JanusSettings.self, forKey: .settings) ?? .default
-        self.folders = try container.decodeIfPresent([SnippetFolder].self, forKey: .folders) ?? SnippetFolder.defaults
-        self.tags = try container.decodeIfPresent([SnippetTag].self, forKey: .tags) ?? SnippetTag.defaults
-        self.packages = try container.decodeIfPresent([PackageRecord].self, forKey: .packages) ?? []
-        self.appRules = try container.decodeIfPresent([AppRule].self, forKey: .appRules) ?? []
-        self.channels = try container.decodeIfPresent([LibraryChannel].self, forKey: .channels) ?? [.personal]
-        self.reviewRecords = try container.decodeIfPresent([SnippetReviewRecord].self, forKey: .reviewRecords) ?? []
-        self.aiDrafts = try container.decodeIfPresent([AIDraftRecord].self, forKey: .aiDrafts) ?? []
-        self.packageRollbackSnapshots = try container.decodeIfPresent([PackageRollbackSnapshot].self, forKey: .packageRollbackSnapshots) ?? []
-        self.actionPermissionGrants = try container.decodeIfPresent([ActionPermissionGrant].self, forKey: .actionPermissionGrants) ?? []
+        self.folders = stableUnique(try container.decodeIfPresent([SnippetFolder].self, forKey: .folders) ?? SnippetFolder.defaults, keyedBy: \.id)
+        self.tags = stableUnique(try container.decodeIfPresent([SnippetTag].self, forKey: .tags) ?? SnippetTag.defaults, keyedBy: \.id)
+        self.packages = stableUnique(try container.decodeIfPresent([PackageRecord].self, forKey: .packages) ?? [], keyedBy: \.id)
+        self.appRules = stableUnique(try container.decodeIfPresent([AppRule].self, forKey: .appRules) ?? [], keyedBy: \.id)
+        self.channels = stableUnique(try container.decodeIfPresent([LibraryChannel].self, forKey: .channels) ?? [.personal], keyedBy: \.id)
+        self.reviewRecords = stableUnique(try container.decodeIfPresent([SnippetReviewRecord].self, forKey: .reviewRecords) ?? [], keyedBy: \.id)
+        self.aiDrafts = stableUnique(try container.decodeIfPresent([AIDraftRecord].self, forKey: .aiDrafts) ?? [], keyedBy: \.id)
+        self.packageRollbackSnapshots = stableUnique(try container.decodeIfPresent([PackageRollbackSnapshot].self, forKey: .packageRollbackSnapshots) ?? [], keyedBy: \.id)
+        self.actionPermissionGrants = stableUnique(try container.decodeIfPresent([ActionPermissionGrant].self, forKey: .actionPermissionGrants) ?? [], keyedBy: \.snippetID)
     }
 }
 
@@ -339,7 +353,7 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         title = try container.decode(String.self, forKey: .title)
         folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
         tagIDs = try container.decodeIfPresent([UUID].self, forKey: .tagIDs) ?? []
-        triggers = try container.decodeIfPresent([SnippetTrigger].self, forKey: .triggers) ?? []
+        triggers = stableUnique(try container.decodeIfPresent([SnippetTrigger].self, forKey: .triggers) ?? [], keyedBy: \.id)
         appScopes = try container.decodeIfPresent([AppScopeRule].self, forKey: .appScopes) ?? []
         channelID = try container.decodeIfPresent(UUID.self, forKey: .channelID)
         markdown = try container.decodeIfPresent(String.self, forKey: .markdown) ?? ""
@@ -349,7 +363,7 @@ public struct Snippet: Codable, Equatable, Identifiable, Sendable {
         action = try container.decodeIfPresent(ActionDefinition.self, forKey: .action)
         updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         builtInKind = try container.decodeIfPresent(BuiltInSnippetKind.self, forKey: .builtInKind)
-        assets = try container.decodeIfPresent([SnippetAsset].self, forKey: .assets) ?? []
+        assets = stableUnique(try container.decodeIfPresent([SnippetAsset].self, forKey: .assets) ?? [], keyedBy: \.id)
     }
 }
 
