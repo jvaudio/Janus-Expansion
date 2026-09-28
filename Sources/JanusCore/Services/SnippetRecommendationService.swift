@@ -37,8 +37,11 @@ public enum SnippetRecommendationService {
         guard library.manifest.settings.contextualRecommendationsEnabled else { return [] }
         let metrics = Dictionary(library.usageMetrics.map { ($0.snippetID, $0) }, uniquingKeysWith: { first, _ in first })
         let queryWords = words(in: context.query)
-        let contextWords = words(in: [context.clipboardText, context.selectedText]
-            .compactMap { $0 }.joined(separator: " "))
+        let clipboardWords = library.manifest.settings.clipboardRecommendationsEnabled
+            ? words(in: context.clipboardText ?? "")
+            : []
+        let selectedWords = words(in: context.selectedText ?? "")
+        let contextWords = clipboardWords.union(selectedWords)
 
         return library.snippets.compactMap { snippet in
             guard snippet.trust == .trusted, snippet.insertionMode != .action else { return nil }
@@ -58,7 +61,12 @@ public enum SnippetRecommendationService {
                 let overlap = contextWords.filter { $0.count >= 3 && searchable.contains($0) }.prefix(4).count
                 if overlap > 0 {
                     score += overlap * 12
-                    reasons.append(context.selectedText == nil ? "Matches clipboard context" : "Matches selected text")
+                    if selectedWords.contains(where: { $0.count >= 3 && searchable.contains($0) }) {
+                        reasons.append("Matches selected text")
+                    }
+                    if clipboardWords.contains(where: { $0.count >= 3 && searchable.contains($0) }) {
+                        reasons.append("Matches clipboard context")
+                    }
                 }
             }
             if scope.status == .allowedByMatchingRule {

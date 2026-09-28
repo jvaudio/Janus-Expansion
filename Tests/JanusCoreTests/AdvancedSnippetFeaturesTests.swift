@@ -19,6 +19,21 @@ struct AdvancedSnippetFeaturesTests {
         #expect(result[0].reasons.contains("Used often in Mail"))
     }
 
+    @Test("recommendation reasons identify the matching context source")
+    func recommendationContextReasons() {
+        let snippet = Snippet(title: "Invoice", triggers: [], markdown: "Send the invoice today")
+        var library = JanusLibrary(snippets: [snippet])
+        let context = RecommendationContext(clipboardText: "invoice details", selectedText: "unrelated bananas")
+
+        let result = SnippetRecommendationService.recommendations(library: library, context: context)
+        #expect(result[0].reasons.contains("Matches clipboard context"))
+        #expect(!result[0].reasons.contains("Matches selected text"))
+
+        library.manifest.settings.clipboardRecommendationsEnabled = false
+        let disabled = SnippetRecommendationService.recommendations(library: library, context: context)
+        #expect(disabled[0].reasons == ["Trusted snippet"])
+    }
+
     @Test("old libraries decode with recommendation defaults and empty assets")
     func backwardCompatibility() throws {
         let id = UUID()
