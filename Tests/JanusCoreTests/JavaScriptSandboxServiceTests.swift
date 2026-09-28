@@ -46,15 +46,27 @@ struct JavaScriptSandboxServiceTests {
         #expect(!review.isAllowed)
         #expect(review.deniedPatterns.contains("fetch"))
         #expect(review.deniedPatterns.contains("process"))
-        #expect(review.deniedPatterns.contains("while (true)"))
+        #expect(review.deniedPatterns.contains("control flow"))
         #expect(result.status == .denied)
     }
 
-    @Test("reports thrown exceptions without host access")
-    func reportsExceptions() {
+    @Test("denies statements and dynamic execution")
+    func deniesStatementsAndDynamicExecution() {
         let result = JavaScriptSandboxService.execute(JavaScriptExecutionRequest(source: #"throw new Error("nope");"#))
 
-        #expect(result.status == .failed)
-        #expect(result.message.contains("nope"))
+        #expect(result.status == .denied)
+        #expect(result.message.contains("bounded sandbox"))
+    }
+
+    @Test("denies alternate loops recursion and unbounded allocation")
+    func deniesRunawayExpressions() {
+        for source in [
+            "while (1) {}",
+            "function recurse() { return recurse(); } recurse()",
+            "(() => 1)()",
+            "'x'.repeat(1000000000)"
+        ] {
+            #expect(!JavaScriptSandboxService.review(source: source).isAllowed)
+        }
     }
 }

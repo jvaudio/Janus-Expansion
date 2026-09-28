@@ -49,6 +49,9 @@ public struct JavaScriptSandboxReview: Codable, Equatable, Sendable {
 }
 
 public enum JavaScriptSandboxService {
+    private static let maximumSourceBytes = 4_096
+    private static let maximumExpressionDepth = 64
+
     public static func review(source: String) -> JavaScriptSandboxReview {
         let checks: [(label: String, patterns: [String])] = [
             ("fetch", ["fetch"]),
@@ -61,23 +64,38 @@ public enum JavaScriptSandboxService {
             ("readFile", ["readFile"]),
             ("writeFile", ["writeFile"]),
             ("ObjectiveC", ["ObjectiveC"]),
-            ("while (true)", ["while (true)", "while(true)"]),
-            ("for (;;)", ["for (;;)", "for(;;)"])
+            ("control flow", ["while (", "while(", "for (", "for(", "do {", "switch (", "switch(", "try {", "try{", "catch ("]),
+            ("function definition", ["function", "=>", "class "]),
+            ("dynamic evaluation", ["eval", "constructor", "Function("]),
+            ("unbounded allocation", ["Array(", ".repeat(", "Map(", "Set(", "Proxy("]),
+            ("regular expression", ["RegExp(", ".test(", ".match(", ".replace("]),
+            ("async work", ["Promise", "setTimeout", "setInterval"]),
+            ("throw", ["throw "])
         ]
-        let found = checks.compactMap { check in
+        var found = checks.compactMap { check in
             check.patterns.contains { source.localizedCaseInsensitiveContains($0) } ? check.label : nil
         }
+        if source.utf8.count > maximumSourceBytes {
+            found.append("source length")
+        }
+        if expressionSource(from: source) == nil {
+            found.append("statements")
+        }
+        if maximumDelimiterDepth(in: source) > maximumExpressionDepth {
+            found.append("expression depth")
+        }
+        found = Array(Set(found)).sorted()
         if found.isEmpty {
             return JavaScriptSandboxReview(
                 isAllowed: true,
-                message: "JavaScript runs with Janus input only; filesystem, network, process, and environment APIs are unavailable."
+                message: "JavaScript runs as a bounded expression with Janus input only; statements and dynamic code are unavailable."
             )
         }
 
         return JavaScriptSandboxReview(
             isAllowed: false,
-            deniedPatterns: found.sorted(),
-            message: "JavaScript source references APIs outside the sandbox: \(found.sorted().joined(separator: ", "))."
+            deniedPatterns: found,
+            message: "JavaScript source references syntax outside the bounded sandbox: \(found.joined(separator: ", "))."
         )
     }
 
@@ -88,23 +106,7 @@ public enum JavaScriptSandboxService {
         }
 
         let started = Date()
-        let box = JavaScriptExecutionBox()
-        let semaphore = DispatchSemaphore(value: 0)
-        DispatchQueue(label: "Janus.JavaScriptSandbox", qos: .userInitiated).async {
-            box.result = evaluate(request)
-            semaphore.signal()
-        }
-
-        let timeout = DispatchTime.now() + .milliseconds(request.timeoutMilliseconds)
-        guard semaphore.wait(timeout: timeout) == .success else {
-            return JavaScriptExecutionResult(
-                status: .timedOut,
-                message: "JavaScript execution exceeded \(request.timeoutMilliseconds)ms.",
-                durationMilliseconds: elapsedMilliseconds(since: started)
-            )
-        }
-
-        var result = box.result ?? JavaScriptExecutionResult(status: .failed, message: "JavaScript execution did not produce a result.")
+        var result = evaluate(request)
         result.durationMilliseconds = elapsedMilliseconds(since: started)
         return result
     }
@@ -122,7 +124,9 @@ public enum JavaScriptSandboxService {
         context.setObject(inputObject(from: request.context), forKeyedSubscript: "input" as NSString)
         installHostAPI(in: context)
 
-        let source = executableSource(request.source)
+        guard let source = expressionSource(from: request.source) else {
+            return JavaScriptExecutionResult(status: .denied, message: "JavaScript must be a single bounded expression.")
+        }
         let value = context.evaluateScript(source)
         if let exceptionMessage {
             return JavaScriptExecutionResult(status: .failed, message: exceptionMessage)
@@ -135,21 +139,45 @@ public enum JavaScriptSandboxService {
         )
     }
 
-    private static func executableSource(_ source: String) -> String {
-        if source.contains("return") || source.contains(";") {
-            return """
-            (function(input, Janus) {
-            "use strict";
-            \(source)
-            })(input, Janus)
-            """
+    private static func expressionSource(from source: String) -> String? {
+        var expression = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if expression.hasPrefix("return ") {
+            expression.removeFirst("return ".count)
         }
-        return """
-        (function(input, Janus) {
-        "use strict";
-        return (\(source));
-        })(input, Janus)
-        """
+        if expression.hasSuffix(";") {
+            expression.removeLast()
+        }
+        expression = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expression.isEmpty, !expression.contains(";") else { return nil }
+        return "(\(expression))"
+    }
+
+    private static func maximumDelimiterDepth(in source: String) -> Int {
+        var depth = 0
+        var maximumDepth = 0
+        var quote: Character?
+        var isEscaped = false
+        for character in source {
+            if let activeQuote = quote {
+                if isEscaped {
+                    isEscaped = false
+                } else if character == "\\" {
+                    isEscaped = true
+                } else if character == activeQuote {
+                    quote = nil
+                }
+                continue
+            }
+            if character == "\"" || character == "'" {
+                quote = character
+            } else if "([{".contains(character) {
+                depth += 1
+                maximumDepth = max(maximumDepth, depth)
+            } else if ")]}".contains(character) {
+                depth = max(0, depth - 1)
+            }
+        }
+        return maximumDepth
     }
 
     private static func inputObject(from context: ExpansionContext) -> [String: Any] {
@@ -201,23 +229,5 @@ public enum JavaScriptSandboxService {
 
     private static func elapsedMilliseconds(since date: Date) -> Int {
         max(0, Int(Date().timeIntervalSince(date) * 1_000))
-    }
-}
-
-private final class JavaScriptExecutionBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedResult: JavaScriptExecutionResult?
-
-    var result: JavaScriptExecutionResult? {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return storedResult
-        }
-        set {
-            lock.lock()
-            storedResult = newValue
-            lock.unlock()
-        }
     }
 }
