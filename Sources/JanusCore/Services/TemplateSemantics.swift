@@ -547,7 +547,14 @@ public enum TemplateRenderer {
                 do {
                     let value = try TemplateExpressionEvaluator.evaluate(expression, variables: context.mockedValues.merging(context.userVariables) { a, _ in a })
                     let values: [TemplateValue]
-                    if case .number(let count) = value { values = (0..<min(max(Int(count), 0), 100)).map { .number(Double($0 + 1)) } }
+                    if case .number(let count) = value {
+                        guard count.isFinite else {
+                            warnings.append("Repeat count must be a finite number.")
+                            break
+                        }
+                        let boundedCount = min(max(count.rounded(.towardZero), 0), 100)
+                        values = (0..<Int(boundedCount)).map { .number(Double($0 + 1)) }
+                    }
                     else if case .list(let list) = value { values = Array(list.prefix(100)) }
                     else { values = [.string(value.stringValue)] }
                     for value in values {

@@ -39,6 +39,27 @@ struct AdvancedSnippetFeaturesTests {
         #expect(throws: TemplateExpressionError.divisionByZero) { try TemplateExpressionEvaluator.evaluate("1 / 0", variables: [:]) }
     }
 
+    @Test("non-finite template numbers do not trap")
+    func nonFiniteTemplateNumbers() throws {
+        let value = try TemplateExpressionEvaluator.evaluate("huge", variables: ["huge": "1e309"])
+        #expect(value.stringValue == "inf")
+
+        #expect(throws: TemplateExpressionError.self) {
+            try TemplateExpressionEvaluator.evaluate(
+                "dateAdd(\"2026-07-15\", huge)",
+                variables: ["huge": "1e309"]
+            )
+        }
+
+        let parsed = TemplateParser.parse("{{repeat:huge as item}}x{{endrepeat}}")
+        let rendered = TemplateRenderer.render(
+            tokens: parsed.tokens,
+            context: ExpansionContext(userVariables: ["huge": "1e309"])
+        )
+        #expect(rendered.text.isEmpty)
+        #expect(rendered.warnings.contains("Repeat count must be a finite number."))
+    }
+
     @Test("conditions repeats formulas and validation render safely")
     func controlFlow() {
         let snippet = Snippet(title: "Quote", triggers: [], markdown: """

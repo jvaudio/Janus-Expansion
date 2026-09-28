@@ -5,10 +5,14 @@ public enum TemplateValue: Equatable, Sendable {
 
     public var stringValue: String {
         switch self {
-        case .number(let value): value.rounded() == value ? String(Int(value)) : String(value)
-        case .boolean(let value): value ? "true" : "false"
-        case .string(let value): value
-        case .list(let values): values.map(\.stringValue).joined(separator: ", ")
+        case .number(let value):
+            if value.isFinite, value.rounded() == value, let integer = Int(exactly: value) {
+                return String(integer)
+            }
+            return String(value)
+        case .boolean(let value): return value ? "true" : "false"
+        case .string(let value): return value
+        case .list(let values): return values.map(\.stringValue).joined(separator: ", ")
         }
     }
     public var boolValue: Bool {
@@ -77,8 +81,12 @@ private struct Parser {
         case "join": guard case .list(let values) = a.first else { throw TemplateExpressionError.invalid("join requires a list.") }; return .string(values.map(\.stringValue).joined(separator: a.count > 1 ? a[1].stringValue : ", "))
         case "formatNumber", "formatCurrency": let n = try argNumber(a, 0); let f = NumberFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.numberStyle = name == "formatCurrency" ? .currency : .decimal; if a.count > 1 { f.currencyCode = a[1].stringValue }; return .string(f.string(from: NSNumber(value: n)) ?? String(n))
         case "dateAdd":
-            guard a.count >= 2, let days = Double(a[1].stringValue), let date = Self.iso.date(from: a[0].stringValue),
-                  let result = Calendar(identifier: .gregorian).date(byAdding: .day, value: Int(days), to: date)
+            guard a.count >= 2,
+                  let days = Double(a[1].stringValue),
+                  days.isFinite,
+                  let dayCount = Int(exactly: days),
+                  let date = Self.iso.date(from: a[0].stringValue),
+                  let result = Calendar(identifier: .gregorian).date(byAdding: .day, value: dayCount, to: date)
             else { throw TemplateExpressionError.invalid("dateAdd requires an ISO date and day count.") }
             return .string(Self.iso.string(from: result))
         default: throw TemplateExpressionError.invalid("Unknown function \(name).")
