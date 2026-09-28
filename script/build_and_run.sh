@@ -71,6 +71,7 @@ CONFIG
     -out "$CERT_DIR/janus-local.p12"
 
   security import "$CERT_DIR/janus-local.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P "$SIGNING_IMPORT_PASSWORD" -A -T /usr/bin/codesign
+  security add-trusted-cert -r trustAsRoot -p codeSign -k "$HOME/Library/Keychains/login.keychain-db" "$CERT_DIR/janus-local.crt"
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1 || true
   echo "Created signing identity: $SIGNING_IDENTITY_NAME"
 }
