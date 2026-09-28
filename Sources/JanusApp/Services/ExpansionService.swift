@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import JanusCore
+import os
 
 private extension NSPasteboard.PasteboardType {
     static let markdown = NSPasteboard.PasteboardType("net.daringfireball.markdown")
@@ -38,6 +39,10 @@ final class ExpansionService: ObservableObject {
     private var cachedMatcherSignature: Int?
     private var diagnostics = ExpansionDiagnosticBuffer(capacity: 120)
     private var actionLogs = ActionExecutionLogBuffer(capacity: 80)
+    private let performanceSignposter = OSSignposter(
+        subsystem: "com.janusapp.Janus",
+        category: "Expansion"
+    )
     var onPendingFormRequestChanged: (() -> Void)?
     var onUsageEvent: ((SnippetUsageEvent) -> Void)?
     private let maxBufferLength = 128
@@ -469,8 +474,11 @@ final class ExpansionService: ObservableObject {
         lastExpansionStatus = "Observed input via \(source)"
         emit(kind: .inputObserved, message: lastExpansionStatus, focusedApplication: focusedApplication)
         let matcher = matcher(for: library)
+        let matchInterval = performanceSignposter.beginInterval("Match Snippet")
+        let matchedSnippet = matcher.match(buffer: buffer, focusedApplication: focusedApplication)
+        performanceSignposter.endInterval("Match Snippet", matchInterval)
 
-        guard let match = matcher.match(buffer: buffer, focusedApplication: focusedApplication) else {
+        guard let match = matchedSnippet else {
             if let blocked = blockedTriggerDiagnostic(buffer: buffer, library: library, focusedApplication: focusedApplication) {
                 emit(blocked)
             } else {
@@ -602,6 +610,7 @@ final class ExpansionService: ObservableObject {
         }
 
         isExpanding = true
+        let renderInterval = performanceSignposter.beginInterval("Render Snippet")
         let rendered = ExpansionRenderer.render(
             snippet: match.snippet,
             context: ExpansionContext(
@@ -619,6 +628,7 @@ final class ExpansionService: ObservableObject {
             library: library,
             defaultPrefix: library?.manifest.settings.defaultPrefix ?? ":"
         )
+        performanceSignposter.endInterval("Render Snippet", renderInterval)
         if !rendered.requiredFormIDs.isEmpty {
             pendingFormRequest = PendingExpansionForm(
                 match: match,
@@ -691,6 +701,7 @@ final class ExpansionService: ObservableObject {
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication
         ) {
+            let pasteInterval = self.performanceSignposter.beginInterval("Paste Expansion")
             pasteboard.clearContents()
             let pasteboardOwner = self.write(rendered, to: pasteboard, prefersRichPaste: prefersRichPaste)
             self.emit(
@@ -713,6 +724,7 @@ final class ExpansionService: ObservableObject {
             let restoreDelay = self.pasteboardRestoreDelay(for: focusedApplication)
             DispatchQueue.main.asyncAfter(deadline: .now() + restoreDelay) {
                 savedPasteboard?.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
+                self.performanceSignposter.endInterval("Paste Expansion", pasteInterval)
                 self.buffer = ""
                 self.isExpanding = false
                 self.lastExpansionStatus = completionStatus

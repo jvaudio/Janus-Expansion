@@ -27,6 +27,9 @@ struct JanusApp: App {
                 .onChange(of: onboarding.serializedState) { _, newValue in
                     onboardingStateData = newValue
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    store.flushLibraryPersistence()
+                }
         }
         .commands {
             SidebarCommands()

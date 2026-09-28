@@ -1,7 +1,13 @@
 import Foundation
 import JanusCore
+import os
 
 enum LibraryPersistence {
+    private static let signposter = OSSignposter(
+        subsystem: "com.janusapp.Janus",
+        category: "LibraryPersistence"
+    )
+
     static func load() -> JanusLibrary? {
         let url = libraryURL
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -16,6 +22,8 @@ enum LibraryPersistence {
     }
 
     static func save(_ library: JanusLibrary) throws {
+        let interval = signposter.beginInterval("Save Library")
+        defer { signposter.endInterval("Save Library", interval) }
         let directory = applicationSupportURL
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try protectDirectory(directory)
@@ -23,6 +31,15 @@ enum LibraryPersistence {
         let data = try encodedData(library)
         try data.write(to: libraryURL, options: protectedWriteOptions)
         try protectFile(libraryURL)
+    }
+
+    static func saveErrorDescription(_ library: JanusLibrary) -> String? {
+        do {
+            try save(library)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     static var syncRepositoryURL: URL {

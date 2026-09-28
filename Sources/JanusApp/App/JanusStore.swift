@@ -8,7 +8,7 @@ final class JanusStore: ObservableObject {
     @Published var library: JanusLibrary {
         didSet {
             guard persistenceEnabled else { return }
-            saveLibrary()
+            scheduleLibrarySave()
             if isApplyingSyncedLibrary || isRecordingUsageMetric {
                 return
             }
@@ -68,6 +68,9 @@ final class JanusStore: ObservableObject {
     private var selectionTransformFocusedApplication: FocusedApplication?
     private var selectionAnchorSnippetID: UUID?
     private var isSynchronizingSelection = false
+    private let persistenceQueue = DispatchQueue(label: "com.janusapp.library-persistence", qos: .utility)
+    private var pendingLibrarySave: DispatchWorkItem?
+    private var persistenceGeneration = 0
 
     init(library: JanusLibrary? = nil) {
         var initialLibrary = LibraryChannelService.normalizedLibrary(library ?? LibraryPersistence.load() ?? SampleLibrary.make())
@@ -76,7 +79,7 @@ final class JanusStore: ObservableObject {
         self.library = initialLibrary
         normalizeTriggers()
         persistenceEnabled = true
-        saveLibrary()
+        flushLibraryPersistence()
         self.selectedFolderID = nil
         self.selectedTagID = nil
         self.selectedSnippetID = self.library.snippets.first?.id
@@ -1696,11 +1699,44 @@ final class JanusStore: ObservableObject {
         PackageRollbackService.upsert(snapshot, into: &library.manifest.packageRollbackSnapshots)
     }
 
-    private func saveLibrary() {
-        do {
-            try LibraryPersistence.save(library)
-        } catch {
-            syncStatus = "Local save failed: \(error.localizedDescription)"
+    private func scheduleLibrarySave() {
+        pendingLibrarySave?.cancel()
+        persistenceGeneration &+= 1
+        let generation = persistenceGeneration
+        let snapshot = library
+        let workItem = DispatchWorkItem { [weak self] in
+            let errorMessage = LibraryPersistence.saveErrorDescription(snapshot)
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.persistenceGeneration else { return }
+                self.pendingLibrarySave = nil
+                if let errorMessage {
+                    self.syncStatus = "Local save failed: \(errorMessage)"
+                } else if self.syncStatus.hasPrefix("Local save failed:") {
+                    self.syncStatus = self.library.manifest.settings.githubRemote?.isEmpty == false
+                        ? "Unsynced local changes"
+                        : "Not configured"
+                }
+            }
+        }
+        pendingLibrarySave = workItem
+        persistenceQueue.asyncAfter(deadline: .now() + .milliseconds(200), execute: workItem)
+    }
+
+    func flushLibraryPersistence() {
+        guard persistenceEnabled else { return }
+        pendingLibrarySave?.cancel()
+        pendingLibrarySave = nil
+        persistenceGeneration &+= 1
+        let snapshot = library
+        let errorMessage = persistenceQueue.sync {
+            LibraryPersistence.saveErrorDescription(snapshot)
+        }
+        if let errorMessage {
+            syncStatus = "Local save failed: \(errorMessage)"
+        } else if syncStatus.hasPrefix("Local save failed:") {
+            syncStatus = library.manifest.settings.githubRemote?.isEmpty == false
+                ? "Unsynced local changes"
+                : "Not configured"
         }
     }
 
