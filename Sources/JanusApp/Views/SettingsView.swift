@@ -856,45 +856,58 @@ struct SettingsView: View {
                         )
                     }
 
-                    SettingsRow(label: "Model") {
-                        SettingsTextField(
-                            text: Binding(
-                                get: { store.library.manifest.settings.aiAssistance.modelName },
-                                set: { store.updateAIModelName($0) }
-                            ),
-                            placeholder: "gpt-4o",
-                            width: 280
-                        )
-                    }
+                    if store.library.manifest.settings.aiAssistance.usesAppleFoundationModels {
+                        SettingsRow(label: "Model") {
+                            Text(AppleFoundationModelDraftingService.modelName)
+                                .foregroundStyle(SettingsChrome.primaryText)
+                        }
+                        SettingsRow(label: "Availability") {
+                            Text(store.aiProviderAvailabilityDescription)
+                                .font(.caption)
+                                .foregroundStyle(SettingsChrome.tertiaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        SettingsRow(label: "Model") {
+                            SettingsTextField(
+                                text: Binding(
+                                    get: { store.library.manifest.settings.aiAssistance.modelName },
+                                    set: { store.updateAIModelName($0) }
+                                ),
+                                placeholder: "gpt-4o",
+                                width: 280
+                            )
+                        }
 
-                    SettingsRow(label: "API Endpoint") {
-                        SettingsTextField(
-                            text: Binding(
-                                get: { store.library.manifest.settings.aiAssistance.endpointDescription },
-                                set: { store.updateAIEndpointDescription($0) }
-                            ),
-                            placeholder: "https://api.openai.com/v1",
-                            width: 420,
-                            monospaced: true
-                        )
-                    }
+                        SettingsRow(label: "API Endpoint") {
+                            SettingsTextField(
+                                text: Binding(
+                                    get: { store.library.manifest.settings.aiAssistance.endpointDescription },
+                                    set: { store.updateAIEndpointDescription($0) }
+                                ),
+                                placeholder: "https://api.openai.com/v1",
+                                width: 420,
+                                monospaced: true
+                            )
+                        }
 
-                    SettingsRow(label: "Credential reference") {
-                        SettingsIconTextField(
-                            systemImage: "key",
-                            text: Binding(
-                                get: { store.library.manifest.settings.aiAssistance.apiKeyReference ?? "" },
-                                set: { store.updateAIKeyReference($0) }
-                            ),
-                            placeholder: "$OPENAI_API_KEY"
-                        )
-                    }
+                        SettingsRow(label: "Credential reference") {
+                            SettingsIconTextField(
+                                systemImage: "key",
+                                text: Binding(
+                                    get: { store.library.manifest.settings.aiAssistance.apiKeyReference ?? "" },
+                                    set: { store.updateAIKeyReference($0) }
+                                ),
+                                placeholder: "$OPENAI_API_KEY"
+                            )
+                        }
 
-                    SettingsRow(label: "") {
-                        Text("Janus stores only the reference, never the key itself. Resolved from your environment or Keychain at request time.")
-                            .font(.caption)
-                            .foregroundStyle(SettingsChrome.tertiaryText)
-                            .fixedSize(horizontal: false, vertical: true)
+                        SettingsRow(label: "") {
+                            Text("Janus stores only the reference, never the key itself. Resolved from your environment or Keychain at request time.")
+                                .font(.caption)
+                                .foregroundStyle(SettingsChrome.tertiaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -903,9 +916,7 @@ struct SettingsView: View {
                 AIConnectionStatusCard(
                     isConfigured: store.library.manifest.settings.aiAssistance.isConfigured
                 ) {
-                    store.aiDraftStatus = store.library.manifest.settings.aiAssistance.isConfigured
-                        ? "Configuration looks complete. Run a draft to verify provider access."
-                        : "Complete provider, model, endpoint, and credential reference before testing."
+                    store.aiDraftStatus = store.aiProviderAvailabilityDescription
                 }
             }
 
@@ -922,7 +933,7 @@ struct SettingsView: View {
     }
 
     private var aiProviderOptions: [String] {
-        ["OpenAI", "Anthropic", "Local", "Custom"]
+        [AIAssistanceSettings.appleFoundationModelsProviderName, "OpenAI", "Anthropic", "Local", "Custom"]
     }
 }
 

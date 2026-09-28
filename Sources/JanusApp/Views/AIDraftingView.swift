@@ -48,13 +48,23 @@ struct AIDraftingView: View {
                     .font(.caption)
                     .foregroundStyle(theme.mutedText)
                 Spacer()
+                if store.isCreatingAIDraft {
+                    Button("Cancel") {
+                        store.cancelAIDraftGeneration()
+                    }
+                }
                 Button {
                     store.createAIDraft()
                 } label: {
-                    Label("Create Review Draft", systemImage: "sparkles")
+                    if store.isCreatingAIDraft {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("Create Review Draft", systemImage: "sparkles")
+                    }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!settings.isConfigured)
+                .disabled(!settings.isConfigured || store.isCreatingAIDraft)
             }
 
             Divider()
@@ -79,6 +89,9 @@ struct AIDraftingView: View {
         .frame(width: 720, height: 640)
         .onboardingAnchor(.aiDrafting)
         .accessibilityLabel("AI Drafting sheet")
+        .onDisappear {
+            store.cancelAIDraftGeneration()
+        }
     }
 
     private func statusText(_ settings: AIAssistanceSettings) -> String {
@@ -86,6 +99,9 @@ struct AIDraftingView: View {
             return "AI assistance is off. Enable and configure a provider in Settings."
         }
         if settings.isConfigured {
+            if settings.usesAppleFoundationModels {
+                return store.aiProviderAvailabilityDescription + " Drafts still require review before save or insert."
+            }
             return "Provider configured. Drafts still require review before save or insert."
         }
         return "Provider setup is incomplete. No AI draft can be created yet."

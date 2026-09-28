@@ -12,6 +12,33 @@ struct AIAssistanceServiceTests {
 
         let incomplete = AIAssistanceSettings(isEnabled: true, providerName: "Provider", modelName: "model")
         #expect(AIAssistanceService.createDraft(request: request, settings: incomplete) == .blocked("Configure a provider, model, and key reference before creating AI drafts."))
+
+        let onDevice = AIAssistanceSettings(
+            isEnabled: true,
+            providerName: AIAssistanceSettings.appleFoundationModelsProviderName,
+            modelName: "System Language Model"
+        )
+        #expect(onDevice.isConfigured)
+    }
+
+    @Test("wraps provider output in the existing review boundary")
+    func wrapsProviderOutputForReview() {
+        let result = AIAssistanceService.reviewDraft(
+            request: AIDraftRequest(kind: .rewriteSelection, prompt: "Rewrite clearly", inputText: "Original"),
+            generatedMarkdown: "  Revised output.  ",
+            providerName: "Apple Intelligence",
+            modelName: "System Language Model",
+            now: Date(timeIntervalSince1970: 300)
+        )
+
+        guard case let .ready(draft) = result else {
+            Issue.record("Expected review draft")
+            return
+        }
+        #expect(draft.status == .reviewRequired)
+        #expect(draft.generatedMarkdown == "Revised output.")
+        #expect(draft.inputPreview == "Original")
+        #expect(draft.createdAt == Date(timeIntervalSince1970: 300))
     }
 
     @Test("creates review required drafts with provider metadata")

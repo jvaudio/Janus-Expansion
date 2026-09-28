@@ -274,11 +274,18 @@ public struct AIAssistanceSettings: Codable, Equatable, Sendable {
 }
 
 public extension AIAssistanceSettings {
+    static let appleFoundationModelsProviderName = "Apple Intelligence"
+
+    var usesAppleFoundationModels: Bool {
+        providerName.caseInsensitiveCompare(Self.appleFoundationModelsProviderName) == .orderedSame
+    }
+
     var isConfigured: Bool {
         isEnabled
             && !providerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && apiKeyReference?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            && (usesAppleFoundationModels
+                || apiKeyReference?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
     }
 }
 

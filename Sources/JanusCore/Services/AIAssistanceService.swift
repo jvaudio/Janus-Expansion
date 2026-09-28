@@ -28,6 +28,38 @@ public enum AIDraftGenerationStatus: Equatable, Sendable {
 }
 
 public enum AIAssistanceService {
+    public static func reviewDraft(
+        request: AIDraftRequest,
+        generatedMarkdown: String,
+        providerName: String,
+        modelName: String,
+        now: Date = Date()
+    ) -> AIDraftGenerationStatus {
+        let prompt = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else {
+            return .blocked("Enter a prompt before creating an AI draft.")
+        }
+
+        let markdown = generatedMarkdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !markdown.isEmpty else {
+            return .blocked("The AI provider returned an empty draft.")
+        }
+
+        let title = generatedTitle(for: request)
+        return .ready(AIDraftRecord(
+            kind: request.kind,
+            sourceSnippetID: request.sourceSnippetID,
+            prompt: prompt,
+            inputPreview: preview(request.inputText),
+            generatedTitle: title,
+            generatedMarkdown: markdown,
+            suggestedTriggers: suggestedTriggers(for: title, defaultPrefix: request.defaultPrefix),
+            providerName: providerName,
+            modelName: modelName,
+            createdAt: now
+        ))
+    }
+
     public static func createDraft(
         request: AIDraftRequest,
         settings: AIAssistanceSettings,

@@ -57,6 +57,7 @@ final class JanusStore: ObservableObject {
     @Published var aiDraftInput = ""
     @Published var aiDraftKind: AIDraftKind = .snippetDraft
     @Published var aiDraftStatus = "AI assistance is off"
+    @Published private(set) var isCreatingAIDraft = false
     @Published var aiDraftSourceSnippetID: UUID?
     @Published var assetStatus = ""
 
@@ -66,6 +67,7 @@ final class JanusStore: ObservableObject {
     private var isApplyingSyncedLibrary = false
     private var isRecordingUsageMetric = false
     private var syncStatusPollingTask: Task<Void, Never>?
+    private var aiDraftTask: Task<Void, Never>?
     private var pendingUpdatePackageID: UUID?
     private var selectionTransformFocusedApplication: FocusedApplication?
     private var selectionAnchorSnippetID: UUID?
@@ -96,6 +98,7 @@ final class JanusStore: ObservableObject {
 
     deinit {
         syncStatusPollingTask?.cancel()
+        aiDraftTask?.cancel()
     }
 
     func startExpansionMonitoring() {
@@ -1218,11 +1221,18 @@ final class JanusStore: ObservableObject {
 
     func setAIAssistanceEnabled(_ enabled: Bool) {
         library.manifest.settings.aiAssistance.isEnabled = enabled
-        aiDraftStatus = enabled ? "AI assistance requires provider setup" : "AI assistance is off"
+        aiDraftStatus = enabled ? aiProviderAvailabilityDescription : "AI assistance is off"
     }
 
     func updateAIProviderName(_ value: String) {
-        library.manifest.settings.aiAssistance.providerName = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let provider = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        library.manifest.settings.aiAssistance.providerName = provider
+        if provider == AIAssistanceSettings.appleFoundationModelsProviderName {
+            library.manifest.settings.aiAssistance.modelName = AppleFoundationModelDraftingService.modelName
+            library.manifest.settings.aiAssistance.endpointDescription = "On device"
+            library.manifest.settings.aiAssistance.apiKeyReference = nil
+        }
+        aiDraftStatus = aiProviderAvailabilityDescription
     }
 
     func updateAIModelName(_ value: String) {
@@ -1239,6 +1249,7 @@ final class JanusStore: ObservableObject {
     }
 
     func createAIDraft() {
+        guard !isCreatingAIDraft else { return }
         let request = AIDraftRequest(
             kind: aiDraftKind,
             prompt: aiDraftPrompt,
@@ -1246,8 +1257,60 @@ final class JanusStore: ObservableObject {
             sourceSnippetID: aiDraftSourceSnippetID,
             defaultPrefix: library.manifest.settings.defaultPrefix
         )
+        let settings = library.manifest.settings.aiAssistance
 
-        switch AIAssistanceService.createDraft(request: request, settings: library.manifest.settings.aiAssistance) {
+        if settings.usesAppleFoundationModels {
+#if canImport(FoundationModels)
+            guard settings.isEnabled else {
+                aiDraftStatus = "AI assistance is disabled."
+                return
+            }
+            guard settings.isConfigured else {
+                aiDraftStatus = "Select the Apple Intelligence system model before creating a draft."
+                return
+            }
+            isCreatingAIDraft = true
+            aiDraftStatus = "Creating an on-device draft for review..."
+            aiDraftTask = Task { [weak self, request] in
+                let result = await AppleFoundationModelDraftingService.createDraft(request: request)
+                guard let self, !Task.isCancelled else { return }
+                self.isCreatingAIDraft = false
+                self.aiDraftTask = nil
+                self.applyAIDraftGenerationResult(result)
+            }
+#else
+            aiDraftStatus = "Apple Intelligence drafting is unavailable in this build."
+#endif
+            return
+        }
+
+        applyAIDraftGenerationResult(AIAssistanceService.createDraft(request: request, settings: settings))
+    }
+
+    func cancelAIDraftGeneration() {
+        guard isCreatingAIDraft else { return }
+        aiDraftTask?.cancel()
+        aiDraftTask = nil
+        isCreatingAIDraft = false
+        aiDraftStatus = "On-device draft generation canceled."
+    }
+
+    var aiProviderAvailabilityDescription: String {
+        let settings = library.manifest.settings.aiAssistance
+        if settings.usesAppleFoundationModels {
+#if canImport(FoundationModels)
+            return AppleFoundationModelDraftingService.availabilityDescription()
+#else
+            return "Apple Intelligence drafting is unavailable in this build."
+#endif
+        }
+        return settings.isConfigured
+            ? "Configuration is complete. Drafts still require review."
+            : "AI assistance requires provider setup."
+    }
+
+    private func applyAIDraftGenerationResult(_ result: AIDraftGenerationStatus) {
+        switch result {
         case let .ready(draft):
             library.manifest.aiDrafts.insert(draft, at: 0)
             aiDraftStatus = "Draft ready for review"
