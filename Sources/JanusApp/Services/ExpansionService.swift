@@ -541,38 +541,43 @@ final class ExpansionService: ObservableObject {
                 return
             }
 
-            let record = ActionExecutionService.executeWithLog(request)
-            appendActionLog(record.log)
+            Task { [weak self] in
+                let record = await Task.detached(priority: .userInitiated) {
+                    ActionExecutionService.executeWithLog(request)
+                }.value
+                guard let self else { return }
+                self.appendActionLog(record.log)
 
-            if record.result.status == .succeeded, let rendered = record.renderedInsertion {
-                paste(
-                    rendered,
-                    match: match,
-                    focusedApplication: focusedApplication,
-                    shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
-                    prefersRichPaste: false,
-                    completionStatus: "Executed \(match.snippet.title)"
+                if record.result.status == .succeeded, let rendered = record.renderedInsertion {
+                    self.paste(
+                        rendered,
+                        match: match,
+                        focusedApplication: focusedApplication,
+                        shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
+                        prefersRichPaste: false,
+                        completionStatus: "Executed \(match.snippet.title)"
+                    )
+                    return
+                }
+
+                self.onUsageEvent?(SnippetUsageEvent(
+                    snippetID: match.snippet.id,
+                    kind: .failed,
+                    focusedApplication: focusedApplication
+                ))
+                self.lastExpansionStatus = record.result.message
+                self.isExpanding = false
+                self.emit(
+                    kind: .actionDenied,
+                    severity: .warning,
+                    message: self.lastExpansionStatus,
+                    snippetID: match.snippet.id,
+                    snippetTitle: match.snippet.title,
+                    trigger: match.matchedText,
+                    focusedApplication: focusedApplication
                 )
-                return
+                self.resetInputTracking()
             }
-
-            onUsageEvent?(SnippetUsageEvent(
-                snippetID: match.snippet.id,
-                kind: .failed,
-                focusedApplication: focusedApplication
-            ))
-            lastExpansionStatus = record.result.message
-            isExpanding = false
-            emit(
-                kind: .actionDenied,
-                severity: .warning,
-                message: lastExpansionStatus,
-                snippetID: match.snippet.id,
-                snippetTitle: match.snippet.title,
-                trigger: match.matchedText,
-                focusedApplication: focusedApplication
-            )
-            buffer = ""
             return
         }
 
