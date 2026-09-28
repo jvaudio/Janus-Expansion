@@ -4,6 +4,27 @@ import Testing
 
 @Suite("Security hardening")
 struct SecurityHardeningTests {
+    @Test("asset integrity validates size type and checksum")
+    func assetIntegrityValidation() {
+        let data = Data("image bytes".utf8)
+        let hash = SnippetAssetIntegrityPolicy.contentHash(for: data)
+        let valid = SnippetAsset(contentHash: hash, mediaType: "image/png", originalFilename: "test.png", byteSize: data.count, accessibilityDescription: "")
+
+        #expect(SnippetAssetIntegrityPolicy.validates(data, for: valid))
+
+        var tampered = valid
+        tampered.contentHash = String(repeating: "0", count: 64)
+        #expect(!SnippetAssetIntegrityPolicy.validates(data, for: tampered))
+
+        var wrongSize = valid
+        wrongSize.byteSize += 1
+        #expect(!SnippetAssetIntegrityPolicy.validates(data, for: wrongSize))
+
+        var wrongType = valid
+        wrongType.mediaType = "text/html"
+        #expect(!SnippetAssetIntegrityPolicy.validates(data, for: wrongType))
+    }
+
     @Test("matcher activates only trusted snippets")
     func matcherRequiresTrustedSnippets() {
         let trusted = Snippet(

@@ -159,7 +159,6 @@ enum GitHubSyncService {
             command: "git ls-remote --heads origin \(branch)"
         ))
         let pulled = try await pullRemoteIfAvailable(at: repositoryURL, branch: branch)
-        try importRemoteAssets(from: repositoryURL)
         append(GitHubSyncTimelineEvent(
             phase: .remoteFetched,
             status: pulled ? .succeeded : .skipped,
@@ -171,6 +170,7 @@ enum GitHubSyncService {
         let mergedLibrary: JanusLibrary
         if FileManager.default.fileExists(atPath: syncFileURL.path),
            let remoteLibrary = try? LibraryPersistence.load(from: syncFileURL) {
+            try importRemoteAssets(for: remoteLibrary, from: repositoryURL)
             append(GitHubSyncTimelineEvent(
                 phase: .mergedLibrary,
                 status: .started,
@@ -338,13 +338,16 @@ enum GitHubSyncService {
         """.write(to: readmeURL, atomically: true, encoding: .utf8)
     }
 
-    private static func importRemoteAssets(from repositoryURL: URL) throws {
+    private static func importRemoteAssets(for library: JanusLibrary, from repositoryURL: URL) throws {
         let remote = repositoryURL.appendingPathComponent("assets", isDirectory: true)
         guard FileManager.default.fileExists(atPath: remote.path) else { return }
-        try FileManager.default.createDirectory(at: SnippetAssetStore.directoryURL, withIntermediateDirectories: true)
-        for source in try FileManager.default.contentsOfDirectory(at: remote, includingPropertiesForKeys: nil) {
-            let destination = SnippetAssetStore.directoryURL.appendingPathComponent(source.lastPathComponent)
-            if !FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.copyItem(at: source, to: destination) }
+        let assets = library.snippets.flatMap(\.assets)
+            + library.manifest.packageRollbackSnapshots.flatMap { $0.snippets.flatMap(\.assets) }
+        for asset in assets {
+            let ext = URL(fileURLWithPath: asset.originalFilename).pathExtension.lowercased()
+            let source = remote.appendingPathComponent("\(asset.contentHash).\(ext.isEmpty ? "img" : ext)")
+            guard FileManager.default.fileExists(atPath: source.path) else { continue }
+            try SnippetAssetStore.importSyncedAsset(asset, from: source)
         }
     }
 
