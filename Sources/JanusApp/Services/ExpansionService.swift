@@ -5,6 +5,7 @@ import JanusCore
 
 private extension NSPasteboard.PasteboardType {
     static let markdown = NSPasteboard.PasteboardType("net.daringfireball.markdown")
+    static let janusPasteboardOwner = NSPasteboard.PasteboardType("com.janusapp.pasteboard-owner")
 }
 
 @MainActor
@@ -277,26 +278,16 @@ final class ExpansionService: ObservableObject {
         from focusedApplication: FocusedApplication?,
         completion: @escaping (String?, FocusedApplication?, String?) -> Void
     ) {
-        let pasteboard = NSPasteboard.general
-        let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
-
-        pasteboard.clearContents()
-        postCopyShortcut()
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-            let text = pasteboard.string(forType: .string)
-            savedPasteboard.restore(to: pasteboard)
-            let captured = text?.isEmpty == false ? text : nil
-            let message = captured == nil ? "No selected text captured." : "Selected text captured for preview."
-            self.lastExpansionStatus = message
-            self.emit(
-                kind: captured == nil ? .actionDenied : .pasteCompleted,
-                severity: captured == nil ? .warning : .info,
-                message: message,
-                focusedApplication: focusedApplication
-            )
-            completion(captured, focusedApplication, message)
-        }
+        let captured = FocusedTextState.selectedText()
+        let message = captured == nil ? "No accessible selected text was found." : "Selected text captured for preview."
+        lastExpansionStatus = message
+        emit(
+            kind: captured == nil ? .actionDenied : .pasteCompleted,
+            severity: captured == nil ? .warning : .info,
+            message: message,
+            focusedApplication: focusedApplication
+        )
+        completion(captured, focusedApplication, message)
     }
 
     func replaceSelection(with text: String, focusedApplication: FocusedApplication?) {
@@ -318,12 +309,14 @@ final class ExpansionService: ObservableObject {
             let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
+            let pasteboardOwner = UUID().uuidString
+            pasteboard.setString(pasteboardOwner, forType: .janusPasteboardOwner)
             self.lastExpansionStatus = "Replacing selected text with transform output"
             self.emit(kind: .pasteStarted, message: self.lastExpansionStatus, focusedApplication: focusedApplication)
             self.postPasteShortcut()
 
             DispatchQueue.main.asyncAfter(deadline: .now() + self.pasteboardRestoreDelay(for: focusedApplication)) {
-                savedPasteboard.restore(to: pasteboard)
+                savedPasteboard.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
                 self.isExpanding = false
                 self.lastExpansionStatus = "Selection transform applied"
                 self.emit(kind: .pasteboardRestored, message: "Pasteboard restored after selection transform.", focusedApplication: focusedApplication)
@@ -670,7 +663,7 @@ final class ExpansionService: ObservableObject {
             focusedApplication: focusedApplication
         ) {
             pasteboard.clearContents()
-            self.write(rendered, to: pasteboard, prefersRichPaste: prefersRichPaste)
+            let pasteboardOwner = self.write(rendered, to: pasteboard, prefersRichPaste: prefersRichPaste)
             self.emit(
                 kind: .pasteStarted,
                 message: "Paste started for \(match.snippet.title).",
@@ -690,7 +683,7 @@ final class ExpansionService: ObservableObject {
 
             let restoreDelay = self.pasteboardRestoreDelay(for: focusedApplication)
             DispatchQueue.main.asyncAfter(deadline: .now() + restoreDelay) {
-                savedPasteboard.restore(to: pasteboard)
+                savedPasteboard.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
                 self.buffer = ""
                 self.isExpanding = false
                 self.lastExpansionStatus = completionStatus
@@ -928,18 +921,6 @@ final class ExpansionService: ObservableObject {
         up?.post(tap: .cghidEventTap)
     }
 
-    private func postCopyShortcut() {
-        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
-        let keyCode = CGKeyCode(kVK_ANSI_C)
-        let flags: CGEventFlags = .maskCommand
-        let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
-        let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
-        down?.flags = flags
-        up?.flags = flags
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
-    }
-
     private func postLeftArrows(count: Int) {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return }
         for _ in 0..<count {
@@ -964,14 +945,18 @@ final class ExpansionService: ObservableObject {
         return emittedCount
     }
 
-    private func write(_ rendered: RenderedInsertion, to pasteboard: NSPasteboard, prefersRichPaste: Bool) {
+    @discardableResult
+    private func write(_ rendered: RenderedInsertion, to pasteboard: NSPasteboard, prefersRichPaste: Bool) -> String {
+        let pasteboardOwner = UUID().uuidString
         guard prefersRichPaste else {
             pasteboard.setString(rendered.text, forType: .string)
-            return
+            pasteboard.setString(pasteboardOwner, forType: .janusPasteboardOwner)
+            return pasteboardOwner
         }
 
         let item = NSPasteboardItem()
         item.setString(rendered.text, forType: .string)
+        item.setString(pasteboardOwner, forType: .janusPasteboardOwner)
         if let markdown = rendered.markdown {
             item.setString(markdown, forType: .markdown)
         }
@@ -986,6 +971,7 @@ final class ExpansionService: ObservableObject {
             item.setData(data, forType: NSPasteboard.PasteboardType(asset.mediaType))
         }
         pasteboard.writeObjects([item])
+        return pasteboardOwner
     }
 
     private func richHTML(for rendered: RenderedInsertion) -> String? {
@@ -1365,7 +1351,10 @@ private struct PasteboardSnapshot {
         } ?? []
     }
 
-    func restore(to pasteboard: NSPasteboard) {
+    func restore(to pasteboard: NSPasteboard, ifOwnedBy pasteboardOwner: String) {
+        guard pasteboard.string(forType: .janusPasteboardOwner) == pasteboardOwner else {
+            return
+        }
         pasteboard.clearContents()
 
         let restoredItems = items.map { values in
@@ -1386,21 +1375,24 @@ private struct FocusedTextState {
     var textBeforeCaret: String
     var selectedLength: Int
 
-    static func current() -> FocusedTextState? {
-        let systemWideElement = AXUIElementCreateSystemWide()
-        var focusedValue: CFTypeRef?
+    static func selectedText() -> String? {
+        guard let focusedElement = focusedElement() else { return nil }
+        var selectedTextValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
-            systemWideElement,
-            kAXFocusedUIElementAttribute as CFString,
-            &focusedValue
+            focusedElement,
+            kAXSelectedTextAttribute as CFString,
+            &selectedTextValue
         ) == .success,
-        let focusedValue,
-        CFGetTypeID(focusedValue) == AXUIElementGetTypeID()
+        let selectedText = selectedTextValue as? String,
+        !selectedText.isEmpty
         else {
             return nil
         }
+        return selectedText
+    }
 
-        let focusedElement = unsafeDowncast(focusedValue as AnyObject, to: AXUIElement.self)
+    static func current() -> FocusedTextState? {
+        guard let focusedElement = focusedElement() else { return nil }
         var textValue: CFTypeRef?
         var rangeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
@@ -1437,6 +1429,22 @@ private struct FocusedTextState {
             textBeforeCaret: nsText.substring(to: selectedRange.location),
             selectedLength: selectedRange.length
         )
+    }
+
+    private static func focusedElement() -> AXUIElement? {
+        let systemWideElement = AXUIElementCreateSystemWide()
+        var focusedValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedValue
+        ) == .success,
+        let focusedValue,
+        CFGetTypeID(focusedValue) == AXUIElementGetTypeID()
+        else {
+            return nil
+        }
+        return unsafeDowncast(focusedValue as AnyObject, to: AXUIElement.self)
     }
 }
 
