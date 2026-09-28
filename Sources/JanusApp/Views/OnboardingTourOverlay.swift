@@ -149,37 +149,25 @@ private struct OnboardingTourOverlay: View {
                 openTarget?()
             } label: {
                 Label("Open This Step", systemImage: targetRect == nil ? "arrow.up.forward.app" : "scope")
-                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .tourButtonStyle()
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .disabled(openTarget == nil)
             .help(targetRect == nil ? "Open the app area for this step" : "Refocus and highlight this step")
 
-            HStack(spacing: 10) {
-                permanentDismissToggle
-
-                Spacer(minLength: 10)
-
-                Button("Back") {
-                    onboarding.back()
-                }
-                .disabled(!onboarding.canGoBack)
-
-                Button("Skip Step") {
-                    onboarding.skipStep()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    permanentDismissToggle
+                    Spacer(minLength: 10)
+                    navigationButtons
                 }
 
-                Button("Dismiss Temporarily") {
-                    onboarding.dismissTemporarily()
+                VStack(alignment: .leading, spacing: 12) {
+                    permanentDismissToggle
+                    navigationButtons
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-
-                Button(stepNumber == stepCount ? "Finish" : "Next") {
-                    onboarding.next()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.accent)
             }
-            .controlSize(.small)
         }
         .padding(18)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -204,9 +192,33 @@ private struct OnboardingTourOverlay: View {
                 .lineLimit(1)
         }
         .toggleStyle(.checkbox)
-        .controlSize(.small)
         .help("Stop showing this tour automatically. You can restart it from Help > Onboarding Tour.")
         .accessibilityLabel("Dismiss permanently")
+    }
+
+    private var navigationButtons: some View {
+        HStack(spacing: 10) {
+            Button("Back") {
+                onboarding.back()
+            }
+            .disabled(!onboarding.canGoBack)
+
+            Button("Skip Step") {
+                onboarding.skipStep()
+            }
+
+            Button("Dismiss Temporarily") {
+                onboarding.dismissTemporarily()
+            }
+
+            Button(stepNumber == stepCount ? "Finish" : "Next") {
+                onboarding.next()
+            }
+            .tourButtonStyle(prominent: true)
+            .tint(theme.accent)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .tourButtonStyle()
     }
 
     private var learnMorePanel: some View {
@@ -225,7 +237,8 @@ private struct OnboardingTourOverlay: View {
     }
 
     private var cardWidth: CGFloat {
-        min(540, max(360, containerSize.width - 48))
+        let preferredWidth = 560 + max(0, theme.uiFontSize - UIFontSizeValidator.defaultSize) * 24
+        return min(preferredWidth, max(360, containerSize.width - 48))
     }
 
     private var isCenteredStep: Bool {
@@ -261,6 +274,23 @@ private struct OnboardingTourOverlay: View {
 
     private func clamp(_ value: CGFloat, min: CGFloat, max: CGFloat) -> CGFloat {
         Swift.max(min, Swift.min(value, max))
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func tourButtonStyle(prominent: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent {
+                buttonStyle(.glassProminent)
+            } else {
+                buttonStyle(.glass)
+            }
+        } else if prominent {
+            buttonStyle(.borderedProminent)
+        } else {
+            buttonStyle(.bordered)
+        }
     }
 }
 

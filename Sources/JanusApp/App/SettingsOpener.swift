@@ -96,5 +96,6 @@ private struct SettingsWindowRoot: View {
         }
         .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
         .font(theme.uiSwiftUIFont)
+        .controlSize(theme.uiControlSize)
     }
 }

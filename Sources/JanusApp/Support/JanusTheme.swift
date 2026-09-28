@@ -61,6 +61,17 @@ struct JanusTheme {
         )
     }
 
+    var uiControlSize: ControlSize {
+        switch uiFontSize {
+        case ..<13:
+            .small
+        case 16...:
+            .large
+        default:
+            .regular
+        }
+    }
+
     var editorCodeSwiftUIFont: Font {
         swiftUIFont(
             family: resolvedCodeFontFamily,

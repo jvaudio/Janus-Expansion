@@ -20,6 +20,7 @@ struct JanusApp: App {
                 .environmentObject(updater)
                 .frame(minWidth: 1040, minHeight: 680)
                 .font(theme.uiSwiftUIFont)
+                .controlSize(theme.uiControlSize)
                 .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
                 .onAppear {
                     onboarding.loadIfNeeded(from: onboardingStateData)
