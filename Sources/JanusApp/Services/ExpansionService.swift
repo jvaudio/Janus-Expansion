@@ -621,7 +621,7 @@ final class ExpansionService: ObservableObject {
         let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
 
         afterRemovingTypedTrigger(
-            characterCount: match.matchedText.count,
+            triggerText: match.matchedText,
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication
         ) {
@@ -736,7 +736,7 @@ final class ExpansionService: ObservableObject {
         )
 
         afterRemovingTypedTrigger(
-            characterCount: match.matchedText.count,
+            triggerText: match.matchedText,
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication
         ) {
@@ -783,14 +783,30 @@ final class ExpansionService: ObservableObject {
     }
 
     private func afterRemovingTypedTrigger(
-        characterCount: Int,
+        triggerText: String,
         shouldDelete: Bool,
         focusedApplication: FocusedApplication?,
         operation: @escaping @MainActor @Sendable () -> Void
     ) {
         let removeAndContinue: @MainActor @Sendable () -> Void = {
             if shouldDelete {
-                self.deleteTypedTrigger(characterCount: characterCount)
+                guard self.canSafelyRemoveTypedTrigger(
+                    triggerText,
+                    from: focusedApplication
+                ) else {
+                    self.resetInputTracking()
+                    self.isExpanding = false
+                    self.lastExpansionStatus = "Expansion canceled because the trigger or caret moved."
+                    self.emit(
+                        kind: .actionDenied,
+                        severity: .warning,
+                        message: self.lastExpansionStatus,
+                        trigger: triggerText,
+                        focusedApplication: focusedApplication
+                    )
+                    return
+                }
+                self.deleteTypedTrigger(characterCount: triggerText.count)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: operation)
         }
@@ -805,6 +821,32 @@ final class ExpansionService: ObservableObject {
         // committed it. Deleting immediately can therefore cross a line boundary
         // while the trigger is still pending in the renderer's input queue.
         DispatchQueue.main.asyncAfter(deadline: .now() + commitDelay, execute: removeAndContinue)
+    }
+
+    private func canSafelyRemoveTypedTrigger(
+        _ triggerText: String,
+        from application: FocusedApplication?
+    ) -> Bool {
+        guard !triggerText.isEmpty,
+              focusedApplicationMatches(application, FocusedApplication.current()),
+              let textState = FocusedTextState.current()
+        else {
+            return false
+        }
+
+        return textState.selectedLength == 0 && textState.textBeforeCaret.hasSuffix(triggerText)
+    }
+
+    private func focusedApplicationMatches(
+        _ expected: FocusedApplication?,
+        _ current: FocusedApplication?
+    ) -> Bool {
+        guard let expected, let current else { return false }
+        if let expectedBundleIdentifier = expected.bundleIdentifier,
+           let currentBundleIdentifier = current.bundleIdentifier {
+            return expectedBundleIdentifier == currentBundleIdentifier
+        }
+        return expected.processName == current.processName
     }
 
     private func requiresAsyncTextInputSettlement(_ application: FocusedApplication?) -> Bool {
@@ -1293,6 +1335,64 @@ private struct PasteboardSnapshot {
         if !restoredItems.isEmpty {
             pasteboard.writeObjects(restoredItems)
         }
+    }
+}
+
+private struct FocusedTextState {
+    var textBeforeCaret: String
+    var selectedLength: Int
+
+    static func current() -> FocusedTextState? {
+        let systemWideElement = AXUIElementCreateSystemWide()
+        var focusedValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            systemWideElement,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedValue
+        ) == .success,
+        let focusedValue,
+        CFGetTypeID(focusedValue) == AXUIElementGetTypeID()
+        else {
+            return nil
+        }
+
+        let focusedElement = unsafeDowncast(focusedValue as AnyObject, to: AXUIElement.self)
+        var textValue: CFTypeRef?
+        var rangeValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            focusedElement,
+            kAXValueAttribute as CFString,
+            &textValue
+        ) == .success,
+        let text = textValue as? String,
+        AXUIElementCopyAttributeValue(
+            focusedElement,
+            kAXSelectedTextRangeAttribute as CFString,
+            &rangeValue
+        ) == .success,
+        let rangeValue,
+        CFGetTypeID(rangeValue) == AXValueGetTypeID()
+        else {
+            return nil
+        }
+
+        let axRange = unsafeDowncast(rangeValue as AnyObject, to: AXValue.self)
+        var selectedRange = CFRange()
+        guard AXValueGetValue(axRange, .cfRange, &selectedRange) else { return nil }
+
+        let nsText = text as NSString
+        guard selectedRange.location >= 0,
+              selectedRange.length >= 0,
+              selectedRange.location <= nsText.length,
+              selectedRange.location + selectedRange.length <= nsText.length
+        else {
+            return nil
+        }
+
+        return FocusedTextState(
+            textBeforeCaret: nsText.substring(to: selectedRange.location),
+            selectedLength: selectedRange.length
+        )
     }
 }
 
