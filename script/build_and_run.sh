@@ -18,11 +18,15 @@ APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
 APP_RESOURCES="$APP_CONTENTS/Resources"
+APP_FRAMEWORKS="$APP_CONTENTS/Frameworks"
 APP_BINARY="$APP_MACOS/$APP_NAME"
 INFO_PLIST="$APP_CONTENTS/Info.plist"
-ENTITLEMENTS_PLIST="$APP_CONTENTS/Janus.entitlements"
+ENTITLEMENTS_PLIST="$ROOT_DIR/.build/Janus.entitlements"
 APP_ICON_SOURCE="$ROOT_DIR/Resources/Janus.icns"
 APP_ICON_NAME="Janus.icns"
+SPARKLE_FRAMEWORK_SOURCE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+SPARKLE_FEED_URL="https://github.com/jvaudio/Janus-Expansion/releases/latest/download/appcast.xml"
+SPARKLE_PUBLIC_KEY="MbLRUFAHl3PBS1R2UmwfQAUw+LA8A1/Gge22yq6jBfk="
 
 is_release_mode() {
   [[ "$MODE" == "--release" || "$MODE" == "release" ]]
@@ -129,6 +133,36 @@ verify_signed_app() {
   /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 }
 
+remove_appledouble() {
+  find "$1" -name '._*' -type f -delete
+}
+
+sign_sparkle_component() {
+  local target="$1"
+  local signing_args=(
+    --force
+    --preserve-metadata=identifier,entitlements,flags
+    --sign "$SIGNING_IDENTITY"
+  )
+
+  if is_release_mode; then
+    signing_args+=(--options runtime --timestamp)
+  fi
+
+  /usr/bin/codesign "${signing_args[@]}" "$target"
+  remove_appledouble "$APP_FRAMEWORKS/Sparkle.framework"
+}
+
+sign_embedded_sparkle() {
+  local sparkle_version="$APP_FRAMEWORKS/Sparkle.framework/Versions/Current"
+
+  sign_sparkle_component "$sparkle_version/Autoupdate"
+  sign_sparkle_component "$sparkle_version/Updater.app"
+  sign_sparkle_component "$sparkle_version/XPCServices/Downloader.xpc"
+  sign_sparkle_component "$sparkle_version/XPCServices/Installer.xpc"
+  sign_sparkle_component "$APP_FRAMEWORKS/Sparkle.framework"
+}
+
 package_release() {
   local dmg_path="$DIST_DIR/$APP_NAME-$APP_VERSION-$RELEASE_ARCH.dmg"
   rm -f "$dmg_path"
@@ -184,6 +218,10 @@ fi
 
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 
+# External volumes can add AppleDouble headers to SwiftPM binary artifacts.
+# Remove only generated metadata before the compiler imports Sparkle's headers.
+find "$ROOT_DIR/.build/artifacts/sparkle" -name '._*' -type f -delete 2>/dev/null || true
+
 if is_release_mode; then
   swift build -c release
   BUILD_BINARY="$(swift build -c release --show-bin-path)/$APP_NAME"
@@ -195,8 +233,19 @@ fi
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS"
 mkdir -p "$APP_RESOURCES"
+mkdir -p "$APP_FRAMEWORKS"
 cp "$BUILD_BINARY" "$APP_BINARY"
 chmod +x "$APP_BINARY"
+
+if [[ ! -d "$SPARKLE_FRAMEWORK_SOURCE" ]]; then
+  echo "error: Sparkle framework artifact was not resolved at $SPARKLE_FRAMEWORK_SOURCE" >&2
+  exit 7
+fi
+/usr/bin/ditto "$SPARKLE_FRAMEWORK_SOURCE" "$APP_FRAMEWORKS/Sparkle.framework"
+
+if ! /usr/bin/otool -l "$APP_BINARY" | grep -q '@executable_path/../Frameworks'; then
+  /usr/bin/install_name_tool -add_rpath '@executable_path/../Frameworks' "$APP_BINARY"
+fi
 
 if [[ -f "$APP_ICON_SOURCE" ]]; then
   cp "$APP_ICON_SOURCE" "$APP_RESOURCES/$APP_ICON_NAME"
@@ -236,6 +285,22 @@ cat >"$INFO_PLIST" <<PLIST
   <string>$MIN_SYSTEM_VERSION</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
+  <key>SUFeedURL</key>
+  <string>$SPARKLE_FEED_URL</string>
+  <key>SUPublicEDKey</key>
+  <string>$SPARKLE_PUBLIC_KEY</string>
+  <key>SUEnableAutomaticChecks</key>
+  <true/>
+  <key>SUAutomaticallyUpdate</key>
+  <false/>
+  <key>SUScheduledCheckInterval</key>
+  <integer>86400</integer>
+  <key>SUEnableSystemProfiling</key>
+  <false/>
+  <key>SUVerifyUpdateBeforeExtraction</key>
+  <true/>
+  <key>SURequireSignedFeed</key>
+  <true/>
 </dict>
 </plist>
 PLIST
@@ -244,29 +309,30 @@ write_entitlements
 
 # External drives may create AppleDouble sidecars that codesign rejects as
 # unexpected bundle subcomponents.
-find "$APP_BUNDLE" -name '._*' -type f -delete
+remove_appledouble "$APP_BUNDLE"
 
 SIGNING_IDENTITY="$(signing_identity)"
+sign_embedded_sparkle
 
 if is_release_mode; then
   /usr/bin/codesign \
     --force \
-    --deep \
     --options runtime \
     --timestamp \
     --sign "$SIGNING_IDENTITY" \
     --identifier "$BUNDLE_ID" \
     --entitlements "$ENTITLEMENTS_PLIST" \
     "$APP_BUNDLE"
+  remove_appledouble "$APP_BUNDLE"
   verify_signed_app
 else
   /usr/bin/codesign \
     --force \
-    --deep \
     --sign "$SIGNING_IDENTITY" \
     --identifier "$BUNDLE_ID" \
     --entitlements "$ENTITLEMENTS_PLIST" \
     "$APP_BUNDLE"
+  remove_appledouble "$APP_BUNDLE"
 fi
 
 open_app() {

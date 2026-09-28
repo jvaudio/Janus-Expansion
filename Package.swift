@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "Janus", targets: ["JanusApp"])
     ],
     dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.10.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.2.2")
     ],
     targets: [
@@ -21,7 +22,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "JanusApp",
-            dependencies: ["JanusCore"]
+            dependencies: [
+                "JanusCore",
+                .product(name: "Sparkle", package: "Sparkle")
+            ]
         ),
         .testTarget(
             name: "JanusCoreTests",

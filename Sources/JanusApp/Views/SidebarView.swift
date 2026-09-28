@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct SidebarView: View {
     @EnvironmentObject private var store: JanusStore
+    @EnvironmentObject private var updater: JanusUpdateController
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -74,7 +75,7 @@ struct SidebarView: View {
                     .padding(.vertical, 10)
 
                 Button {
-                    SettingsOpener.open(store: store)
+                    SettingsOpener.open(store: store, updater: updater)
                 } label: {
                     Label("Settings", systemImage: "slider.horizontal.3")
                         .font(.callout.weight(.medium))

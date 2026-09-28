@@ -7,6 +7,7 @@ struct JanusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = JanusStore()
     @StateObject private var onboarding = OnboardingCoordinator()
+    @StateObject private var updater = JanusUpdateController()
     @AppStorage("janus.onboarding.state") private var onboardingStateData = ""
 
     var body: some Scene {
@@ -16,6 +17,7 @@ struct JanusApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(onboarding)
+                .environmentObject(updater)
                 .frame(minWidth: 1040, minHeight: 680)
                 .font(theme.uiSwiftUIFont)
                 .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
@@ -38,9 +40,15 @@ struct JanusApp: App {
         .commands {
             SidebarCommands()
             ToolbarCommands()
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates...") {
+                    updater.checkForUpdates()
+                }
+                .disabled(!updater.canCheckForUpdates)
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings...") {
-                    SettingsOpener.open(store: store)
+                    SettingsOpener.open(store: store, updater: updater)
                 }
                 .keyboardShortcut(",", modifiers: [.command])
             }
@@ -99,7 +107,7 @@ struct JanusApp: App {
             }
 
             Button("Settings...") {
-                SettingsOpener.open(store: store)
+                SettingsOpener.open(store: store, updater: updater)
             }
 
             Button("Quick Insert") {

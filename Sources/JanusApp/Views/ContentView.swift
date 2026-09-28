@@ -5,6 +5,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: JanusStore
     @EnvironmentObject private var onboarding: OnboardingCoordinator
+    @EnvironmentObject private var updater: JanusUpdateController
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityShowBorders) private var accessibilityShowBorders
     @SceneStorage("janus.libraryPaneCollapsed") private var isLibraryCollapsed = false
@@ -188,7 +189,7 @@ struct ContentView: View {
 
         if force, target == .settings {
             dismissOnboardingSheets()
-            SettingsOpener.open(store: store, onboarding: onboarding)
+            SettingsOpener.open(store: store, onboarding: onboarding, updater: updater)
             return
         }
 

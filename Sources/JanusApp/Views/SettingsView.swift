@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var store: JanusStore
+    @EnvironmentObject private var updater: JanusUpdateController
     @Environment(\.colorScheme) private var colorScheme
     @State private var selectedTab: SettingsTab = .theme
     @State private var accentHexDraft = ""
@@ -355,6 +356,50 @@ struct SettingsView: View {
                         set: { store.library.manifest.settings.systemDiagnosticsEnabled = $0 }
                     ), showsIcon: false, compact: true
                 )
+            }
+
+            SettingsSection(title: "Software Updates") {
+                SettingsRow(label: "Installed") {
+                    Text(updater.installedVersionDescription)
+                        .foregroundStyle(SettingsChrome.primaryText)
+                }
+
+                GeneralToggleCard(
+                    title: "Automatically check for updates",
+                    description: "Check Janus's signed release feed each day and notify you when a new version is available.",
+                    systemImage: nil,
+                    isOn: Binding(
+                        get: { updater.automaticallyChecksForUpdates },
+                        set: { updater.setAutomaticallyChecksForUpdates($0) }
+                    ),
+                    showsIcon: false,
+                    compact: true
+                )
+
+                GeneralToggleCard(
+                    title: "Automatically download updates",
+                    description: "Download verified updates in the background so they are ready to install when you choose.",
+                    systemImage: nil,
+                    isOn: Binding(
+                        get: { updater.automaticallyDownloadsUpdates },
+                        set: { updater.setAutomaticallyDownloadsUpdates($0) }
+                    ),
+                    showsIcon: false,
+                    compact: true
+                )
+                .disabled(!updater.automaticallyChecksForUpdates)
+
+                HStack(alignment: .center, spacing: 12) {
+                    Button("Check for Updates...") {
+                        updater.checkForUpdates()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!updater.canCheckForUpdates)
+
+                    Text(updater.availabilityDescription)
+                        .font(.caption)
+                        .foregroundStyle(SettingsChrome.tertiaryText)
+                }
             }
 
             BuiltInSnippetsSettingsView()
