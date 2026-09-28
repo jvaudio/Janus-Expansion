@@ -85,8 +85,10 @@ struct ContentView: View {
                 }
             }
         }
-        .background(theme.background)
-        .ignoresSafeArea(.container, edges: .top)
+        .background {
+            theme.background
+                .ignoresSafeArea()
+        }
         .overlay {
             WindowChromeConfigurator()
                 .frame(width: 0, height: 0)
