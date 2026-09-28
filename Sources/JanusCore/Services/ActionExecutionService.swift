@@ -136,10 +136,7 @@ public enum ActionExecutionService {
 
     public static func requestedCapabilities(for snippet: Snippet) -> [ActionCapability] {
         guard let action = snippet.action else { return [] }
-        if !action.requestedCapabilities.isEmpty {
-            return stable(action.requestedCapabilities)
-        }
-        return inferredCapabilities(for: action)
+        return stable(action.requestedCapabilities + inferredCapabilities(for: action))
     }
 
     public static func inferredCapabilities(for action: ActionDefinition) -> [ActionCapability] {
@@ -147,9 +144,9 @@ public enum ActionExecutionService {
 
         switch action.kind {
         case .shell:
-            capabilities.append(.shell)
+            capabilities += [.shell, .fullHostAccess]
         case .script:
-            capabilities.append(.appleScript)
+            capabilities += [.appleScript, .fullHostAccess]
         case .javaScript:
             capabilities.append(.javaScript)
         case .keyMacro:
@@ -311,7 +308,17 @@ public enum ActionExecutionService {
         for request: ActionExecutionRequest,
         action: ActionDefinition
     ) -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+        let inheritedEnvironment = ProcessInfo.processInfo.environment
+        var environment: [String: String] = [
+            "PATH": inheritedEnvironment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": inheritedEnvironment["HOME"] ?? NSHomeDirectory(),
+            "TMPDIR": inheritedEnvironment["TMPDIR"] ?? NSTemporaryDirectory()
+        ]
+        for key in ["LANG", "LC_ALL", "LC_CTYPE", "SHELL"] {
+            if let value = inheritedEnvironment[key] {
+                environment[key] = value
+            }
+        }
         for key in action.environmentKeys {
             if let value = request.environment[key] {
                 environment[key] = value

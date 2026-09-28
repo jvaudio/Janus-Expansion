@@ -30,7 +30,7 @@ struct ActionExecutionServiceTests {
             trust: .trusted,
             action: ActionDefinition(kind: .shell, source: "date")
         )
-        let policy = ActionExecutionPolicy(allowedCapabilities: [.shell])
+        let policy = ActionExecutionPolicy(allowedCapabilities: [.fullHostAccess, .shell])
 
         let result = ActionExecutionService.validate(ActionExecutionRequest(snippet: snippet, policy: policy))
 
@@ -52,7 +52,29 @@ struct ActionExecutionServiceTests {
         let capabilities = ActionExecutionService.requestedCapabilities(for: snippet)
 
         #expect(result.status == .denied)
-        #expect(capabilities == [.network, .shell])
+        #expect(capabilities == [.fullHostAccess, .network, .shell])
+    }
+
+    @Test("explicit declarations cannot suppress inherent action capabilities")
+    func explicitDeclarationsCannotSuppressCapabilities() {
+        let snippet = Snippet(
+            title: "Declared Shell",
+            triggers: [],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(
+                kind: .shell,
+                source: "curl https://example.com",
+                requestedCapabilities: [.shell]
+            )
+        )
+
+        #expect(ActionExecutionService.requestedCapabilities(for: snippet) == [
+            .fullHostAccess,
+            .network,
+            .shell
+        ])
     }
 
     @Test("builds execution policy from persisted grants")
@@ -73,7 +95,7 @@ struct ActionExecutionServiceTests {
         ))
         ActionPermissionGrantService.grant(
             snippetID: snippet.id,
-            capabilities: [.shell],
+            capabilities: [.fullHostAccess, .shell],
             grantedAt: Date(timeIntervalSince1970: 200),
             grants: &grants
         )
@@ -84,7 +106,7 @@ struct ActionExecutionServiceTests {
 
         #expect(denied.status == .denied)
         #expect(allowed.status == .succeeded)
-        #expect(grants.first?.capabilities == [.shell])
+        #expect(grants.first?.capabilities == [.fullHostAccess, .shell])
     }
 
     @Test("revokes persisted grants")
@@ -117,7 +139,7 @@ struct ActionExecutionServiceTests {
 
         #expect(summary.isImported)
         #expect(summary.actionKind == .script)
-        #expect(summary.requestedCapabilities == [.appleScript, .selectionRead])
+        #expect(summary.requestedCapabilities == [.appleScript, .fullHostAccess, .selectionRead])
         #expect(summary.validation.status == .denied)
     }
 
@@ -133,7 +155,7 @@ struct ActionExecutionServiceTests {
             action: ActionDefinition(kind: .shell, source: "date")
         )
         let policy = ActionExecutionPolicy(
-            allowedCapabilities: [.shell],
+            allowedCapabilities: [.fullHostAccess, .shell],
             requiresTrustedSnippet: false,
             requiresTrustedPackage: true
         )
@@ -297,7 +319,7 @@ struct ActionExecutionServiceTests {
 
         let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
             snippet: snippet,
-            policy: ActionExecutionPolicy(allowedCapabilities: [.shell])
+            policy: ActionExecutionPolicy(allowedCapabilities: [.fullHostAccess, .shell])
         ))
 
         #expect(record.result.status == .succeeded)
@@ -318,12 +340,37 @@ struct ActionExecutionServiceTests {
 
         let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
             snippet: snippet,
-            policy: ActionExecutionPolicy(allowedCapabilities: [.shell, .selectionRead]),
+            policy: ActionExecutionPolicy(allowedCapabilities: [.fullHostAccess, .shell, .selectionRead]),
             context: ExpansionContext(selectedText: "selected text")
         ))
 
         #expect(record.result.status == .succeeded)
         #expect(record.renderedInsertion?.text == "selected text")
+    }
+
+    @Test("passes only explicitly requested environment values")
+    func filtersShellEnvironment() {
+        let snippet = Snippet(
+            title: "Filtered Environment",
+            triggers: [],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(
+                kind: .shell,
+                source: "printf \"$JANUS_ALLOWED:${JANUS_BLOCKED-unset}\"",
+                environmentKeys: ["JANUS_ALLOWED"]
+            )
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            environment: ["JANUS_ALLOWED": "yes", "JANUS_BLOCKED": "secret"],
+            policy: ActionExecutionPolicy(allowedCapabilities: [.fullHostAccess, .shell])
+        ))
+
+        #expect(record.result.status == .succeeded)
+        #expect(record.renderedInsertion?.text == "yes:unset")
     }
 
     @Test("times out long running shell actions")
@@ -339,7 +386,7 @@ struct ActionExecutionServiceTests {
 
         let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
             snippet: snippet,
-            policy: ActionExecutionPolicy(allowedCapabilities: [.shell], timeoutSeconds: 0.05)
+            policy: ActionExecutionPolicy(allowedCapabilities: [.fullHostAccess, .shell], timeoutSeconds: 0.05)
         ))
 
         #expect(record.result.status == .timedOut)
@@ -363,7 +410,7 @@ struct ActionExecutionServiceTests {
 
         let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
             snippet: snippet,
-            policy: ActionExecutionPolicy(allowedCapabilities: [.appleScript], timeoutSeconds: 10)
+            policy: ActionExecutionPolicy(allowedCapabilities: [.appleScript, .fullHostAccess], timeoutSeconds: 10)
         ))
 
         #expect(record.result.status == .succeeded)

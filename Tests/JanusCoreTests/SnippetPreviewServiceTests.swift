@@ -65,8 +65,8 @@ struct SnippetPreviewServiceTests {
         let report = SnippetPreviewService.preview(snippet: snippet)
 
         #expect(report.status == .actionDenied)
-        #expect(report.actionReview?.requestedCapabilities == [.shell])
-        #expect(report.messages.contains("Action requires ungranted capabilities: shell."))
+        #expect(report.actionReview?.requestedCapabilities == [.fullHostAccess, .shell])
+        #expect(report.messages.contains("Action requires ungranted capabilities: fullHostAccess, shell."))
     }
 
     @Test("honors paste mode during rendering")

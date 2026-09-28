@@ -898,6 +898,7 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
 }
 
 public enum ActionCapability: String, Codable, CaseIterable, Sendable {
+    case fullHostAccess
     case shell
     case appleScript
     case javaScript
