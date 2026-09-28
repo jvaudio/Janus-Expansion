@@ -163,44 +163,26 @@ enum EspansoPackageInstallService {
     }
 
     @discardableResult
-    private static func runGit(_ arguments: [String], in directory: URL, allowFailure: Bool = false) async throws -> CommandResult {
-        try await Task.detached {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = arguments
-            process.currentDirectoryURL = directory
-
-            var environment = ProcessInfo.processInfo.environment
-            environment["GIT_TERMINAL_PROMPT"] = "0"
-            process.environment = environment
-
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.standardOutput = stdout
-            process.standardError = stderr
-
-            try process.run()
-            process.waitUntilExit()
-
-            let result = CommandResult(
-                exitCode: process.terminationStatus,
-                standardOutput: String(data: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "",
-                standardError: String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    private static func runGit(_ arguments: [String], in directory: URL, allowFailure: Bool = false) async throws -> BoundedProcessResult {
+        var environment = ProcessInfo.processInfo.environment
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        let command = "git \(arguments.joined(separator: " "))"
+        let result: BoundedProcessResult
+        do {
+            result = try await BoundedProcessRunner.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+                arguments: arguments,
+                currentDirectoryURL: directory,
+                environment: environment
             )
-
-            if result.exitCode != 0, !allowFailure {
-                throw EspansoPackageInstallError.gitFailed("git \(arguments.joined(separator: " "))", result.standardError)
-            }
-
-            return result
-        }.value
+        } catch {
+            throw EspansoPackageInstallError.gitFailed(command, error.localizedDescription)
+        }
+        if result.exitCode != 0, !allowFailure {
+            throw EspansoPackageInstallError.gitFailed(command, result.standardError)
+        }
+        return result
     }
-}
-
-private struct CommandResult: Sendable {
-    var exitCode: Int32
-    var standardOutput: String
-    var standardError: String
 }
 
 enum EspansoPackageInstallError: LocalizedError {
