@@ -24,8 +24,11 @@ final class ExpansionService: ObservableObject {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var eventMonitor: Any?
+    private var workspaceActivationObserver: NSObjectProtocol?
     private var permissionRefreshTask: Task<Void, Never>?
     private var buffer = ""
+    private var bufferApplicationKey: String?
+    private var lastBufferedInputAt: Date?
     private var isExpanding = false
     private var libraryProvider: (() -> JanusLibrary)?
     private var cachedMatcher: CompiledSnippetMatcher?
@@ -44,6 +47,18 @@ final class ExpansionService: ObservableObject {
         self.libraryProvider = libraryProvider
         refreshPermissionStatus(prompt: false)
 
+        if workspaceActivationObserver == nil {
+            workspaceActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.resetInputTracking()
+                }
+            }
+        }
+
         guard eventTap == nil, eventMonitor == nil else {
             isMonitoring = true
             return
@@ -52,9 +67,15 @@ final class ExpansionService: ObservableObject {
         startEventTap()
 
         if eventTap == nil {
-            eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            eventMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] event in
                 Task { @MainActor in
-                    self?.handle(event, source: "NSEvent")
+                    if event.type == .keyDown {
+                        self?.handle(event, source: "NSEvent")
+                    } else {
+                        self?.resetInputTracking()
+                    }
                 }
             }
             monitorSource = eventMonitor == nil ? "None" : "NSEvent"
@@ -82,14 +103,18 @@ final class ExpansionService: ObservableObject {
         if let eventMonitor {
             NSEvent.removeMonitor(eventMonitor)
         }
+        if let workspaceActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivationObserver)
+        }
         runLoopSource = nil
         eventTap = nil
         eventMonitor = nil
+        workspaceActivationObserver = nil
         permissionRefreshTask?.cancel()
         permissionRefreshTask = nil
         isMonitoring = false
         monitorSource = "None"
-        buffer = ""
+        resetInputTracking()
         lastExpansionStatus = "Expansion monitor stopped"
         emit(kind: .monitorFailed, severity: .warning, message: lastExpansionStatus)
     }
@@ -122,7 +147,7 @@ final class ExpansionService: ObservableObject {
     }
 
     func reconfigure() {
-        buffer = ""
+        resetInputTracking()
         cachedMatcher = nil
         cachedMatcherSignature = nil
     }
@@ -304,6 +329,9 @@ final class ExpansionService: ObservableObject {
 
     private func startEventTap() {
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+            | CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
+            | CGEventMask(1 << CGEventType.rightMouseDown.rawValue)
+            | CGEventMask(1 << CGEventType.otherMouseDown.rawValue)
         let userInfo = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -342,6 +370,12 @@ final class ExpansionService: ObservableObject {
         handle(input, source: "CGEvent tap")
     }
 
+    fileprivate func resetInputTracking() {
+        buffer = ""
+        bufferApplicationKey = nil
+        lastBufferedInputAt = nil
+    }
+
     private func handle(_ event: NSEvent, source: String) {
         handle(KeyboardInput(
             keyCode: event.keyCode,
@@ -354,8 +388,19 @@ final class ExpansionService: ObservableObject {
         guard !isExpanding else { return }
 
         guard let library = libraryProvider?(), library.manifest.settings.expansionEnabled else {
-            buffer = ""
+            resetInputTracking()
             return
+        }
+
+        let focusedApplication = FocusedApplication.current()
+        let applicationKey = focusedApplication.map {
+            ($0.bundleIdentifier ?? $0.processName) + "\u{1f}" + $0.processName
+        }
+        if bufferApplicationKey != nil, bufferApplicationKey != applicationKey {
+            resetInputTracking()
+        }
+        if let lastBufferedInputAt, Date().timeIntervalSince(lastBufferedInputAt) > 2 {
+            resetInputTracking()
         }
 
         guard shouldTrack(input), let characters = input.characters, !characters.isEmpty else {
@@ -363,6 +408,8 @@ final class ExpansionService: ObservableObject {
             return
         }
 
+        bufferApplicationKey = applicationKey
+        lastBufferedInputAt = Date()
         buffer.append(characters)
         if buffer.count > maxBufferLength {
             buffer = String(buffer.suffix(maxBufferLength))
@@ -370,9 +417,7 @@ final class ExpansionService: ObservableObject {
         observedKeyCount += 1
         lastObservedInput = redactedInputDescription(characters)
         lastExpansionStatus = "Observed input via \(source)"
-        emit(kind: .inputObserved, message: lastExpansionStatus, focusedApplication: FocusedApplication.current())
-
-        let focusedApplication = FocusedApplication.current()
+        emit(kind: .inputObserved, message: lastExpansionStatus, focusedApplication: focusedApplication)
         let matcher = matcher(for: library)
 
         guard let match = matcher.match(buffer: buffer, focusedApplication: focusedApplication) else {
@@ -392,6 +437,7 @@ final class ExpansionService: ObservableObject {
     private func shouldTrack(_ input: KeyboardInput) -> Bool {
         let flags = NSEvent.ModifierFlags(rawValue: input.modifierFlagsRawValue).intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
+            resetInputTracking()
             return false
         }
 
@@ -402,7 +448,7 @@ final class ExpansionService: ObservableObject {
             }
             return false
         case kVK_Escape, kVK_Return, kVK_Tab, kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow:
-            buffer = ""
+            resetInputTracking()
             return false
         default:
             return true
@@ -412,7 +458,7 @@ final class ExpansionService: ObservableObject {
     private func resetBufferIfNeeded(for input: KeyboardInput) {
         switch Int(input.keyCode) {
         case kVK_Escape, kVK_Return, kVK_Tab, kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow:
-            buffer = ""
+            resetInputTracking()
         default:
             break
         }
@@ -1181,6 +1227,11 @@ private let expansionEventTapCallback: CGEventTapCallBack = { _, type, event, us
     }
 
     guard type == .keyDown else {
+        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
+            Task { @MainActor in
+                service.resetInputTracking()
+            }
+        }
         return Unmanaged.passUnretained(event)
     }
 
