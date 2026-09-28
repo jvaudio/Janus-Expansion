@@ -29,6 +29,45 @@ public struct AppScopeEvaluation: Codable, Equatable, Sendable {
 
 public enum AppScopeEvaluationService {
     public static func evaluate(
+        appRules: [AppRule],
+        focusedApplication: FocusedApplication?
+    ) -> AppScopeEvaluation {
+        guard !appRules.isEmpty else {
+            return AppScopeEvaluation(status: .unrestricted, message: "Janus is available in all apps.")
+        }
+
+        guard let focusedApplication else {
+            return AppScopeEvaluation(
+                status: .missingFocusedApplication,
+                message: "Global app rules are active, but no focused app context is available."
+            )
+        }
+
+        let matchingRules = appRules.filter {
+            matches($0.scope, focusedApplication: focusedApplication)
+        }
+
+        if let blockedRule = matchingRules.first(where: { !$0.scope.isEnabled }) {
+            return AppScopeEvaluation(
+                status: .blockedByMatchingRule,
+                message: "Janus is disabled in \(focusedApplication.processName) by \(blockedRule.name)."
+            )
+        }
+
+        if let allowedRule = matchingRules.first {
+            return AppScopeEvaluation(
+                status: .allowedByMatchingRule,
+                message: "Janus is enabled in \(focusedApplication.processName) by \(allowedRule.name)."
+            )
+        }
+
+        return AppScopeEvaluation(
+            status: .allowedByDefaultNoMatch,
+            message: "No global app rule matches \(focusedApplication.processName); Janus remains available."
+        )
+    }
+
+    public static func evaluate(
         snippet: Snippet,
         focusedApplication: FocusedApplication?
     ) -> AppScopeEvaluation {

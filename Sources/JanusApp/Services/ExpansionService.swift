@@ -31,6 +31,7 @@ final class ExpansionService: ObservableObject {
     private var buffer = ""
     private var bufferApplicationKey: String?
     private var lastBufferedInputAt: Date?
+    private var lastGlobalAppRuleDenialKey: String?
     private var isExpanding = false
     private var libraryProvider: (() -> JanusLibrary)?
     private var cachedMatcher: CompiledSnippetMatcher?
@@ -189,19 +190,21 @@ final class ExpansionService: ObservableObject {
 
     func runManualExpansionTest(library: JanusLibrary, triggerText: String = ":gm") {
         refreshPermissionStatus(prompt: false)
+        let focusedApplication = FocusedApplication.current()
+        guard allowsGlobalExpansion(in: library, focusedApplication: focusedApplication) else { return }
         let matcher = matcher(for: library)
 
-        guard let match = matcher.match(buffer: triggerText, focusedApplication: FocusedApplication.current()) else {
+        guard let match = matcher.match(buffer: triggerText, focusedApplication: focusedApplication) else {
             lastExpansionStatus = "Manual test did not match \(triggerText)"
-            emit(kind: .matcherMiss, severity: .warning, message: lastExpansionStatus, trigger: triggerText, focusedApplication: FocusedApplication.current())
+            emit(kind: .matcherMiss, severity: .warning, message: lastExpansionStatus, trigger: triggerText, focusedApplication: focusedApplication)
             return
         }
 
         lastExpansionStatus = "Manual test matched \(match.matchedText); posting expansion"
-        emitMatch(match, focusedApplication: FocusedApplication.current(), message: lastExpansionStatus)
+        emitMatch(match, focusedApplication: focusedApplication, message: lastExpansionStatus)
         expand(
             match,
-            focusedApplication: FocusedApplication.current(),
+            focusedApplication: focusedApplication,
             shouldDeleteTypedTrigger: false,
             prefersRichPaste: library.manifest.settings.richPasteEnabled
         )
@@ -239,6 +242,9 @@ final class ExpansionService: ObservableObject {
         let trigger = snippet.triggers.first ?? SnippetTrigger(kind: .exact, value: snippet.title)
         let pasteboard = NSPasteboard.general
         let library = libraryProvider?()
+        if let library {
+            guard allowsGlobalExpansion(in: library, focusedApplication: focusedApplication) else { return }
+        }
         let rendered = ExpansionRenderer.render(
             snippet: snippet,
             context: ExpansionContext(
@@ -436,6 +442,7 @@ final class ExpansionService: ObservableObject {
         }
 
         let focusedApplication = FocusedApplication.current()
+        guard allowsGlobalExpansion(in: library, focusedApplication: focusedApplication) else { return }
         let applicationKey = focusedApplication.map {
             ($0.bundleIdentifier ?? $0.processName) + "\u{1f}" + $0.processName
         }
@@ -515,6 +522,9 @@ final class ExpansionService: ObservableObject {
         prefersRichPaste: Bool = true
     ) {
         let library = libraryProvider?()
+        if let library {
+            guard allowsGlobalExpansion(in: library, focusedApplication: focusedApplication) else { return }
+        }
         let pasteboard = NSPasteboard.general
         guard match.snippet.insertionMode != .action else {
             isExpanding = true
@@ -852,6 +862,37 @@ final class ExpansionService: ObservableObject {
             return nil
         }
         return pasteboard.string(forType: .string)
+    }
+
+    private func allowsGlobalExpansion(
+        in library: JanusLibrary,
+        focusedApplication: FocusedApplication?
+    ) -> Bool {
+        let evaluation = AppScopeEvaluationService.evaluate(
+            appRules: library.manifest.appRules,
+            focusedApplication: focusedApplication
+        )
+        guard !evaluation.isAllowed else {
+            lastGlobalAppRuleDenialKey = nil
+            return true
+        }
+
+        resetInputTracking()
+        lastExpansionStatus = evaluation.message
+        let applicationKey = focusedApplication.map {
+            ($0.bundleIdentifier ?? $0.processName) + "\u{1f}" + $0.processName
+        } ?? "missing"
+        let denialKey = applicationKey + "\u{1f}" + evaluation.message
+        if denialKey != lastGlobalAppRuleDenialKey {
+            emit(
+                kind: .appScopeMiss,
+                severity: .warning,
+                message: evaluation.message,
+                focusedApplication: focusedApplication
+            )
+            lastGlobalAppRuleDenialKey = denialKey
+        }
+        return false
     }
 
     private func triggerCommitDelay(for application: FocusedApplication?) -> TimeInterval {

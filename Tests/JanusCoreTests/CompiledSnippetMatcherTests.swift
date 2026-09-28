@@ -83,6 +83,30 @@ struct CompiledSnippetMatcherTests {
         #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: safari).status == .allowedByDefaultNoMatch)
     }
 
+    @Test("global app rules block expansion and deny conflicting rules")
+    func globalAppRuleEvaluationStates() {
+        let passwordManager = FocusedApplication(
+            bundleIdentifier: "com.1password.1password",
+            processName: "1Password"
+        )
+        let notes = FocusedApplication(bundleIdentifier: "com.apple.Notes", processName: "Notes")
+        let rules = [
+            AppRule(
+                name: "Allow 1Password",
+                scope: AppScopeRule(processNameRegex: "1Password", isEnabled: true)
+            ),
+            AppRule(
+                name: "Disable password managers",
+                scope: AppScopeRule(processNameRegex: "1Password|Keychain", isEnabled: false)
+            )
+        ]
+
+        #expect(AppScopeEvaluationService.evaluate(appRules: [], focusedApplication: nil).status == .unrestricted)
+        #expect(AppScopeEvaluationService.evaluate(appRules: rules, focusedApplication: nil).status == .missingFocusedApplication)
+        #expect(AppScopeEvaluationService.evaluate(appRules: rules, focusedApplication: passwordManager).status == .blockedByMatchingRule)
+        #expect(AppScopeEvaluationService.evaluate(appRules: rules, focusedApplication: notes).status == .allowedByDefaultNoMatch)
+    }
+
     @Test("supports regex triggers")
     func regexMatch() {
         let snippet = Snippet(
