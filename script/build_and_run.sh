@@ -8,6 +8,9 @@ MIN_SYSTEM_VERSION="14.0"
 SIGNING_IDENTITY_NAME="Janus Local Development Code Signing"
 SIGNING_IMPORT_PASSWORD="janus-local-dev"
 RELEASE_SIGNING_IDENTITY="${JANUS_RELEASE_SIGNING_IDENTITY:-Developer ID Application}"
+APP_VERSION="${JANUS_APP_VERSION:-0.0.0-dev}"
+APP_BUILD="${JANUS_APP_BUILD:-$(git rev-list --count HEAD)}"
+RELEASE_ARCH="${JANUS_RELEASE_ARCH:-$(uname -m)}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -124,21 +127,47 @@ PLIST
 
 verify_release() {
   /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
-  /usr/sbin/spctl --assess --type execute --verbose "$APP_BUNDLE"
 
   if [[ -n "${JANUS_NOTARY_PROFILE:-}" ]]; then
     ARCHIVE="$DIST_DIR/$APP_NAME.zip"
     /usr/bin/ditto -c -k --keepParent "$APP_BUNDLE" "$ARCHIVE"
     /usr/bin/xcrun notarytool submit "$ARCHIVE" --keychain-profile "$JANUS_NOTARY_PROFILE" --wait
     /usr/bin/xcrun stapler staple "$APP_BUNDLE"
+    /usr/bin/xcrun stapler validate "$APP_BUNDLE"
+    /usr/sbin/spctl --assess --type execute --verbose "$APP_BUNDLE"
   else
-    echo "warning: skipping notarization because JANUS_NOTARY_PROFILE is not set" >&2
+    echo "warning: release is Developer-ID signed but not notarized because JANUS_NOTARY_PROFILE is not set" >&2
   fi
+}
+
+package_release() {
+  local dmg_path="$DIST_DIR/$APP_NAME-$APP_VERSION-$RELEASE_ARCH.dmg"
+  rm -f "$dmg_path"
+  /usr/bin/hdiutil create \
+    -volname "$APP_NAME" \
+    -srcfolder "$APP_BUNDLE" \
+    -ov \
+    -format UDZO \
+    "$dmg_path"
+  /usr/bin/hdiutil verify "$dmg_path"
+  /usr/bin/shasum -a 256 "$dmg_path"
+  echo "Release disk image verified at $dmg_path"
 }
 
 if [[ "$MODE" == "--init-signing" || "$MODE" == "init-signing" ]]; then
   init_signing_identity
   exit 0
+fi
+
+if is_release_mode; then
+  if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9]+)*$ ]]; then
+    echo "error: set JANUS_APP_VERSION to a semantic version such as 0.1.6" >&2
+    exit 5
+  fi
+  if [[ ! "$APP_BUILD" =~ ^[0-9]+$ ]] || (( APP_BUILD < 1 )); then
+    echo "error: JANUS_APP_BUILD must be a positive integer" >&2
+    exit 5
+  fi
 fi
 
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
@@ -176,6 +205,10 @@ cat >"$INFO_PLIST" <<PLIST
   <string>$APP_NAME</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$APP_VERSION</string>
+  <key>CFBundleVersion</key>
+  <string>$APP_BUILD</string>
   <key>LSMinimumSystemVersion</key>
   <string>$MIN_SYSTEM_VERSION</string>
   <key>NSPrincipalClass</key>
@@ -238,7 +271,7 @@ case "$MODE" in
     pgrep -x "$APP_NAME" >/dev/null
     ;;
   --release|release)
-    echo "Release app verified at $APP_BUNDLE"
+    package_release
     ;;
   *)
     echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--release]" >&2
