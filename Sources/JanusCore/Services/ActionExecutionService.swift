@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct ActionExecutionRequest: Sendable {
     public var snippet: Snippet
@@ -23,6 +24,9 @@ public struct ActionExecutionRequest: Sendable {
 }
 
 public enum ActionExecutionService {
+    private static let maximumTimeoutSeconds: TimeInterval = 300
+    private static let maximumCapturedOutputBytes = 1_048_576
+
     public static func validate(_ request: ActionExecutionRequest) -> ActionExecutionResult {
         evaluate(request)
     }
@@ -110,9 +114,13 @@ public enum ActionExecutionService {
         }
 
         guard let timeout = request.snippet.action?.timeoutSeconds,
-              timeout <= request.policy.timeoutSeconds
+              timeout.isFinite,
+              timeout > 0,
+              request.policy.timeoutSeconds.isFinite,
+              request.policy.timeoutSeconds > 0,
+              timeout <= min(request.policy.timeoutSeconds, maximumTimeoutSeconds)
         else {
-            return ActionExecutionResult(status: .denied, message: "Action timeout exceeds the execution policy.")
+            return ActionExecutionResult(status: .denied, message: "Action timeout is outside the execution policy.")
         }
 
         return ActionExecutionResult(status: .succeeded, message: "Action is trusted and ready for constrained execution.")
@@ -263,9 +271,32 @@ public enum ActionExecutionService {
             )
         }
 
-        let timeout = DispatchTime.now() + .milliseconds(max(50, Int(action.timeoutSeconds * 1_000)))
+        let processID = process.processIdentifier
+        let ownsProcessGroup = setpgid(processID, processID) == 0
+        let outputCollector = PipeCollector(
+            handle: outputPipe.fileHandleForReading,
+            maximumBytes: maximumCapturedOutputBytes
+        )
+        let errorCollector = PipeCollector(
+            handle: errorPipe.fileHandleForReading,
+            maximumBytes: maximumCapturedOutputBytes
+        )
+        outputCollector.start()
+        errorCollector.start()
+        outputPipe.fileHandleForWriting.closeFile()
+        errorPipe.fileHandleForWriting.closeFile()
+
+        let timeoutMilliseconds = max(50, Int(action.timeoutSeconds * 1_000))
+        let timeout = DispatchTime.now() + .milliseconds(timeoutMilliseconds)
         guard semaphore.wait(timeout: timeout) == .success else {
-            process.terminate()
+            terminate(
+                process: process,
+                processID: processID,
+                ownsProcessGroup: ownsProcessGroup,
+                semaphore: semaphore
+            )
+            outputCollector.stop()
+            errorCollector.stop()
             let result = ActionExecutionResult(
                 status: .timedOut,
                 message: "\(action.kind.displayName) execution exceeded \(formattedTimeout(action.timeoutSeconds))."
@@ -280,8 +311,10 @@ public enum ActionExecutionService {
             )
         }
 
-        let output = string(from: outputPipe)
-        let errorOutput = string(from: errorPipe)
+        outputCollector.waitForCompletion()
+        errorCollector.waitForCompletion()
+        let output = outputCollector.stringValue
+        let errorOutput = errorCollector.stringValue
         let status: ActionExecutionStatus = process.terminationStatus == 0 ? .succeeded : .failed
         let message = status == .succeeded
             ? "\(action.kind.displayName) executed."
@@ -340,9 +373,25 @@ public enum ActionExecutionService {
         return environment
     }
 
-    private static func string(from pipe: Pipe) -> String {
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8) ?? ""
+    private static func terminate(
+        process: Process,
+        processID: pid_t,
+        ownsProcessGroup: Bool,
+        semaphore: DispatchSemaphore
+    ) {
+        if ownsProcessGroup {
+            _ = Darwin.kill(-processID, SIGTERM)
+        } else {
+            process.terminate()
+        }
+        if semaphore.wait(timeout: .now() + .milliseconds(250)) != .success {
+            if ownsProcessGroup {
+                _ = Darwin.kill(-processID, SIGKILL)
+            } else {
+                _ = Darwin.kill(processID, SIGKILL)
+            }
+            _ = semaphore.wait(timeout: .now() + .milliseconds(250))
+        }
     }
 
     private static func elapsedMilliseconds(since date: Date) -> Int {
@@ -364,6 +413,55 @@ public enum ActionExecutionService {
             result: result,
             log: ActionExecutionLogFactory.make(request: request, result: result)
         )
+    }
+}
+
+private final class PipeCollector: @unchecked Sendable {
+    private let handle: FileHandle
+    private let maximumBytes: Int
+    private let lock = NSLock()
+    private let completion = DispatchGroup()
+    private var data = Data()
+
+    init(handle: FileHandle, maximumBytes: Int) {
+        self.handle = handle
+        self.maximumBytes = maximumBytes
+    }
+
+    func start() {
+        completion.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer { self.completion.leave() }
+            while true {
+                guard let chunk = try? self.handle.read(upToCount: 65_536),
+                      !chunk.isEmpty
+                else {
+                    return
+                }
+                self.lock.lock()
+                let remaining = max(0, self.maximumBytes - self.data.count)
+                if remaining > 0 {
+                    self.data.append(chunk.prefix(remaining))
+                }
+                self.lock.unlock()
+            }
+        }
+    }
+
+    func stop() {
+        try? handle.close()
+        _ = completion.wait(timeout: .now() + .seconds(1))
+    }
+
+    func waitForCompletion() {
+        completion.wait()
+    }
+
+    var stringValue: String {
+        lock.lock()
+        let captured = data
+        lock.unlock()
+        return String(data: captured, encoding: .utf8) ?? ""
     }
 }
 

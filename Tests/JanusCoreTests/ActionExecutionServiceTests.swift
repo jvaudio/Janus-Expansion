@@ -327,6 +327,55 @@ struct ActionExecutionServiceTests {
         #expect(record.log.redactedOutput == "Redacted")
     }
 
+    @Test("drains verbose shell output without deadlocking")
+    func drainsVerboseShellOutput() {
+        let snippet = Snippet(
+            title: "Verbose Shell",
+            triggers: [],
+            markdown: "{{result}}",
+            insertionMode: .action,
+            trust: .trusted,
+            action: ActionDefinition(
+                kind: .shell,
+                source: "yes x | head -c 200000",
+                timeoutSeconds: 2
+            )
+        )
+
+        let record = ActionExecutionService.executeWithLog(ActionExecutionRequest(
+            snippet: snippet,
+            policy: ActionExecutionPolicy(
+                allowedCapabilities: [.fullHostAccess, .shell],
+                timeoutSeconds: 2
+            )
+        ))
+
+        #expect(record.result.status == .succeeded)
+        #expect(record.renderedInsertion?.text.count == 199_999)
+    }
+
+    @Test("rejects invalid action timeouts")
+    func rejectsInvalidTimeouts() {
+        for timeout in [-1, 0, .infinity, 301] as [TimeInterval] {
+            let snippet = Snippet(
+                title: "Invalid Timeout",
+                triggers: [],
+                markdown: "{{result}}",
+                insertionMode: .action,
+                trust: .trusted,
+                action: ActionDefinition(kind: .shell, source: "date", timeoutSeconds: timeout)
+            )
+            let result = ActionExecutionService.validate(ActionExecutionRequest(
+                snippet: snippet,
+                policy: ActionExecutionPolicy(
+                    allowedCapabilities: [.fullHostAccess, .shell],
+                    timeoutSeconds: timeout == 301 ? 301 : 3
+                )
+            ))
+            #expect(result.status == .denied)
+        }
+    }
+
     @Test("passes approved context to shell environment")
     func passesApprovedContextToShellEnvironment() {
         let snippet = Snippet(
