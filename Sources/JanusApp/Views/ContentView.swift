@@ -6,8 +6,12 @@ struct ContentView: View {
     @EnvironmentObject private var store: JanusStore
     @EnvironmentObject private var onboarding: OnboardingCoordinator
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityShowBorders) private var accessibilityShowBorders
     @SceneStorage("janus.libraryPaneCollapsed") private var isLibraryCollapsed = false
     @SceneStorage("janus.inspectorPaneCollapsed") private var isInspectorCollapsed = false
+    @AppStorage("janus.libraryPaneWidth") private var libraryPaneWidth = 240.0
+    @AppStorage("janus.snippetListPaneWidth") private var snippetListPaneWidth = 300.0
+    @AppStorage("janus.inspectorPaneWidth") private var inspectorPaneWidth = 320.0
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
@@ -21,28 +25,62 @@ struct ContentView: View {
             .frame(height: 64)
             .onboardingAnchor(.toolbar)
 
-            HStack(spacing: 0) {
-                if !isLibraryCollapsed {
-                    SidebarView()
-                        .frame(width: 240)
-                        .onboardingAnchor(.sidebar)
-                    PaneDivider(theme: theme)
-                }
+            GeometryReader { geometry in
+                let widths = MainPaneLayout.resolve(
+                    totalWidth: Double(geometry.size.width),
+                    preferredLibraryWidth: libraryPaneWidth,
+                    preferredSnippetListWidth: snippetListPaneWidth,
+                    preferredInspectorWidth: inspectorPaneWidth,
+                    libraryVisible: !isLibraryCollapsed,
+                    inspectorVisible: !isInspectorCollapsed
+                )
 
-                SnippetListView()
-                    .frame(width: 300)
-                    .onboardingAnchor(.snippetList)
+                HStack(spacing: 0) {
+                    if !isLibraryCollapsed {
+                        SidebarView()
+                            .frame(width: CGFloat(widths.library))
+                            .onboardingAnchor(.sidebar)
+                        ResizablePaneDivider(
+                            name: "Library",
+                            theme: theme,
+                            currentWidth: widths.library,
+                            accessibilityShowBorders: accessibilityShowBorders
+                        ) { proposedWidth in
+                            libraryPaneWidth = MainPaneLayout.clampLibraryWidth(proposedWidth)
+                        }
+                    }
 
-                PaneDivider(theme: theme)
+                    SnippetListView()
+                        .frame(width: CGFloat(widths.snippetList))
+                        .onboardingAnchor(.snippetList)
 
-                SnippetEditorView()
-                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                    .onboardingAnchor(.editor)
+                    ResizablePaneDivider(
+                        name: "Snippet list",
+                        theme: theme,
+                        currentWidth: widths.snippetList,
+                        accessibilityShowBorders: accessibilityShowBorders
+                    ) { proposedWidth in
+                        snippetListPaneWidth = MainPaneLayout.clampSnippetListWidth(proposedWidth)
+                    }
 
-                if !isInspectorCollapsed {
-                    PaneDivider(theme: theme)
-                    InspectorPane()
-                        .frame(width: 320)
+                    SnippetEditorView()
+                        .frame(width: CGFloat(widths.editor))
+                        .frame(maxHeight: .infinity)
+                        .onboardingAnchor(.editor)
+
+                    if !isInspectorCollapsed {
+                        ResizablePaneDivider(
+                            name: "Inspector",
+                            theme: theme,
+                            currentWidth: widths.inspector,
+                            dragDirection: -1,
+                            accessibilityShowBorders: accessibilityShowBorders
+                        ) { proposedWidth in
+                            inspectorPaneWidth = MainPaneLayout.clampInspectorWidth(proposedWidth)
+                        }
+                        InspectorPane()
+                            .frame(width: CGFloat(widths.inspector))
+                    }
                 }
             }
         }
@@ -389,17 +427,54 @@ private struct InspectorPane: View {
     }
 }
 
-private struct PaneDivider: View {
+private struct ResizablePaneDivider: View {
+    var name: String
     var theme: JanusTheme
+    var currentWidth: Double
+    var dragDirection = 1.0
+    var accessibilityShowBorders: Bool
+    var updateWidth: (Double) -> Void
+    @State private var dragStartWidth: Double?
 
     var body: some View {
-        Rectangle()
-            .fill(theme.border)
-            .frame(width: 1)
+        ZStack {
+            Rectangle()
+                .fill(Color.clear)
+
+            Rectangle()
+                .fill(accessibilityShowBorders ? Color.primary.opacity(0.82) : theme.border)
+                .frame(width: accessibilityShowBorders ? 2 : 1)
+        }
+        .frame(width: CGFloat(MainPaneLayout.dividerWidth))
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if dragStartWidth == nil {
+                        dragStartWidth = currentWidth
+                    }
+                    guard let dragStartWidth else { return }
+                    updateWidth(dragStartWidth + (dragDirection * Double(value.translation.width)))
+                }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                }
+        )
+        .onHover { isHovering in
+            (isHovering ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Resize \(name) pane")
+        .accessibilityValue("\(Int(currentWidth.rounded())) points wide")
+        .accessibilityAdjustableAction { direction in
+            let step = direction == .increment ? 20.0 : -20.0
+            updateWidth(currentWidth + step)
+        }
     }
 }
 
 private struct IconButton: View {
+    @Environment(\.accessibilityShowBorders) private var accessibilityShowBorders
     var systemImage: String
     var help: String
     var action: () -> Void
@@ -411,6 +486,12 @@ private struct IconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .overlay {
+            if accessibilityShowBorders {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .stroke(.primary.opacity(0.72), lineWidth: 2)
+            }
+        }
         .help(help)
     }
 }

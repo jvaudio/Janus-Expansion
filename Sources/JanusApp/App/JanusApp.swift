@@ -34,6 +34,7 @@ struct JanusApp: App {
                     store.handleDeepLink(url)
                 }
         }
+        .defaultSize(width: 1_280, height: 760)
         .commands {
             SidebarCommands()
             ToolbarCommands()
