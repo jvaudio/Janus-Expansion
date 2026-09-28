@@ -1,14 +1,27 @@
 import Foundation
 
 public struct KeyMacroDefinition: Codable, Equatable, Sendable {
+    public static let maximumStepCount = 100
     public var steps: [KeyMacroStep]
 
     public init(steps: [KeyMacroStep]) {
-        self.steps = steps
+        self.steps = Array(steps.prefix(Self.maximumStepCount))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case steps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedSteps = try container.decodeIfPresent([KeyMacroStep].self, forKey: .steps) ?? []
+        self.steps = Array(decodedSteps.prefix(Self.maximumStepCount))
     }
 }
 
 public struct KeyMacroStep: Codable, Equatable, Identifiable, Sendable {
+    public static let maximumRepeatCount = 100
+    public static let maximumDelayMilliseconds = 10_000
     public var id: UUID
     public var key: String
     public var modifiers: [KeyMacroModifier]
@@ -25,8 +38,27 @@ public struct KeyMacroStep: Codable, Equatable, Identifiable, Sendable {
         self.id = id
         self.key = key
         self.modifiers = modifiers
-        self.repeatCount = max(1, repeatCount)
-        self.delayMilliseconds = max(0, delayMilliseconds)
+        self.repeatCount = min(max(1, repeatCount), Self.maximumRepeatCount)
+        self.delayMilliseconds = min(max(0, delayMilliseconds), Self.maximumDelayMilliseconds)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case key
+        case modifiers
+        case repeatCount
+        case delayMilliseconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
+            key: try container.decode(String.self, forKey: .key),
+            modifiers: try container.decodeIfPresent([KeyMacroModifier].self, forKey: .modifiers) ?? [],
+            repeatCount: try container.decodeIfPresent(Int.self, forKey: .repeatCount) ?? 1,
+            delayMilliseconds: try container.decodeIfPresent(Int.self, forKey: .delayMilliseconds) ?? 0
+        )
     }
 }
 

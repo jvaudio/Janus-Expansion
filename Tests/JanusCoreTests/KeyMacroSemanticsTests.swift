@@ -1,8 +1,22 @@
+import Foundation
 import Testing
 @testable import JanusCore
 
 @Suite("Key macro semantics")
 struct KeyMacroSemanticsTests {
+    @Test("clamps decoded macro work and delays")
+    func clampsDecodedMacroValues() throws {
+        let json = """
+        {"steps":[{"key":"tab","modifiers":[],"repeatCount":-5,"delayMilliseconds":-10},{"key":"tab","modifiers":[],"repeatCount":999999,"delayMilliseconds":999999}]}
+        """
+        let definition = try JSONDecoder().decode(KeyMacroDefinition.self, from: Data(json.utf8))
+
+        #expect(definition.steps[0].repeatCount == 1)
+        #expect(definition.steps[0].delayMilliseconds == 0)
+        #expect(definition.steps[1].repeatCount == KeyMacroStep.maximumRepeatCount)
+        #expect(definition.steps[1].delayMilliseconds == KeyMacroStep.maximumDelayMilliseconds)
+    }
+
     @Test("parses simple key macro source")
     func parsesSimpleSource() throws {
         let definition = try KeyMacroSemantics.parse("tab tab")

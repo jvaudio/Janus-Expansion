@@ -782,37 +782,42 @@ final class ExpansionService: ObservableObject {
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication
         ) {
-            let emittedCount = self.postKeyMacro(definition)
-            let result = ActionExecutionResult(
-                status: emittedCount > 0 ? .succeeded : .failed,
-                message: emittedCount > 0
-                    ? "Key macro emitted \(emittedCount) key event\(emittedCount == 1 ? "" : "s")."
-                    : "Key macro did not contain supported keys."
-            )
-            var log = ActionExecutionLogFactory.make(
-                request: request,
-                result: result,
-                durationMilliseconds: max(0, Int(Date().timeIntervalSince(started) * 1_000))
-            )
-            log.redactedOutput = nil
-            self.appendActionLog(log)
-            self.buffer = ""
-            self.isExpanding = false
-            self.lastExpansionStatus = result.message
-            self.emit(
-                kind: result.status == .succeeded ? .pasteCompleted : .actionDenied,
-                severity: result.status == .succeeded ? .info : .warning,
-                message: result.message,
-                snippetID: match.snippet.id,
-                snippetTitle: match.snippet.title,
-                trigger: match.matchedText,
-                focusedApplication: focusedApplication
-            )
-            self.onUsageEvent?(SnippetUsageEvent(
-                snippetID: match.snippet.id,
-                kind: result.status == .succeeded ? .expanded : .failed,
-                focusedApplication: focusedApplication
-            ))
+            Task { @MainActor in
+                let emittedCount = await self.postKeyMacro(
+                    definition,
+                    focusedApplication: focusedApplication
+                )
+                let result = ActionExecutionResult(
+                    status: emittedCount > 0 ? .succeeded : .failed,
+                    message: emittedCount > 0
+                        ? "Key macro emitted \(emittedCount) key event\(emittedCount == 1 ? "" : "s")."
+                        : "Key macro did not contain supported keys."
+                )
+                var log = ActionExecutionLogFactory.make(
+                    request: request,
+                    result: result,
+                    durationMilliseconds: max(0, Int(Date().timeIntervalSince(started) * 1_000))
+                )
+                log.redactedOutput = nil
+                self.appendActionLog(log)
+                self.resetInputTracking()
+                self.isExpanding = false
+                self.lastExpansionStatus = result.message
+                self.emit(
+                    kind: result.status == .succeeded ? .pasteCompleted : .actionDenied,
+                    severity: result.status == .succeeded ? .info : .warning,
+                    message: result.message,
+                    snippetID: match.snippet.id,
+                    snippetTitle: match.snippet.title,
+                    trigger: match.matchedText,
+                    focusedApplication: focusedApplication
+                )
+                self.onUsageEvent?(SnippetUsageEvent(
+                    snippetID: match.snippet.id,
+                    kind: result.status == .succeeded ? .expanded : .failed,
+                    focusedApplication: focusedApplication
+                ))
+            }
         }
     }
 
@@ -933,18 +938,29 @@ final class ExpansionService: ObservableObject {
         }
     }
 
-    private func postKeyMacro(_ definition: KeyMacroDefinition) -> Int {
+    private func postKeyMacro(
+        _ definition: KeyMacroDefinition,
+        focusedApplication: FocusedApplication?
+    ) async -> Int {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return 0 }
         var emittedCount = 0
         for step in definition.steps {
+            guard focusedApplicationMatches(focusedApplication, FocusedApplication.current()) else {
+                break
+            }
             guard let keyCode = keyCode(for: step.key) else { continue }
             let flags = eventFlags(for: step.modifiers)
             for _ in 0..<step.repeatCount {
+                guard focusedApplicationMatches(focusedApplication, FocusedApplication.current()) else {
+                    return emittedCount
+                }
                 postKey(keyCode: keyCode, source: source, flags: flags)
                 emittedCount += 1
             }
             if step.delayMilliseconds > 0 {
-                Thread.sleep(forTimeInterval: TimeInterval(step.delayMilliseconds) / 1_000)
+                try? await Task.sleep(
+                    nanoseconds: UInt64(step.delayMilliseconds) * 1_000_000
+                )
             }
         }
         return emittedCount
