@@ -46,7 +46,7 @@ struct EspansoImporterTests {
         #expect(snippet?.insertionMode == .action)
         #expect(snippet?.trust == .packageReviewRequired)
         #expect(snippet?.action != nil)
-        #expect(snippet?.action?.requestedCapabilities == [.shell])
+        #expect(snippet?.action?.requestedCapabilities == [.fullHostAccess, .shell])
     }
 
     @Test("imports multiline html regex and multiple triggers")
