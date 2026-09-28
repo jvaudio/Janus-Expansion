@@ -345,6 +345,18 @@ struct SettingsView: View {
                 )
             }
 
+            SettingsSection(title: "Diagnostics") {
+                GeneralToggleCard(
+                    title: "Store local system diagnostics",
+                    description: "On macOS 27, keep a bounded local archive of Apple's aggregated performance and crash reports. Reports are never uploaded, contain no snippet or typed text metadata, and are deleted when this is turned off.",
+                    systemImage: nil,
+                    isOn: Binding(
+                        get: { store.library.manifest.settings.systemDiagnosticsEnabled },
+                        set: { store.library.manifest.settings.systemDiagnosticsEnabled = $0 }
+                    ), showsIcon: false, compact: true
+                )
+            }
+
             BuiltInSnippetsSettingsView()
         }
     }

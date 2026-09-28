@@ -133,6 +133,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var contextualRecommendationsEnabled: Bool
     public var clipboardRecommendationsEnabled: Bool
     public var spotlightIndexingEnabled: Bool
+    public var systemDiagnosticsEnabled: Bool
     public var dismissedSuggestionIDs: [String]
     public var aiAssistance: AIAssistanceSettings
     public var builtInDateFormat: String
@@ -158,6 +159,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         contextualRecommendationsEnabled: Bool = true,
         clipboardRecommendationsEnabled: Bool = false,
         spotlightIndexingEnabled: Bool = false,
+        systemDiagnosticsEnabled: Bool = false,
         dismissedSuggestionIDs: [String] = [],
         aiAssistance: AIAssistanceSettings = .disabled,
         builtInDateFormat: String = BuiltInSnippetCatalog.defaultDateFormat,
@@ -182,6 +184,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.contextualRecommendationsEnabled = contextualRecommendationsEnabled
         self.clipboardRecommendationsEnabled = clipboardRecommendationsEnabled
         self.spotlightIndexingEnabled = spotlightIndexingEnabled
+        self.systemDiagnosticsEnabled = systemDiagnosticsEnabled
         self.dismissedSuggestionIDs = dismissedSuggestionIDs
         self.aiAssistance = aiAssistance
         self.builtInDateFormat = builtInDateFormat
@@ -210,6 +213,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case contextualRecommendationsEnabled
         case clipboardRecommendationsEnabled
         case spotlightIndexingEnabled
+        case systemDiagnosticsEnabled
         case dismissedSuggestionIDs
         case aiAssistance
         case builtInDateFormat
@@ -241,6 +245,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.contextualRecommendationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .contextualRecommendationsEnabled) ?? true
         self.clipboardRecommendationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardRecommendationsEnabled) ?? false
         self.spotlightIndexingEnabled = try container.decodeIfPresent(Bool.self, forKey: .spotlightIndexingEnabled) ?? false
+        self.systemDiagnosticsEnabled = try container.decodeIfPresent(Bool.self, forKey: .systemDiagnosticsEnabled) ?? false
         self.dismissedSuggestionIDs = try container.decodeIfPresent([String].self, forKey: .dismissedSuggestionIDs) ?? []
         self.aiAssistance = try container.decodeIfPresent(AIAssistanceSettings.self, forKey: .aiAssistance) ?? .disabled
         self.builtInDateFormat = try container.decodeIfPresent(String.self, forKey: .builtInDateFormat) ?? BuiltInSnippetCatalog.defaultDateFormat

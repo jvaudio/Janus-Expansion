@@ -46,6 +46,7 @@ struct AdvancedSnippetFeaturesTests {
         #expect(library.manifest.settings.contextualRecommendationsEnabled)
         #expect(!library.manifest.settings.clipboardRecommendationsEnabled)
         #expect(!library.manifest.settings.spotlightIndexingEnabled)
+        #expect(!library.manifest.settings.systemDiagnosticsEnabled)
     }
 
     @Test("system search metadata excludes content and unsafe snippets")

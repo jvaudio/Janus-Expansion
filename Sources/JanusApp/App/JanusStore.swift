@@ -10,6 +10,10 @@ final class JanusStore: ObservableObject {
             guard persistenceEnabled else { return }
             scheduleLibrarySave()
             spotlightIndexer.update(with: library)
+            metricsService.configure(
+                enabled: library.manifest.settings.systemDiagnosticsEnabled,
+                expansionEnabled: library.manifest.settings.expansionEnabled
+            )
             if isApplyingSyncedLibrary || isRecordingUsageMetric {
                 return
             }
@@ -63,6 +67,7 @@ final class JanusStore: ObservableObject {
 
     let expansionService = ExpansionService()
     private let spotlightIndexer = SnippetSpotlightIndexer()
+    private let metricsService = JanusMetricsService()
     private var persistenceEnabled = false
     private var isApplyingSyncedLibrary = false
     private var isRecordingUsageMetric = false
@@ -85,6 +90,10 @@ final class JanusStore: ObservableObject {
         persistenceEnabled = true
         flushLibraryPersistence()
         spotlightIndexer.update(with: self.library)
+        metricsService.configure(
+            enabled: self.library.manifest.settings.systemDiagnosticsEnabled,
+            expansionEnabled: self.library.manifest.settings.expansionEnabled
+        )
         self.selectedFolderID = nil
         self.selectedTagID = nil
         self.selectedSnippetID = self.library.snippets.first?.id
