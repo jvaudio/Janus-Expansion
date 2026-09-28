@@ -1486,8 +1486,11 @@ extension FocusedApplication {
         var windowTitle: String?
         if AXUIElementCopyAttributeValue(applicationElement, kAXFocusedWindowAttribute as CFString, &focusedWindow) == .success,
            let focusedWindow,
-           AXUIElementCopyAttributeValue(focusedWindow as! AXUIElement, kAXTitleAttribute as CFString, &titleValue) == .success {
-            windowTitle = titleValue as? String
+           CFGetTypeID(focusedWindow) == AXUIElementGetTypeID() {
+            let windowElement = unsafeDowncast(focusedWindow as AnyObject, to: AXUIElement.self)
+            if AXUIElementCopyAttributeValue(windowElement, kAXTitleAttribute as CFString, &titleValue) == .success {
+                windowTitle = titleValue as? String
+            }
         }
         return FocusedApplication(
             bundleIdentifier: app.bundleIdentifier,
