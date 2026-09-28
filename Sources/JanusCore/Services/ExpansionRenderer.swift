@@ -348,8 +348,38 @@ public enum MarkdownHTMLRenderer {
     }
 
     private static func tableCells(_ line: String) -> [String] {
-        line.trimmingCharacters(in: CharacterSet(charactersIn: "| ")).split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var cells: [String] = []
+        var current = ""
+        var isEscaping = false
+
+        for character in line {
+            if isEscaping {
+                if character != "|", character != "\\" {
+                    current.append("\\")
+                }
+                current.append(character)
+                isEscaping = false
+            } else if character == "\\" {
+                isEscaping = true
+            } else if character == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current.removeAll(keepingCapacity: true)
+            } else {
+                current.append(character)
+            }
+        }
+        if isEscaping {
+            current.append("\\")
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+
+        if cells.first?.isEmpty == true {
+            cells.removeFirst()
+        }
+        if cells.last?.isEmpty == true {
+            cells.removeLast()
+        }
+        return cells
     }
 
     private static func isTableSeparator(_ line: String) -> Bool {

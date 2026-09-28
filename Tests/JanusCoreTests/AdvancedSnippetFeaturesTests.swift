@@ -112,4 +112,12 @@ struct AdvancedSnippetFeaturesTests {
         #expect(html.contains("<th>Name</th>"))
         #expect(html.contains("<td>$10</td>"))
     }
+
+    @Test("escaped table pipes stay inside their cell")
+    func escapedTablePipes() {
+        let html = MarkdownHTMLRenderer.render("| Expression | Meaning |\n| --- | --- |\n| A \\| B | Either value |")
+
+        #expect(html.contains("<td>A | B</td><td>Either value</td>"))
+        #expect(!html.contains("<td>B</td>"))
+    }
 }
