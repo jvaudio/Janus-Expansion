@@ -155,7 +155,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         usageTrackingEnabled: Bool = true,
         snippetSuggestionsEnabled: Bool = true,
         contextualRecommendationsEnabled: Bool = true,
-        clipboardRecommendationsEnabled: Bool = true,
+        clipboardRecommendationsEnabled: Bool = false,
         dismissedSuggestionIDs: [String] = [],
         aiAssistance: AIAssistanceSettings = .disabled,
         builtInDateFormat: String = BuiltInSnippetCatalog.defaultDateFormat,
@@ -235,7 +235,7 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.usageTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .usageTrackingEnabled) ?? true
         self.snippetSuggestionsEnabled = try container.decodeIfPresent(Bool.self, forKey: .snippetSuggestionsEnabled) ?? true
         self.contextualRecommendationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .contextualRecommendationsEnabled) ?? true
-        self.clipboardRecommendationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardRecommendationsEnabled) ?? true
+        self.clipboardRecommendationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .clipboardRecommendationsEnabled) ?? false
         self.dismissedSuggestionIDs = try container.decodeIfPresent([String].self, forKey: .dismissedSuggestionIDs) ?? []
         self.aiAssistance = try container.decodeIfPresent(AIAssistanceSettings.self, forKey: .aiAssistance) ?? .disabled
         self.builtInDateFormat = try container.decodeIfPresent(String.self, forKey: .builtInDateFormat) ?? BuiltInSnippetCatalog.defaultDateFormat

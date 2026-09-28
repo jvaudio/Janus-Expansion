@@ -18,6 +18,7 @@ final class ExpansionService: ObservableObject {
     @Published private(set) var observedKeyCount = 0
     @Published private(set) var lastObservedInput = "None"
     @Published private(set) var monitorSource = "None"
+    @Published private(set) var pasteboardAccessDescription = "Unavailable on this macOS version"
     @Published private(set) var diagnosticEvents: [ExpansionDiagnosticEvent] = []
     @Published private(set) var actionExecutionLogs: [ActionExecutionLog] = []
     @Published private(set) var pendingFormRequest: PendingExpansionForm?
@@ -127,6 +128,7 @@ final class ExpansionService: ObservableObject {
         isAccessibilityTrusted = AXIsProcessTrustedWithOptions(options)
         isInputMonitoringTrusted = CGPreflightListenEventAccess()
         isPostEventTrusted = CGPreflightPostEventAccess()
+        pasteboardAccessDescription = PasteboardPrivacy.accessDescription(for: .general)
 
         if prompt {
             if !isInputMonitoringTrusted {
@@ -241,7 +243,11 @@ final class ExpansionService: ObservableObject {
             snippet: snippet,
             context: ExpansionContext(
                 focusedApplication: focusedApplication,
-                clipboardText: pasteboard.string(forType: .string),
+                clipboardText: clipboardTextIfRequired(
+                    by: snippet,
+                    library: library,
+                    pasteboard: pasteboard
+                ),
                 pasteMode: prefersRichPaste && snippet.insertionMode == .richText ? .richText : .plainText,
                 trustState: snippet.trust,
                 packageProvenance: snippet.packageProvenance
@@ -306,7 +312,7 @@ final class ExpansionService: ObservableObject {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             let pasteboard = NSPasteboard.general
-            let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
+            let savedPasteboard = PasteboardSnapshot.capture(from: pasteboard)
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
             let pasteboardOwner = UUID().uuidString
@@ -316,7 +322,7 @@ final class ExpansionService: ObservableObject {
             self.postPasteShortcut()
 
             DispatchQueue.main.asyncAfter(deadline: .now() + self.pasteboardRestoreDelay(for: focusedApplication)) {
-                savedPasteboard.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
+                savedPasteboard?.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
                 self.isExpanding = false
                 self.lastExpansionStatus = "Selection transform applied"
                 self.emit(kind: .pasteboardRestored, message: "Pasteboard restored after selection transform.", focusedApplication: focusedApplication)
@@ -518,9 +524,13 @@ final class ExpansionService: ObservableObject {
                     grants: $0.manifest.actionPermissionGrants
                 )
             } ?? ActionExecutionPolicy()
+            let clipboardText = ActionExecutionService.requestedCapabilities(for: match.snippet).contains(.clipboardRead)
+                && policy.allowedCapabilities.contains(.clipboardRead)
+                ? pasteboard.string(forType: .string)
+                : nil
             let context = ExpansionContext(
                 focusedApplication: focusedApplication,
-                clipboardText: pasteboard.string(forType: .string),
+                clipboardText: clipboardText,
                 pasteMode: .plainText,
                 trustState: match.snippet.trust,
                 packageProvenance: match.snippet.packageProvenance
@@ -586,7 +596,11 @@ final class ExpansionService: ObservableObject {
             snippet: match.snippet,
             context: ExpansionContext(
                 focusedApplication: focusedApplication,
-                clipboardText: pasteboard.string(forType: .string),
+                clipboardText: clipboardTextIfRequired(
+                    by: match.snippet,
+                    library: library,
+                    pasteboard: pasteboard
+                ),
                 pasteMode: prefersRichPaste && match.snippet.insertionMode == .richText ? .richText : .plainText,
                 mockedValues: mockedValues,
                 trustState: match.snippet.trust,
@@ -660,7 +674,7 @@ final class ExpansionService: ObservableObject {
         isExpanding = true
         let insertion = rendered.normalizedInsertion
         let pasteboard = NSPasteboard.general
-        let savedPasteboard = PasteboardSnapshot(pasteboard: pasteboard)
+        let savedPasteboard = PasteboardSnapshot.capture(from: pasteboard)
 
         afterRemovingTypedTrigger(
             triggerText: match.matchedText,
@@ -688,7 +702,7 @@ final class ExpansionService: ObservableObject {
 
             let restoreDelay = self.pasteboardRestoreDelay(for: focusedApplication)
             DispatchQueue.main.asyncAfter(deadline: .now() + restoreDelay) {
-                savedPasteboard.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
+                savedPasteboard?.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
                 self.buffer = ""
                 self.isExpanding = false
                 self.lastExpansionStatus = completionStatus
@@ -823,6 +837,21 @@ final class ExpansionService: ObservableObject {
 
     private func pasteboardRestoreDelay(for application: FocusedApplication?) -> TimeInterval {
         requiresAsyncTextInputSettlement(application) ? 1.5 : 0.75
+    }
+
+    private func clipboardTextIfRequired(
+        by snippet: Snippet,
+        library: JanusLibrary?,
+        pasteboard: NSPasteboard
+    ) -> String? {
+        guard ExpansionRenderer.requiresClipboard(
+            snippet: snippet,
+            library: library,
+            defaultPrefix: library?.manifest.settings.defaultPrefix ?? ":"
+        ) else {
+            return nil
+        }
+        return pasteboard.string(forType: .string)
     }
 
     private func triggerCommitDelay(for application: FocusedApplication?) -> TimeInterval {
@@ -1357,11 +1386,46 @@ struct PendingExpansionForm: Identifiable {
     var fields: [FormFieldDefinition]
 }
 
+private enum PasteboardPrivacy {
+    static func accessDescription(for pasteboard: NSPasteboard) -> String {
+        guard #available(macOS 15.4, *) else {
+            return "Managed by macOS"
+        }
+
+        switch pasteboard.accessBehavior {
+        case .default:
+            return "Not requested"
+        case .ask:
+            return "Ask before reading"
+        case .alwaysAllow:
+            return "Always allowed"
+        case .alwaysDeny:
+            return "Denied"
+        @unknown default:
+            return "Unknown"
+        }
+    }
+
+    static func allowsSnapshotRead(from pasteboard: NSPasteboard) -> Bool {
+        guard #available(macOS 15.4, *) else {
+            return true
+        }
+        return pasteboard.accessBehavior != .alwaysDeny
+    }
+}
+
 private struct PasteboardSnapshot {
     private let items: [[NSPasteboard.PasteboardType: Data]]
 
-    init(pasteboard: NSPasteboard) {
-        self.items = pasteboard.pasteboardItems?.map { item in
+    static func capture(from pasteboard: NSPasteboard) -> PasteboardSnapshot? {
+        guard PasteboardPrivacy.allowsSnapshotRead(from: pasteboard) else {
+            return nil
+        }
+        return PasteboardSnapshot(pasteboard: pasteboard)
+    }
+
+    private init(pasteboard: NSPasteboard) {
+        items = pasteboard.pasteboardItems?.map { item in
             var values: [NSPasteboard.PasteboardType: Data] = [:]
             for type in item.types {
                 if let data = item.data(forType: type) {

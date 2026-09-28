@@ -93,6 +93,19 @@ public enum RenderedContentSegment: Codable, Equatable, Sendable {
 public enum ExpansionRenderer {
     private static let maximumNestedSnippetDepth = 12
 
+    public static func requiresClipboard(
+        snippet: Snippet,
+        library: JanusLibrary? = nil,
+        defaultPrefix: String = ":"
+    ) -> Bool {
+        requiresClipboard(
+            snippet: snippet,
+            library: library,
+            defaultPrefix: defaultPrefix,
+            stack: []
+        )
+    }
+
     public static func render(
         snippet: Snippet,
         context: ExpansionContext = .preview,
@@ -206,6 +219,61 @@ public enum ExpansionRenderer {
                     || CompiledSnippetMatcher.effectiveTrigger(snippetTrigger, defaultPrefix: defaultPrefix) == trigger
             }
         }
+    }
+
+    private static func requiresClipboard(
+        snippet: Snippet,
+        library: JanusLibrary?,
+        defaultPrefix: String,
+        stack: [UUID]
+    ) -> Bool {
+        guard !stack.contains(snippet.id), stack.count < maximumNestedSnippetDepth else {
+            return false
+        }
+
+        let tokens = TemplateParser.parse(snippet.markdown).tokens
+        if tokensContainClipboard(tokens) {
+            return true
+        }
+
+        for reference in nestedReferences(in: tokens) {
+            guard let library,
+                  let nested = resolve(reference, in: library, defaultPrefix: defaultPrefix),
+                  nested.trust == .trusted,
+                  nested.insertionMode != .action
+            else {
+                continue
+            }
+
+            if requiresClipboard(
+                snippet: nested,
+                library: library,
+                defaultPrefix: defaultPrefix,
+                stack: stack + [snippet.id]
+            ) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func tokensContainClipboard(_ tokens: [SnippetToken]) -> Bool {
+        for token in tokens {
+            switch token {
+            case .clipboard:
+                return true
+            case .optionalSection(let section):
+                if tokensContainClipboard(section.tokens) { return true }
+            case .conditional(_, let thenTokens, let elseTokens):
+                if tokensContainClipboard(thenTokens) || tokensContainClipboard(elseTokens) { return true }
+            case .repeatSection(_, _, let repeatedTokens):
+                if tokensContainClipboard(repeatedTokens) { return true }
+            default:
+                continue
+            }
+        }
+        return false
     }
 
     private static func nestedDescription(_ reference: NestedSnippetReference) -> String {

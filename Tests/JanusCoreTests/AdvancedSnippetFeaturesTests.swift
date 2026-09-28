@@ -23,6 +23,7 @@ struct AdvancedSnippetFeaturesTests {
     func recommendationContextReasons() {
         let snippet = Snippet(title: "Invoice", triggers: [], markdown: "Send the invoice today")
         var library = JanusLibrary(snippets: [snippet])
+        library.manifest.settings.clipboardRecommendationsEnabled = true
         let context = RecommendationContext(clipboardText: "invoice details", selectedText: "unrelated bananas")
 
         let result = SnippetRecommendationService.recommendations(library: library, context: context)
@@ -43,7 +44,33 @@ struct AdvancedSnippetFeaturesTests {
         let library = try JSONDecoder().decode(JanusLibrary.self, from: Data(json.utf8))
         #expect(library.snippets[0].assets.isEmpty)
         #expect(library.manifest.settings.contextualRecommendationsEnabled)
-        #expect(library.manifest.settings.clipboardRecommendationsEnabled)
+        #expect(!library.manifest.settings.clipboardRecommendationsEnabled)
+    }
+
+    @Test("clipboard access is requested only by reachable template content")
+    func clipboardRequirementDetection() {
+        let nested = Snippet(
+            title: "Nested",
+            triggers: [.init(kind: .prefix, value: "nested", usesDefaultPrefix: true)],
+            markdown: "Copied: {{clipboard}}"
+        )
+        let parent = Snippet(
+            title: "Parent",
+            triggers: [],
+            markdown: "Before {{snippet:nested}} after"
+        )
+        let plain = Snippet(title: "Plain", triggers: [], markdown: "No private context")
+        let conditional = Snippet(
+            title: "Conditional",
+            triggers: [],
+            markdown: "{{if:enabled}}{{clipboard}}{{endif}}"
+        )
+        let library = JanusLibrary(snippets: [parent, nested, plain, conditional])
+
+        #expect(ExpansionRenderer.requiresClipboard(snippet: nested, library: library))
+        #expect(ExpansionRenderer.requiresClipboard(snippet: parent, library: library))
+        #expect(ExpansionRenderer.requiresClipboard(snippet: conditional, library: library))
+        #expect(!ExpansionRenderer.requiresClipboard(snippet: plain, library: library))
     }
 
     @Test("expressions calculate compare join and add dates")

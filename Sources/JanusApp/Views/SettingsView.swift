@@ -327,7 +327,7 @@ struct SettingsView: View {
                 )
                 GeneralToggleCard(
                     title: "Use clipboard context",
-                    description: "Read the current clipboard only when Quick Insert opens. Clipboard content is never saved.",
+                    description: "Opt in to reading the current clipboard when Quick Insert opens. Clipboard content is never saved.",
                     systemImage: nil,
                     isOn: Binding(
                         get: { store.library.manifest.settings.clipboardRecommendationsEnabled },
@@ -3256,6 +3256,7 @@ private struct ExpansionMonitorCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 PackageDetailLine(label: "Observed keys", value: expansionService.observedKeyCount.formatted())
                 PackageDetailLine(label: "Last key", value: expansionService.lastObservedInput)
+                PackageDetailLine(label: "Clipboard access", value: expansionService.pasteboardAccessDescription)
                 PackageDetailLine(label: "Last status", value: expansionService.lastExpansionStatus)
             }
 
