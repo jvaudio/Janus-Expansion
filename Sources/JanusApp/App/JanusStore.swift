@@ -489,7 +489,31 @@ final class JanusStore: ObservableObject {
         }
 
         library.manifest.settings.accentColorHex = normalized
+        library.manifest.settings.accentName = JanusAccentName.nearest(toHex: normalized)
         return true
+    }
+
+    func updateAccentName(_ name: JanusAccentName) {
+        library.manifest.settings.accentName = name
+        library.manifest.settings.accentColorHex = name.swatchHex
+    }
+
+    func updateTextScale(_ scale: Double) {
+        let normalized = UITextScale.normalized(scale)
+        guard library.manifest.settings.uiTextScale != normalized else { return }
+        library.manifest.settings.uiTextScale = normalized
+    }
+
+    func increaseTextScale() {
+        updateTextScale(UITextScale.larger(than: library.manifest.settings.uiTextScale))
+    }
+
+    func decreaseTextScale() {
+        updateTextScale(UITextScale.smaller(than: library.manifest.settings.uiTextScale))
+    }
+
+    func resetTextScale() {
+        updateTextScale(UITextScale.defaultValue)
     }
 
     func updateEditorFontFamily(_ family: EditorFontFamily) {

@@ -2,113 +2,169 @@ import AppKit
 import JanusCore
 import SwiftUI
 
+/// The Janus 27 design tokens. Colors resolve per appearance, and every font size
+/// plus the listed pane widths and control heights scale with `uiTextScale`.
 struct JanusTheme {
     var settings: JanusSettings
     var colorScheme: ColorScheme
 
+    var isDark: Bool {
+        colorScheme == .dark
+    }
+
+    /// The global text scale: 1.0, 1.15, 1.3, or 1.5.
+    var scale: CGFloat {
+        CGFloat(UITextScale.normalized(settings.uiTextScale))
+    }
+
+    /// Scales a base dimension from the design (for example a pane width or control height).
+    func s(_ base: CGFloat) -> CGFloat {
+        (base * scale).rounded(.toNearestOrEven)
+    }
+
+    // MARK: Neutrals
+
+    var win: Color { isDark ? .rgba(19, 19, 26, 0.74) : .rgba(248, 248, 251, 0.76) }
+    var settingsWin: Color { isDark ? .rgba(19, 19, 26, 0.76) : .rgba(248, 248, 251, 0.80) }
+    var glass: Color { isDark ? .rgba(44, 44, 58, 0.50) : .rgba(255, 255, 255, 0.60) }
+    var glassBorder: Color { isDark ? .white.opacity(0.09) : .black.opacity(0.07) }
+    var hi: Color { isDark ? .white.opacity(0.07) : .white.opacity(0.85) }
+    var paper: Color { isDark ? .white.opacity(0.035) : .white.opacity(0.72) }
+    var surface: Color { isDark ? .white.opacity(0.06) : .black.opacity(0.035) }
+    var hover: Color { isDark ? .white.opacity(0.075) : .black.opacity(0.05) }
+    var line: Color { isDark ? .white.opacity(0.085) : .black.opacity(0.085) }
+    var text: Color { isDark ? Color(hex: "#F3F3F8") : Color(hex: "#15151C") }
+    var muted: Color { isDark ? Color(hex: "#A8A8BA") : Color(hex: "#5A5A6C") }
+    var faint: Color { isDark ? Color(hex: "#72728A") : Color(hex: "#94949F") }
+    var seg: Color { isDark ? .white.opacity(0.07) : .black.opacity(0.055) }
+    var segOn: Color { isDark ? .white.opacity(0.17) : .white }
+    var key: Color { isDark ? .white.opacity(0.08) : .white }
+    var keyBorder: Color { isDark ? .white.opacity(0.16) : .black.opacity(0.16) }
+    var field: Color { isDark ? .black.opacity(0.24) : .white.opacity(0.90) }
+    var settingsField: Color { isDark ? .black.opacity(0.24) : .white.opacity(0.95) }
+    var sheet: Color { isDark ? .rgba(32, 32, 42, 0.88) : .rgba(250, 250, 253, 0.92) }
+    var scrim: Color { isDark ? .rgba(5, 5, 9, 0.50) : .rgba(40, 40, 70, 0.22) }
+    var shadow: Color { isDark ? .black.opacity(0.50) : .rgba(30, 30, 70, 0.18) }
+    var group: Color { isDark ? .white.opacity(0.05) : .white.opacity(0.75) }
+
+    // MARK: Status
+
+    var ok: Color { isDark ? Color(hex: "#30D158") : Color(hex: "#28A745") }
+    var warn: Color { isDark ? Color(hex: "#FF9F0A") : Color(hex: "#D9780A") }
+    var bad: Color { isDark ? Color(hex: "#FF453A") : Color(hex: "#E0352B") }
+    var info: Color { isDark ? Color(hex: "#0A84FF") : Color(hex: "#0A6FE0") }
+
+    // MARK: Accent
+
+    var accentName: JanusAccentName {
+        settings.accentName
+    }
+
     var accent: Color {
-        Color(hex: settings.accentColorHex)
+        Self.accent(accentName, isDark: isDark)
     }
 
-    var background: Color {
-        colorScheme == .dark ? Color(red: 0.07, green: 0.07, blue: 0.10) : Color(red: 0.96, green: 0.97, blue: 0.99)
+    var onAccent: Color {
+        switch (accentName, isDark) {
+        case (.teal, true): Color(hex: "#03231E")
+        case (.ember, true): Color(hex: "#2A1203")
+        case (.graphite, true): Color(hex: "#15151C")
+        default: .white
+        }
     }
 
-    var pane: Color {
-        colorScheme == .dark ? Color(red: 0.095, green: 0.095, blue: 0.13) : Color(red: 0.985, green: 0.988, blue: 0.995)
+    /// Accent at 17%: selected rows, chips, tinted wells.
+    var tint: Color { accent.opacity(0.17) }
+
+    /// Accent at 45%: selected borders.
+    var tintLine: Color { accent.opacity(0.45) }
+
+    static func accent(_ name: JanusAccentName, isDark: Bool) -> Color {
+        switch (name, isDark) {
+        case (.iris, true): Color(hex: "#8A88FF")
+        case (.iris, false): Color(hex: "#5A57E6")
+        case (.teal, true): Color(hex: "#3FCDB8")
+        case (.teal, false): Color(hex: "#0D9480")
+        case (.ember, true): Color(hex: "#FF9F5C")
+        case (.ember, false): Color(hex: "#CF5F14")
+        case (.graphite, true): Color(hex: "#C3C3D2")
+        case (.graphite, false): Color(hex: "#4C4C5C")
+        }
     }
 
-    var elevated: Color {
-        colorScheme == .dark ? Color(red: 0.13, green: 0.13, blue: 0.18) : .white
+    func trustColor(_ trust: TrustState) -> Color {
+        switch trust {
+        case .trusted: ok
+        case .packageReviewRequired: warn
+        case .untrusted: bad
+        case .disabled: muted
+        }
     }
 
-    var selected: Color {
-        colorScheme == .dark ? accent.opacity(0.24) : accent.opacity(0.13)
+    // MARK: Typography
+
+    /// Size in points for a ramp token at the current scale.
+    func size(_ style: JanusTextStyle) -> CGFloat {
+        style.rawValue * scale
     }
 
-    var border: Color {
-        colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.10)
+    func font(_ style: JanusTextStyle, _ weight: JanusWeight = .regular, mono: Bool = false) -> Font {
+        JanusFonts.font(size: size(style), weight: weight, mono: mono)
     }
 
-    var mutedText: Color {
-        colorScheme == .dark ? Color.white.opacity(0.48) : Color.black.opacity(0.48)
+    /// A font at an explicit (unscaled) point size, for the few fixed-size glyphs in the design.
+    func fixedFont(_ size: CGFloat, _ weight: JanusWeight = .regular, mono: Bool = false) -> Font {
+        JanusFonts.font(size: size, weight: weight, mono: mono)
     }
 
-    var subtleText: Color {
-        colorScheme == .dark ? Color.white.opacity(0.34) : Color.black.opacity(0.34)
+    /// A font whose base size is outside the ramp but still scales with the interface.
+    func scaledFont(_ base: CGFloat, _ weight: JanusWeight = .regular, mono: Bool = false) -> Font {
+        JanusFonts.font(size: base * scale, weight: weight, mono: mono)
     }
 
-    var editorFontSize: CGFloat {
-        CGFloat(EditorFontSizeValidator.clamped(settings.editorFontSize))
+    var controlSize: ControlSize {
+        scale >= 1.3 ? .large : .regular
     }
 
-    var editorPreviewFontSize: CGFloat {
-        settings.editorFontAffectsPreview ? editorFontSize : CGFloat(EditorFontSizeValidator.defaultSize)
+    // MARK: Editor fonts
+
+    /// The editor body follows the design's `l` token; the Editor Font size setting scales it
+    /// relative to its default, so the default setting matches the design exactly.
+    var editorBodySize: CGFloat {
+        let setting = EditorFontSizeValidator.clamped(settings.editorFontSize)
+        return size(.l) * CGFloat(setting / EditorFontSizeValidator.defaultSize)
     }
 
-    var uiFontSize: CGFloat {
-        CGFloat(UIFontSizeValidator.clamped(settings.uiFontSize))
+    var editorPreviewBodySize: CGFloat {
+        settings.editorFontAffectsPreview ? editorBodySize : size(.l)
     }
 
     var editorFontSignature: String {
-        "\(settings.editorFontFamily.rawValue)-\(editorFontSize)-\(settings.editorFontAffectsPreview)"
-    }
-
-    var uiSwiftUIFont: Font {
-        swiftUIFont(
-            family: settings.uiFontFamily == .automatic ? .system : settings.uiFontFamily,
-            size: uiFontSize
-        )
-    }
-
-    var uiControlSize: ControlSize {
-        switch uiFontSize {
-        case ..<13:
-            .small
-        case 16...:
-            .large
-        default:
-            .regular
-        }
+        "\(settings.editorFontFamily.rawValue)-\(editorBodySize)-\(settings.editorFontAffectsPreview)-\(colorScheme)-\(accentName.rawValue)"
     }
 
     var editorCodeSwiftUIFont: Font {
-        swiftUIFont(
-            family: resolvedCodeFontFamily,
-            size: editorFontSize
-        )
+        Font(editorCodeNSFont)
     }
 
     var editorCodeNSFont: NSFont {
-        nsFont(
-            family: resolvedCodeFontFamily,
-            size: editorFontSize,
-            weight: .regular
-        )
+        nsFont(family: resolvedCodeFontFamily, size: editorBodySize, weight: .regular)
     }
 
     var editorPreviewBodyNSFont: NSFont {
-        nsFont(
-            family: resolvedPreviewFontFamily,
-            size: editorPreviewFontSize,
-            weight: .regular
-        )
+        nsFont(family: resolvedPreviewFontFamily, size: editorPreviewBodySize, weight: .regular)
     }
 
+    /// Markdown preview headings: H1 is `xxl` 700, H2 is `xl` 650, deeper levels step down.
     func editorPreviewHeadingNSFont(level: Int) -> NSFont {
-        let size = switch level {
-        case 1: editorPreviewFontSize + 14
-        case 2: editorPreviewFontSize + 8
-        case 3: editorPreviewFontSize + 4
-        default: editorPreviewFontSize + 1
+        let ratio = editorPreviewBodySize / size(.l)
+        let (base, weight): (CGFloat, NSFont.Weight) = switch level {
+        case 1: (size(.xxl), .bold)
+        case 2: (size(.xl), JanusWeight.emphasized.nsWeight)
+        case 3: (size(.l) * 1.1, .semibold)
+        default: (size(.l), .semibold)
         }
-
-        let weight: NSFont.Weight = level <= 2 ? .bold : .semibold
-        return nsFont(
-            family: resolvedPreviewFontFamily,
-            size: size,
-            weight: weight
-        )
+        return nsFont(family: resolvedPreviewFontFamily, size: base * ratio, weight: weight)
     }
 
     func editorPreviewItalicNSFont(size: CGFloat) -> NSFont {
@@ -120,6 +176,10 @@ struct JanusTheme {
 
     func editorInlineCodeNSFont(size: CGFloat) -> NSFont {
         NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    func editorFont(family: EditorFontFamily, size: CGFloat) -> Font {
+        Font(nsFont(family: family == .automatic ? .monospaced : family, size: size, weight: .regular))
     }
 
     static func preferredColorScheme(for mode: AppearanceMode) -> ColorScheme? {
@@ -140,19 +200,6 @@ struct JanusTheme {
     private var resolvedPreviewFontFamily: EditorFontFamily {
         guard settings.editorFontAffectsPreview else { return .system }
         return settings.editorFontFamily == .automatic ? .system : settings.editorFontFamily
-    }
-
-    private func swiftUIFont(family: EditorFontFamily, size: CGFloat) -> Font {
-        switch family {
-        case .automatic, .system:
-            return .system(size: size, design: .default)
-        case .serif:
-            return .system(size: size, design: .serif)
-        case .monospaced:
-            return .system(size: size, design: .monospaced)
-        case .rounded:
-            return .system(size: size, design: .rounded)
-        }
     }
 
     private func nsFont(family: EditorFontFamily, size: CGFloat, weight: NSFont.Weight) -> NSFont {
@@ -182,13 +229,97 @@ struct JanusTheme {
 
         return font
     }
+
+    // MARK: Legacy aliases (removed once every view uses the Janus 27 tokens)
+
+    var background: Color { win }
+    var pane: Color { glass }
+    var elevated: Color { surface }
+    var selected: Color { tint }
+    var border: Color { line }
+    var mutedText: Color { muted }
+    var subtleText: Color { faint }
+    var uiSwiftUIFont: Font { font(.m) }
+    var uiControlSize: ControlSize { controlSize }
+    var uiFontSize: CGFloat { size(.m) }
+    var editorPreviewFontSize: CGFloat { editorPreviewBodySize }
+}
+
+/// The Janus 27 type ramp. Raw values are base sizes at text scale 1.0.
+enum JanusTextStyle: CGFloat {
+    case xs = 12
+    case s = 13.5
+    case m = 15
+    case l = 17
+    case xl = 21
+    case xxl = 27
+    case hero = 34
+}
+
+/// CSS-style font weights used by the design, including the in-between 650.
+enum JanusWeight {
+    case regular
+    case medium
+    case semibold
+    /// Weight 650, between semibold and bold.
+    case emphasized
+    case bold
+    case heavy
+
+    var nsWeight: NSFont.Weight {
+        switch self {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .emphasized: NSFont.Weight(rawValue: 0.35)
+        case .bold: .bold
+        case .heavy: .heavy
+        }
+    }
+}
+
+enum JanusFonts {
+    static func font(size: CGFloat, weight: JanusWeight, mono: Bool) -> Font {
+        Font(nsFont(size: size, weight: weight, mono: mono))
+    }
+
+    static func nsFont(size: CGFloat, weight: JanusWeight, mono: Bool) -> NSFont {
+        mono
+            ? .monospacedSystemFont(ofSize: size, weight: weight.nsWeight)
+            : .systemFont(ofSize: size, weight: weight.nsWeight)
+    }
+}
+
+extension Color {
+    static func rgba(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double) -> Color {
+        Color(.sRGB, red: red / 255, green: green / 255, blue: blue / 255, opacity: alpha)
+    }
+}
+
+/// The design's standard easing, `cubic-bezier(.2, .8, .25, 1)`.
+extension Animation {
+    static func janus(_ duration: Double) -> Animation {
+        .timingCurve(0.2, 0.8, 0.25, 1, duration: duration)
+    }
+}
+
+extension View {
+    /// CSS letter-spacing in em units.
+    func janusTracking(_ em: CGFloat, size: CGFloat) -> some View {
+        tracking(em * size)
+    }
+
+    /// CSS line-height as a multiple of the font size. SF's natural line height is ~1.2em.
+    func janusLineHeight(_ multiple: CGFloat, size: CGFloat) -> some View {
+        lineSpacing(max(0, (multiple - 1.2) * size))
+    }
 }
 
 extension AppearanceMode {
     var label: String {
         switch self {
         case .system:
-            return "System"
+            return "Auto"
         case .light:
             return "Light"
         case .dark:
@@ -210,6 +341,28 @@ extension EditorFontFamily {
             return "Monospaced"
         case .rounded:
             return "Rounded"
+        }
+    }
+}
+
+extension InsertionMode {
+    var label: String {
+        switch self {
+        case .plainText: "Plain"
+        case .markdown: "Markdown"
+        case .richText: "Rich"
+        case .action: "Action"
+        }
+    }
+}
+
+extension TrustState {
+    var badgeLabel: String {
+        switch self {
+        case .trusted: "Trusted"
+        case .untrusted: "Blocked"
+        case .packageReviewRequired: "Review"
+        case .disabled: "Off"
         }
     }
 }

@@ -23,6 +23,7 @@ struct JanusApp: App {
                 .controlSize(theme.uiControlSize)
                 .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
                 .onAppear {
+                    TextScaleKeyMonitor.shared.install(store: store)
                     onboarding.loadIfNeeded(from: onboardingStateData)
                     onboarding.startIfNeeded()
                     onboardingStateData = onboarding.serializedState
@@ -41,6 +42,26 @@ struct JanusApp: App {
         .commands {
             SidebarCommands()
             ToolbarCommands()
+            CommandGroup(before: .toolbar) {
+                Button("Larger Text") {
+                    store.increaseTextScale()
+                }
+                .keyboardShortcut("+", modifiers: [.command])
+                .disabled(store.library.manifest.settings.uiTextScale >= UITextScale.huge)
+
+                Button("Smaller Text") {
+                    store.decreaseTextScale()
+                }
+                .keyboardShortcut("-", modifiers: [.command])
+                .disabled(store.library.manifest.settings.uiTextScale <= UITextScale.standard)
+
+                Button("Reset Text Size") {
+                    store.resetTextScale()
+                }
+                .keyboardShortcut("0", modifiers: [.command])
+
+                Divider()
+            }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates...") {
                     updater.checkForUpdates()

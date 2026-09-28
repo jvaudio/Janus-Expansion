@@ -123,6 +123,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var packageActionsRequireTrust: Bool
     public var appearanceMode: AppearanceMode
     public var accentColorHex: String
+    public var accentName: JanusAccentName
+    public var uiTextScale: Double
     public var editorFontFamily: EditorFontFamily
     public var editorFontSize: Double
     public var editorFontAffectsPreview: Bool
@@ -149,6 +151,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         packageActionsRequireTrust: Bool = true,
         appearanceMode: AppearanceMode = .system,
         accentColorHex: String = "#7C6DFF",
+        accentName: JanusAccentName? = nil,
+        uiTextScale: Double = UITextScale.defaultValue,
         editorFontFamily: EditorFontFamily = .automatic,
         editorFontSize: Double = EditorFontSizeValidator.defaultSize,
         editorFontAffectsPreview: Bool = true,
@@ -174,6 +178,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.packageActionsRequireTrust = packageActionsRequireTrust
         self.appearanceMode = appearanceMode
         self.accentColorHex = accentColorHex
+        self.accentName = accentName ?? JanusAccentName.nearest(toHex: accentColorHex)
+        self.uiTextScale = UITextScale.normalized(uiTextScale)
         self.editorFontFamily = editorFontFamily
         self.editorFontSize = EditorFontSizeValidator.clamped(editorFontSize)
         self.editorFontAffectsPreview = editorFontAffectsPreview
@@ -203,6 +209,8 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case packageActionsRequireTrust
         case appearanceMode
         case accentColorHex
+        case accentName
+        case uiTextScale
         case editorFontFamily
         case editorFontSize
         case editorFontAffectsPreview
@@ -231,6 +239,11 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.packageActionsRequireTrust = try container.decodeIfPresent(Bool.self, forKey: .packageActionsRequireTrust) ?? true
         self.appearanceMode = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         self.accentColorHex = try container.decodeIfPresent(String.self, forKey: .accentColorHex) ?? "#7C6DFF"
+        self.accentName = try container.decodeIfPresent(JanusAccentName.self, forKey: .accentName)
+            ?? JanusAccentName.nearest(toHex: accentColorHex)
+        self.uiTextScale = UITextScale.normalized(
+            try container.decodeIfPresent(Double.self, forKey: .uiTextScale) ?? UITextScale.defaultValue
+        )
         self.editorFontFamily = try container.decodeIfPresent(EditorFontFamily.self, forKey: .editorFontFamily) ?? .automatic
         self.editorFontSize = EditorFontSizeValidator.clamped(
             try container.decodeIfPresent(Double.self, forKey: .editorFontSize) ?? EditorFontSizeValidator.defaultSize
