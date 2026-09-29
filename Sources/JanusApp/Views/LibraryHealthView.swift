@@ -86,6 +86,9 @@ struct LibraryHealthView: View {
         .onChange(of: tab) { _, _ in
             entranceStamp = Date()
         }
+        .onDisappear {
+            store.cancelAIHealthResolution()
+        }
     }
 
     // MARK: Issues
@@ -165,6 +168,8 @@ struct LibraryHealthView: View {
         } else {
             ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
                 let resolutionPlan = store.resolutionPlan(for: suggestion)
+                let aiAvailability = store.aiHealthResolutionAvailability(for: suggestion)
+                let isGeneratingAI = store.healthAIResolvingSuggestionID == suggestion.id
                 HealthCard(
                     label: suggestion.title,
                     color: resolutionPlan == nil ? theme.info : theme.accent,
@@ -188,6 +193,18 @@ struct LibraryHealthView: View {
                         }
                     } else {
                         HealthActionButton(title: "Open", theme: theme) { store.applySuggestion(suggestion) }
+                    }
+                    if aiAvailability.isEligible {
+                        HealthActionButton(
+                            title: isGeneratingAI ? "Generating…" : "Resolve with AI",
+                            theme: theme,
+                            isDisabled: !aiAvailability.isEnabled || store.healthAIResolvingSuggestionID != nil,
+                            help: store.healthAIResolvingSuggestionID != nil && !isGeneratingAI
+                                ? "Wait for the current on-device proposal to finish."
+                                : aiAvailability.message
+                        ) {
+                            store.generateAIHealthResolution(for: suggestion)
+                        }
                     }
                 } extra: {
                     resolutionDetails(for: suggestion, theme: theme)
@@ -326,6 +343,109 @@ struct LibraryHealthView: View {
             }
             .padding(.top, 12)
         }
+
+        if store.healthAIResolvingSuggestionID == suggestion.id {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Apple Intelligence is preparing an on-device proposal…")
+                    .janusFont(theme, .xs)
+                    .foregroundStyle(theme.muted)
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .combine)
+        }
+
+        if let status = store.healthAIStatusBySuggestionID[suggestion.id] {
+            Text(status)
+                .janusFont(theme, .xs)
+                .foregroundStyle(theme.bad)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+        }
+
+        if let proposal = store.healthAIProposal,
+           proposal.suggestionID == suggestion.id {
+            aiProposalDetails(proposal, for: suggestion, theme: theme)
+        }
+    }
+
+    private func aiProposalDetails(
+        _ proposal: AIHealthResolutionProposal,
+        for suggestion: SnippetSuggestion,
+        theme: JanusTheme
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider().overlay(theme.line)
+
+            HStack(spacing: 7) {
+                Image(systemName: "apple.intelligence")
+                    .foregroundStyle(theme.accent)
+                Text("AI proposal — review before applying")
+                    .janusFont(theme, .s, .bold)
+            }
+
+            ForEach(Array(proposal.changes.enumerated()), id: \.offset) { _, change in
+                switch change {
+                case let .replaceTrigger(snippetID, currentTrigger, proposedTrigger):
+                    AIProposalChangeGroup(
+                        title: resolutionSnippetTitle(snippetID),
+                        rows: [AIProposalChangeRow.Value(
+                            field: "Shortcut",
+                            before: currentTrigger,
+                            after: proposedTrigger
+                        )],
+                        theme: theme
+                    )
+                case let .setMetadata(snippetID, proposedTitle, proposedTrigger):
+                    let snippet = store.library.snippets.first { $0.id == snippetID }
+                    let currentTitle = snippet?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let currentTriggers = snippet?.triggers.map {
+                        CompiledSnippetMatcher.effectiveTrigger(
+                            $0,
+                            defaultPrefix: store.library.manifest.settings.defaultPrefix
+                        )
+                    }.joined(separator: ", ") ?? ""
+                    AIProposalChangeGroup(
+                        title: currentTitle.isEmpty ? "Untitled snippet" : currentTitle,
+                        rows: [
+                            AIProposalChangeRow.Value(
+                                field: "Title",
+                                before: currentTitle.isEmpty ? "Untitled" : currentTitle,
+                                after: proposedTitle
+                            ),
+                            AIProposalChangeRow.Value(
+                                field: "Shortcut",
+                                before: currentTriggers.isEmpty ? "None" : currentTriggers,
+                                after: proposedTrigger
+                            )
+                        ],
+                        theme: theme
+                    )
+                }
+            }
+
+            if !proposal.rationale.isEmpty {
+                Text(proposal.rationale)
+                    .janusFont(theme, .xs)
+                    .foregroundStyle(theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("Only the values shown above will change. Snippet content and protected settings remain untouched.")
+                .janusFont(theme, .xs)
+                .foregroundStyle(theme.faint)
+
+            HStack(spacing: 8) {
+                HealthActionButton(title: "Cancel", theme: theme) {
+                    store.cancelAIHealthProposal(for: suggestion.id)
+                }
+                HealthActionButton(title: "Apply", role: .primary, theme: theme) {
+                    store.applyAIHealthProposal(for: suggestion.id)
+                }
+            }
+        }
+        .padding(.top, 12)
     }
 
     private func apply(
@@ -450,6 +570,66 @@ private struct ResolutionSnippetRow: View {
     }
 }
 
+private struct AIProposalChangeGroup: View {
+    var title: String
+    var rows: [AIProposalChangeRow.Value]
+    var theme: JanusTheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .janusFont(theme, .xs, .bold)
+                .foregroundStyle(theme.muted)
+            ForEach(rows) { row in
+                AIProposalChangeRow(value: row, theme: theme)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
+    }
+}
+
+private struct AIProposalChangeRow: View {
+    struct Value: Identifiable {
+        let id = UUID()
+        var field: String
+        var before: String
+        var after: String
+    }
+
+    var value: Value
+    var theme: JanusTheme
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+            GridRow {
+                Text(value.field)
+                    .janusFont(theme, .xs, .bold)
+                    .foregroundStyle(theme.faint)
+                Text("Before")
+                    .janusFont(theme, .xs)
+                    .foregroundStyle(theme.faint)
+                Text(value.before)
+                    .janusFont(theme, .xs, mono: true)
+                    .foregroundStyle(theme.muted)
+                    .textSelection(.enabled)
+            }
+            GridRow {
+                Color.clear.frame(width: 1, height: 1)
+                Text("After")
+                    .janusFont(theme, .xs, .bold)
+                    .foregroundStyle(theme.accent)
+                Text(value.after)
+                    .janusFont(theme, .xs, .bold, mono: true)
+                    .foregroundStyle(theme.text)
+                    .textSelection(.enabled)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A health row card: kind capsule + snippet, message, optional hint, and action pills.
 private struct HealthCard<Actions: View, Extra: View>: View {
     var label: String
@@ -531,6 +711,8 @@ private struct HealthActionButton: View {
     var title: String
     var role: HealthActionRole = .normal
     var theme: JanusTheme
+    var isDisabled = false
+    var help = ""
     var action: () -> Void
 
     var body: some View {
@@ -546,6 +728,8 @@ private struct HealthActionButton: View {
                 verticalPadding: 6 + borderInset,
                 foregroundOverride: role == .danger ? theme.bad : nil
             ))
+            .disabled(isDisabled)
+            .help(help)
     }
 }
 

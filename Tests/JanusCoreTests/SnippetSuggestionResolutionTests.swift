@@ -32,6 +32,25 @@ struct SnippetSuggestionResolutionTests {
         }
     }
 
+    @Test("suggested trigger cards are omitted when the proposed shortcut is already occupied")
+    func suggestedTriggerRequiresInitialUniqueness() {
+        let placeholder = Snippet(
+            title: "Customer Follow Up",
+            triggers: [SnippetTrigger(kind: .prefix, value: "new", usesDefaultPrefix: true)],
+            markdown: "Thanks"
+        )
+        let occupied = Snippet(
+            title: "Existing",
+            triggers: [SnippetTrigger(kind: .prefix, value: "cfu", usesDefaultPrefix: true)],
+            markdown: "Existing"
+        )
+        let suggestions = SnippetSuggestionService.suggestions(
+            for: JanusLibrary(snippets: [placeholder, occupied])
+        )
+
+        #expect(!suggestions.contains { $0.kind == .suggestedTrigger && $0.snippetID == placeholder.id })
+    }
+
     @Test("exact duplicates ignore identity and usage while preserving semantic fields")
     func exactDuplicateClassificationIsStrict() {
         let folderID = UUID()

@@ -13,7 +13,7 @@ struct AISettingsPage: View {
         VStack(alignment: .leading, spacing: 22) {
             SettingsToggleCard(
                 title: "AI-assisted drafting",
-                subtitle: "Off by default. Your existing snippets never change.",
+                subtitle: "Off by default. Every draft or metadata change requires your approval.",
                 isOn: Binding(
                     get: { store.library.manifest.settings.aiAssistance.isEnabled },
                     set: { store.setAIAssistanceEnabled($0) }
@@ -90,7 +90,7 @@ struct AISettingsPage: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("AI output always passes through you")
                     .janusFont(theme, .m, .bold)
-                Text("Drafts are user-invoked, stored separately, and require review before saving or inserting. Deterministic expansion, templates, and trigger matching never depend on AI.")
+                Text("Drafts are stored separately, and Library Health proposals show exact before-and-after values before applying. Resolve with AI uses Apple Intelligence on device and never rewrites snippet bodies. Deterministic expansion, templates, and trigger matching never depend on AI.")
                     .janusFont(theme, .s, lineHeight: 1.5)
                     .foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
