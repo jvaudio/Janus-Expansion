@@ -19,8 +19,8 @@ struct JanusApp: App {
                 .environmentObject(onboarding)
                 .environmentObject(updater)
                 .frame(minWidth: 1040, minHeight: 680)
-                .font(theme.uiSwiftUIFont)
-                .controlSize(theme.uiControlSize)
+                .font(theme.font(.m))
+                .controlSize(theme.controlSize)
                 .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
                 .onAppear {
                     TextScaleKeyMonitor.shared.install(store: store)

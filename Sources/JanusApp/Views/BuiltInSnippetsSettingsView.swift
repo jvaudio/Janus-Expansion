@@ -2,48 +2,40 @@ import Foundation
 import JanusCore
 import SwiftUI
 
+/// The "Built-in snippets" group: date and time patterns with live previews, then each
+/// built-in trigger as an editable keycap beside its current output.
 struct BuiltInSnippetsSettingsView: View {
     @EnvironmentObject private var store: JanusStore
+    var theme: JanusTheme
     @State private var dateFormatDraft = ""
     @State private var timeFormatDraft = ""
     @State private var triggerDrafts: [BuiltInSnippetKind: String] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Built-in snippets")
-                    .font(.headline)
-                Text("Choose how dates and times appear, then customize the shortcut for each snippet.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+        SettingsGroup(title: "Built-in snippets", theme: theme) {
+            formatRow(
+                title: "Date format",
+                draft: $dateFormatDraft,
+                format: store.library.manifest.settings.builtInDateFormat,
+                presets: BuiltInSnippetCatalog.dateFormatPresets,
+                update: store.updateBuiltInDateFormat
+            )
+            formatRow(
+                title: "Time format",
+                draft: $timeFormatDraft,
+                format: store.library.manifest.settings.builtInTimeFormat,
+                presets: BuiltInSnippetCatalog.timeFormatPresets,
+                update: store.updateBuiltInTimeFormat
+            )
+            ForEach(BuiltInSnippetKind.allCases) { kind in
+                triggerRow(kind)
             }
-
-            VStack(spacing: 0) {
-                formatRow(
-                    title: "Date format",
-                    format: store.library.manifest.settings.builtInDateFormat,
-                    presets: BuiltInSnippetCatalog.dateFormatPresets,
-                    update: store.updateBuiltInDateFormat
-                )
-                Divider()
-                formatRow(
-                    title: "Time format",
-                    format: store.library.manifest.settings.builtInTimeFormat,
-                    presets: BuiltInSnippetCatalog.timeFormatPresets,
-                    update: store.updateBuiltInTimeFormat
-                )
+        }
+        .contextMenu {
+            Button("Restore Built-in Defaults") {
+                store.restoreBuiltInSnippetDefaults()
+                loadDrafts()
             }
-            .background(.quaternary.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
-
-            VStack(spacing: 0) {
-                ForEach(Array(BuiltInSnippetKind.allCases.enumerated()), id: \.element) { index, kind in
-                    triggerRow(kind)
-                    if index < BuiltInSnippetKind.allCases.count - 1 {
-                        Divider().padding(.leading, 132)
-                    }
-                }
-            }
-            .background(.quaternary.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
         }
         .onAppear(perform: loadDrafts)
         .onChange(of: store.library.manifest.settings.builtInDateFormat) { _, value in
@@ -55,51 +47,59 @@ struct BuiltInSnippetsSettingsView: View {
         .onChange(of: store.library.snippets) { _, _ in
             loadTriggerDrafts()
         }
+        .onChange(of: store.library.manifest.settings.defaultPrefix) { _, _ in
+            loadTriggerDrafts()
+        }
     }
 
-    private func formatRow(title: String, format: String, presets: [String], update: @escaping (String) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+    /// Label, pattern input, and the formatted current date. Presets are in the input's context menu.
+    private func formatRow(
+        title: String,
+        draft: Binding<String>,
+        format: String,
+        presets: [String],
+        update: @escaping (String) -> Void
+    ) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
                 Text(title)
-                    .frame(width: 112, alignment: .leading)
-                Picker(title, selection: Binding(
-                    get: { presets.contains(format) ? format : "Custom" },
-                    set: {
-                        guard $0 != "Custom" else { return }
-                        if title == "Date format" { dateFormatDraft = $0 } else { timeFormatDraft = $0 }
-                        update($0)
-                    }
-                )) {
+                    .janusFont(theme, .m)
+                    .lineLimit(1)
+                    .frame(width: theme.s(120), alignment: .leading)
+                SettingsTextInput(
+                    text: Binding(
+                        get: { draft.wrappedValue },
+                        set: { value in
+                            draft.wrappedValue = value
+                            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                update(value)
+                            }
+                        }
+                    ),
+                    placeholder: "Unicode date pattern",
+                    theme: theme,
+                    accessibilityLabel: title
+                )
+                .frame(minWidth: 140, maxWidth: .infinity)
+                .contextMenu {
                     ForEach(presets, id: \.self) { preset in
-                        Text("\(preview(for: preset))  —  \(preset)").tag(preset)
+                        Button("\(preview(forFormat: preset))  —  \(preset)") {
+                            draft.wrappedValue = preset
+                            update(preset)
+                        }
                     }
-                    Divider()
-                    Text("Custom…").tag("Custom")
                 }
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
+                .help("Unicode date pattern. Right-click for presets.")
+                Text(preview(forFormat: format))
+                    .janusFont(theme, .s)
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(1)
+                    .frame(minWidth: theme.s(140), alignment: .trailing)
             }
-
-            HStack {
-                Text("Pattern")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 112, alignment: .leading)
-                TextField("Unicode date format", text: Binding(
-                    get: { title == "Date format" ? dateFormatDraft : timeFormatDraft },
-                    set: { value in
-                        if title == "Date format" { dateFormatDraft = value } else { timeFormatDraft = value }
-                        if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { update(value) }
-                    }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.body, design: .monospaced))
-                Text(preview(for: format))
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 120, alignment: .trailing)
-            }
+            .padding(.vertical, 13)
+            .padding(.horizontal, 18)
+            SettingsRowRule(theme: theme)
         }
-        .padding(12)
     }
 
     @ViewBuilder
@@ -110,57 +110,80 @@ struct BuiltInSnippetsSettingsView: View {
                 trigger,
                 defaultPrefix: store.library.manifest.settings.defaultPrefix
             )
-            HStack(spacing: 12) {
-                Text(BuiltInSnippetCatalog.title(for: kind))
-                    .frame(width: 112, alignment: .leading)
-                TextField("Shortcut", text: Binding(
-                    get: { triggerDrafts[kind] ?? effective },
-                    set: { value in
-                        triggerDrafts[kind] = value
-                        if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            store.updateBuiltInTrigger(kind, value: value)
-                        }
+            VStack(spacing: 0) {
+                SettingsRowRule(theme: theme)
+                HStack(spacing: 14) {
+                    Text(label(for: kind))
+                        .janusFont(theme, .m)
+                        .lineLimit(1)
+                        .frame(width: theme.s(120), alignment: .leading)
+                    KeycapTextField(
+                        text: Binding(
+                            get: { triggerDrafts[kind] ?? effective },
+                            set: { value in
+                                triggerDrafts[kind] = value
+                                if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    store.updateBuiltInTrigger(kind, value: value)
+                                }
+                            }
+                        ),
+                        theme: theme,
+                        accessibilityLabel: "\(label(for: kind)) trigger"
+                    )
+                    Spacer(minLength: 8)
+                    if let conflict = conflictDescription(for: snippet, effectiveTrigger: effective) {
+                        Text(conflict)
+                            .janusFont(theme, .s, .emphasized)
+                            .foregroundStyle(theme.warn)
+                            .lineLimit(1)
+                    } else {
+                        Text(preview(for: snippet))
+                            .janusFont(theme, .s)
+                            .foregroundStyle(theme.muted)
+                            .lineLimit(1)
                     }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.body, design: .monospaced))
-                .frame(width: 180)
-                Spacer()
-                if hasCollision(for: snippet, effectiveTrigger: effective) {
-                    Label("Conflict", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                } else {
-                    Text(preview(for: kind))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
+                .padding(.vertical, 11)
+                .padding(.horizontal, 18)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
         }
     }
 
-    private func hasCollision(for snippet: Snippet, effectiveTrigger: String) -> Bool {
-        store.library.snippets.contains { candidate in
+    private func label(for kind: BuiltInSnippetKind) -> String {
+        switch kind {
+        case .date: "Today’s date"
+        case .time: "Current time"
+        default: BuiltInSnippetCatalog.title(for: kind)
+        }
+    }
+
+    /// "Conflict with …": the other snippet's shared channel, or its title when it is personal.
+    private func conflictDescription(for snippet: Snippet, effectiveTrigger: String) -> String? {
+        let defaultPrefix = store.library.manifest.settings.defaultPrefix
+        guard let other = store.library.snippets.first(where: { candidate in
             candidate.id != snippet.id && candidate.triggers.contains {
-                CompiledSnippetMatcher.effectiveTrigger(
-                    $0,
-                    defaultPrefix: store.library.manifest.settings.defaultPrefix
-                ) == effectiveTrigger
+                CompiledSnippetMatcher.effectiveTrigger($0, defaultPrefix: defaultPrefix) == effectiveTrigger
             }
+        }) else {
+            return nil
         }
+
+        let channelID = LibraryChannelService.channelID(for: other)
+        if channelID != LibraryChannelService.personalChannelID,
+           let channel = store.library.manifest.channels.first(where: { $0.id == channelID }) {
+            return "Conflict with \(channel.name)"
+        }
+        return "Conflict with \(other.title)"
     }
 
-    private func preview(for kind: BuiltInSnippetKind) -> String {
-        guard let snippet = store.library.snippets.first(where: { $0.builtInKind == kind }) else { return "" }
-        return ExpansionRenderer.render(
+    private func preview(for snippet: Snippet) -> String {
+        SnippetDisplay.singleLine(ExpansionRenderer.render(
             snippet: snippet,
             context: ExpansionContext(currentDate: Date(), localeIdentifier: Locale.current.identifier)
-        ).text
+        ).text)
     }
 
-    private func preview(for format: String) -> String {
+    private func preview(forFormat format: String) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale.current
         formatter.calendar = Calendar.current

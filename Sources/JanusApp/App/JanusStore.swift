@@ -1049,6 +1049,22 @@ final class JanusStore: ObservableObject {
         expansionService.reconfigure()
     }
 
+    /// The reverse of `trustPackage`: the package and its trusted snippets go back to review-required.
+    func revokePackageTrust(_ packageID: UUID) {
+        guard let index = library.manifest.packages.firstIndex(where: { $0.id == packageID }) else { return }
+        library.manifest.packages[index].trust = .packageReviewRequired
+        if let channelID = library.manifest.packages[index].channelID,
+           let channelIndex = library.manifest.channels.firstIndex(where: { $0.id == channelID }) {
+            library.manifest.channels[channelIndex].trustPolicy = .reviewRequired
+        }
+        for snippetIndex in library.snippets.indices where library.snippets[snippetIndex].packageProvenance?.packageID == packageID {
+            if library.snippets[snippetIndex].trust == .trusted {
+                library.snippets[snippetIndex].trust = .packageReviewRequired
+            }
+        }
+        expansionService.reconfigure()
+    }
+
     func addTeamChannelSubscription() {
         let base = "Team Library"
         let existingNames = Set(library.manifest.channels.map(\.name))

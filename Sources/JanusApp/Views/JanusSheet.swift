@@ -34,6 +34,17 @@ enum JanusSheetID: String, CaseIterable, Identifiable {
     }
 }
 
+/// The import sheet is shared by the main window and Settings. It appears only in the window
+/// that opened it, so the two windows never show it at the same time.
+@MainActor
+final class ImportSheetRouter: ObservableObject {
+    static let shared = ImportSheetRouter()
+
+    @Published var isHostedInSettings = false
+
+    private init() {}
+}
+
 private struct JanusSheetCloseKey: EnvironmentKey {
     static let defaultValue: @MainActor () -> Void = {}
 }

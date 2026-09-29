@@ -48,6 +48,7 @@ struct ContentView: View {
     @SceneStorage("janus27.sidebarOverride") private var sidebarOverrideRaw = PaneOverride.auto.rawValue
     @SceneStorage("janus27.inspectorOverride") private var inspectorOverrideRaw = PaneOverride.auto.rawValue
     @State private var isTextSizeOpen = false
+    @ObservedObject private var importRouter = ImportSheetRouter.shared
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
@@ -185,7 +186,7 @@ struct ContentView: View {
         if store.isQuickInsertPresented { return .quickInsert }
         if store.isSelectionTransformPresented { return .transform }
         if store.isAIDraftingPresented { return .aiDrafting }
-        if store.isImportSheetPresented { return .importEspanso }
+        if store.isImportSheetPresented, !importRouter.isHostedInSettings { return .importEspanso }
         if store.isSnippetTestPresented { return .testHarness }
         if store.isLibraryHealthPresented { return .libraryHealth }
         if store.isDiagnosticsPresented { return .diagnostics }
@@ -302,6 +303,7 @@ struct ContentView: View {
         case .snippetTest:
             store.showSnippetTestHarness()
         case .importEspanso:
+            importRouter.isHostedInSettings = false
             store.showImportSheet()
         case .libraryHealth:
             store.showLibraryHealth()
@@ -530,6 +532,7 @@ private struct MainToolbar: View {
                     }
                     .onboardingAnchor(.expansionControls)
                     GlassIconButton(systemImage: "square.and.arrow.down", help: "Import Espanso", theme: theme) {
+                        ImportSheetRouter.shared.isHostedInSettings = false
                         store.showImportSheet()
                     }
                     .onboardingAnchor(.importEspanso)

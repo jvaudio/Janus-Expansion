@@ -185,8 +185,8 @@ struct JanusTheme {
         NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
-    func editorFont(family: EditorFontFamily, size: CGFloat) -> Font {
-        Font(nsFont(family: family == .automatic ? .monospaced : family, size: size, weight: .regular))
+    func editorFont(family: EditorFontFamily, size: CGFloat, weight: NSFont.Weight = .regular) -> Font {
+        Font(nsFont(family: family == .automatic ? .monospaced : family, size: size, weight: weight))
     }
 
     static func preferredColorScheme(for mode: AppearanceMode) -> ColorScheme? {
@@ -236,20 +236,6 @@ struct JanusTheme {
 
         return font
     }
-
-    // MARK: Legacy aliases (removed once every view uses the Janus 27 tokens)
-
-    var background: Color { win }
-    var pane: Color { glass }
-    var elevated: Color { surface }
-    var selected: Color { tint }
-    var border: Color { line }
-    var mutedText: Color { muted }
-    var subtleText: Color { faint }
-    var uiSwiftUIFont: Font { font(.m) }
-    var uiControlSize: ControlSize { controlSize }
-    var uiFontSize: CGFloat { size(.m) }
-    var editorPreviewFontSize: CGFloat { editorPreviewBodySize }
 }
 
 /// The Janus 27 type ramp. Raw values are base sizes at text scale 1.0.

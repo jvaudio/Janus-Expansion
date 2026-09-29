@@ -634,11 +634,12 @@ extension InsetGroup where Trailing == EmptyView {
     }
 }
 
-/// Settings grouped-form card: `group` fill, 1pt `line`, radius 16.
+/// Settings grouped-form card: `group` fill, 1pt `line`, radius 16 (18 for Channels and Packages cards).
 struct GroupedCard<Content: View>: View {
     var theme: JanusTheme
     var fill: Color?
     var border: Color?
+    var cornerRadius: CGFloat = 16
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -646,13 +647,15 @@ struct GroupedCard<Content: View>: View {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The 1pt border sits outside the rows, as in CSS.
+        .padding(1)
         .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(fill ?? theme.group)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(border ?? theme.line, lineWidth: 1)
         }
     }
@@ -735,6 +738,8 @@ enum JanusEntranceKind {
     case draft
     case healthRow
     case page
+    /// The expanded body of a Channels or Packages card.
+    case disclosure
 
     var duration: Double {
         switch self {
@@ -744,12 +749,13 @@ enum JanusEntranceKind {
         case .draft: 0.4
         case .healthRow: 0.35
         case .page: 0.35
+        case .disclosure: 0.3
         }
     }
 
     var offset: CGFloat {
         switch self {
-        case .page: 10
+        case .page, .disclosure: 10
         default: 14
         }
     }
@@ -757,7 +763,7 @@ enum JanusEntranceKind {
     var usesScale: Bool {
         switch self {
         case .row, .card, .draft, .healthRow: true
-        case .header, .page: false
+        case .header, .page, .disclosure: false
         }
     }
 }
