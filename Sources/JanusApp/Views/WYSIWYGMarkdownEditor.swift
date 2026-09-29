@@ -103,96 +103,95 @@ private struct FormattingBar: View {
     var snippetTriggers: [(title: String, trigger: String)]
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                FormatGlyphButton(help: "Bold", theme: theme, action: { apply(.bold) }) {
-                    Text("B").font(theme.font(.m, .heavy))
-                }
-                FormatGlyphButton(help: "Italic", theme: theme, action: { apply(.italic) }) {
-                    Text("I").font(.custom("Georgia", size: theme.size(.m)).italic().weight(.medium))
-                }
-                FormatGlyphButton(help: "Inline Code", theme: theme, action: { apply(.inlineCode) }) {
-                    Text("</>").font(theme.font(.m, .semibold, mono: true))
-                }
-                FormatGlyphButton(help: "Bulleted List", theme: theme, action: { apply(.unorderedList) }) {
-                    Text("•").font(theme.font(.m, .heavy))
-                }
-                FormatGlyphButton(help: "Task List", theme: theme, action: { apply(.taskList) }) {
-                    Text("☐").font(theme.font(.m, .medium))
-                }
-                FormatGlyphButton(help: "Block Quote", theme: theme, action: { apply(.blockQuote) }) {
-                    Text("❝").font(.custom("Georgia", size: theme.size(.m)).weight(.medium))
-                }
-                FormatGlyphButton(help: "Link", theme: theme, action: { apply(.link) }) {
-                    Image(systemName: "link").font(.system(size: theme.size(.m) * 0.85, weight: .medium))
-                }
-
-                Menu {
-                    Button("Heading") { apply(.heading(level: 2)) }
-                    Button("Numbered List") { apply(.orderedList) }
-                    Button("Indent List Item") { apply(.indent) }
-                    Button("Outdent List Item") { apply(.outdent) }
-                    Button("Code Block") { apply(.codeBlock) }
-                    Divider()
-                    Button("Insert Image…") { insertImage() }
-                    Button("Insert Table…") { insertTable() }
-                    Divider()
-                    Button("Condition") { insert("{{if:condition}}Text{{else}}Other{{endif}}") }
-                    Button("Validation") { insert("{{validate:amount > 0|Amount must be greater than zero.}}") }
-                    Button("Repeat") { insert("{{repeat:count as item}}{{formula:item}}{{endrepeat}}") }
-                    Button("Dynamic Content Builder…") { openDynamicBuilder() }
-                    Divider()
-                    Toggle("Show Markdown Marks", isOn: $showsMarkdownMarks)
-                } label: {
-                    FormatGlyphLabel(theme: theme) {
-                        Image(systemName: "ellipsis").font(.system(size: theme.size(.m) * 0.85, weight: .semibold))
-                    }
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More formatting")
-                .accessibilityLabel("More formatting")
-
-                Rectangle()
-                    .fill(theme.line)
-                    .frame(width: 1, height: 20)
-                    .padding(.horizontal, 6)
-
-                Text("Insert")
-                    .font(theme.font(.xs, .semibold))
-                    .foregroundStyle(theme.faint)
-                    .padding(.trailing, 4)
-                    .fixedSize()
-
-                TokenChip(label: "Cursor", theme: theme) { insert(CursorHint.marker) }
-                TokenChip(label: "Date", theme: theme) { insert("{{date}}") }
-                TokenChip(label: "Clipboard", theme: theme) { insert("{{clipboard}}") }
-                TokenChip(label: "Field", theme: theme) { insert("{{field:name:Name}}") }
-                Menu {
-                    if snippetTriggers.isEmpty {
-                        Text("No other snippets")
-                    }
-                    ForEach(snippetTriggers, id: \.trigger) { item in
-                        Button("\(item.title)  \(item.trigger)") {
-                            insert("{{snippet:\(item.trigger)}}")
-                        }
-                    }
-                } label: {
-                    TokenChipLabel(label: "Snippet", theme: theme)
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Insert a nested snippet")
-                TokenChip(label: "Formula", theme: theme, action: openDynamicBuilder)
+        // Wraps like the design's `flex-wrap: wrap` bar instead of scrolling.
+        FlowLayout(spacing: 4, rowSpacing: 4) {
+            FormatGlyphButton(help: "Bold", theme: theme, action: { apply(.bold) }) {
+                Text("B").font(theme.font(.m, .heavy))
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 22)
+            FormatGlyphButton(help: "Italic", theme: theme, action: { apply(.italic) }) {
+                Text("I").font(.custom("Georgia", size: theme.size(.m)).italic().weight(.medium))
+            }
+            FormatGlyphButton(help: "Inline Code", theme: theme, action: { apply(.inlineCode) }) {
+                Text("</>").font(theme.font(.m, .semibold, mono: true))
+            }
+            FormatGlyphButton(help: "Bulleted List", theme: theme, action: { apply(.unorderedList) }) {
+                Text("•").font(theme.font(.m, .heavy))
+            }
+            FormatGlyphButton(help: "Task List", theme: theme, action: { apply(.taskList) }) {
+                Text("☐").font(theme.font(.m, .medium))
+            }
+            FormatGlyphButton(help: "Block Quote", theme: theme, action: { apply(.blockQuote) }) {
+                Text("❝").font(.custom("Georgia", size: theme.size(.m)).weight(.medium))
+            }
+            FormatGlyphButton(help: "Link", theme: theme, action: { apply(.link) }) {
+                Image(systemName: "link").font(.system(size: theme.size(.m) * 0.85, weight: .medium))
+            }
+
+            Menu {
+                Button("Heading") { apply(.heading(level: 2)) }
+                Button("Numbered List") { apply(.orderedList) }
+                Button("Indent List Item") { apply(.indent) }
+                Button("Outdent List Item") { apply(.outdent) }
+                Button("Code Block") { apply(.codeBlock) }
+                Divider()
+                Button("Insert Image…") { insertImage() }
+                Button("Insert Table…") { insertTable() }
+                Divider()
+                Button("Condition") { insert("{{if:condition}}Text{{else}}Other{{endif}}") }
+                Button("Validation") { insert("{{validate:amount > 0|Amount must be greater than zero.}}") }
+                Button("Repeat") { insert("{{repeat:count as item}}{{formula:item}}{{endrepeat}}") }
+                Button("Dynamic Content Builder…") { openDynamicBuilder() }
+                Divider()
+                Toggle("Show Markdown Marks", isOn: $showsMarkdownMarks)
+            } label: {
+                FormatGlyphLabel(theme: theme) {
+                    Image(systemName: "ellipsis").font(.system(size: theme.size(.m) * 0.85, weight: .semibold))
+                }
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More formatting")
+            .accessibilityLabel("More formatting")
+
+            Rectangle()
+                .fill(theme.line)
+                .frame(width: 1, height: 20)
+                .padding(.horizontal, 6)
+
+            Text("Insert")
+                .font(theme.font(.xs, .semibold))
+                .foregroundStyle(theme.faint)
+                .padding(.trailing, 4)
+                .fixedSize()
+
+            TokenChip(label: "Cursor", theme: theme) { insert(CursorHint.marker) }
+            TokenChip(label: "Date", theme: theme) { insert("{{date}}") }
+            TokenChip(label: "Clipboard", theme: theme) { insert("{{clipboard}}") }
+            TokenChip(label: "Field", theme: theme) { insert("{{field:name:Name}}") }
+            Menu {
+                if snippetTriggers.isEmpty {
+                    Text("No other snippets")
+                }
+                ForEach(snippetTriggers, id: \.trigger) { item in
+                    Button("\(item.title)  \(item.trigger)") {
+                        insert("{{snippet:\(item.trigger)}}")
+                    }
+                }
+            } label: {
+                TokenChipLabel(label: "Snippet", theme: theme)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Insert a nested snippet")
+            TokenChip(label: "Formula", theme: theme, action: openDynamicBuilder)
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

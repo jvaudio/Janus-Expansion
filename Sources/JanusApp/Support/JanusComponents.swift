@@ -327,6 +327,7 @@ struct PillButtonStyle: ButtonStyle {
     var verticalPadding: CGFloat = 8
     var fillsWidth = false
     var glow = false
+    var foregroundOverride: Color?
 
     func makeBody(configuration: Configuration) -> some View {
         PillButtonBody(
@@ -338,7 +339,8 @@ struct PillButtonStyle: ButtonStyle {
             horizontalPadding: horizontalPadding,
             verticalPadding: verticalPadding,
             fillsWidth: fillsWidth,
-            glow: glow
+            glow: glow,
+            foregroundOverride: foregroundOverride
         )
     }
 }
@@ -353,6 +355,7 @@ private struct PillButtonBody: View {
     var verticalPadding: CGFloat
     var fillsWidth: Bool
     var glow: Bool
+    var foregroundOverride: Color?
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
@@ -394,7 +397,10 @@ private struct PillButtonBody: View {
     }
 
     private var foreground: Color {
-        switch kind {
+        if let foregroundOverride {
+            return foregroundOverride
+        }
+        return switch kind {
         case .primary: theme.onAccent
         case .secondary, .surface, .outline: theme.text
         case .destructive: theme.bad
@@ -884,9 +890,11 @@ struct VisualEffectBackground: NSViewRepresentable {
 enum SnippetDisplay {
     /// The design's rendered output: the same text the Test Harness shows, with the cursor
     /// token drawn as ▍ and Markdown block marks shown as their rendered glyphs.
-    static func rendered(_ snippet: Snippet, library: JanusLibrary) -> String {
+    static func rendered(_ snippet: Snippet, library: JanusLibrary, context: ExpansionContext? = nil) -> String {
+        // A fresh context keeps date tokens current; `ExpansionContext.preview` is fixed at first use.
         let rendered = ExpansionRenderer.render(
             snippet: snippet,
+            context: context ?? ExpansionContext(),
             library: library,
             defaultPrefix: library.manifest.settings.defaultPrefix
         )

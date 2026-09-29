@@ -1,197 +1,278 @@
 import JanusCore
 import SwiftUI
 
+/// Library Health: usage metrics, then issues, suggestions, and reviews as action cards.
 struct LibraryHealthView: View {
     @EnvironmentObject private var store: JanusStore
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @State private var tab: HealthTab = .issues
     @State private var reviewNoteDrafts: [UUID: String] = [:]
+    @State private var entranceStamp = Date()
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
         let summary = store.libraryUsageSummary
+
+        VStack(spacing: 0) {
+            SheetHeader(
+                systemImage: "heart",
+                title: "Library Health",
+                subtitle: "Conflicts, suggestions, and reviews across your library.",
+                theme: theme
+            )
+
+            HuggingScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: theme.s(150)), spacing: 10)], spacing: 10) {
+                        MetricTile(label: "Expansions", value: summary.expansionCount.formatted(), color: theme.text, theme: theme)
+                        MetricTile(label: "Failures", value: summary.failedExpansionCount.formatted(), color: summary.failedExpansionCount > 0 ? theme.bad : theme.text, theme: theme)
+                        MetricTile(label: "Time saved", value: savedTimeLabel(summary.estimatedSecondsSaved), color: theme.ok, theme: theme)
+                        MetricTile(label: "Tracked", value: summary.trackedSnippetCount.formatted(), color: theme.text, theme: theme)
+                    }
+
+                    HStack(spacing: 12) {
+                        JanusToggle(
+                            isOn: Binding(
+                                get: { store.library.manifest.settings.usageTrackingEnabled },
+                                set: { store.setUsageTrackingEnabled($0) }
+                            ),
+                            theme: theme,
+                            size: .small,
+                            accessibilityLabel: "Usage tracking"
+                        )
+                        Text("Usage tracking")
+                            .font(theme.font(.m))
+                        Text("Stays on this Mac")
+                            .font(theme.font(.xs))
+                            .foregroundStyle(theme.faint)
+                        Spacer(minLength: 8)
+                        Button("Reset Usage") {
+                            store.resetUsageMetrics()
+                        }
+                        .buttonStyle(PillButtonStyle(theme: theme, kind: .text(theme.bad), textStyle: .s, weight: .semibold, horizontalPadding: 14, verticalPadding: 6))
+                    }
+                    .padding(.vertical, 16)
+
+                    CapsuleSegmented(
+                        options: HealthTab.allCases.map { SegmentOption(value: $0, label: $0.label) },
+                        selection: $tab,
+                        theme: theme,
+                        segmentHorizontalPadding: 15,
+                        accessibilityLabel: "Library Health view"
+                    )
+                    .padding(.bottom, 12)
+
+                    VStack(spacing: 8) {
+                        switch tab {
+                        case .issues:
+                            issues(theme: theme)
+                        case .suggestions:
+                            suggestions(theme: theme)
+                        case .reviews:
+                            reviews(theme: theme)
+                        }
+                    }
+                    .id(tab)
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 20)
+            }
+        }
+        .onboardingAnchor(.libraryHealth)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Library Health")
+        .onChange(of: tab) { _, _ in
+            entranceStamp = Date()
+        }
+    }
+
+    // MARK: Issues
+
+    @ViewBuilder
+    private func issues(theme: JanusTheme) -> some View {
         let issues = store.libraryHealthIssues
-        let suggestions = store.snippetSuggestions
-        let reviews = store.pendingReviewRecords
-
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Label("Library Health", systemImage: "heart.text.square")
-                    .font(.title3.weight(.semibold))
-                Spacer()
-                Button("Close") {
-                    dismiss()
-                }
-            }
-
-            HStack(spacing: 10) {
-                HealthSummaryTile(title: "Expansions", value: "\(summary.expansionCount)", theme: theme)
-                HealthSummaryTile(title: "Failures", value: "\(summary.failedExpansionCount)", theme: theme)
-                HealthSummaryTile(title: "Saved", value: savedTimeLabel(summary.estimatedSecondsSaved), theme: theme)
-                HealthSummaryTile(title: "Tracked", value: "\(summary.trackedSnippetCount)", theme: theme)
-            }
-
-            HStack {
-                Toggle("Usage Tracking", isOn: Binding(
-                    get: { store.library.manifest.settings.usageTrackingEnabled },
-                    set: { store.setUsageTrackingEnabled($0) }
-                ))
-                .toggleStyle(.switch)
-
-                Spacer()
-
-                Button(role: .destructive) {
-                    store.resetUsageMetrics()
-                } label: {
-                    Label("Reset Usage", systemImage: "arrow.counterclockwise")
-                }
-            }
-
-            Divider()
-
-            TabView {
-                Group {
-                    if issues.isEmpty {
-                        ContentUnavailableView("Library Looks Healthy", systemImage: "checkmark.seal", description: Text("Conflicts, review items, failures, and stale snippets will appear here."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        List(issues) { issue in
-                            if issue.kind == .conflict,
-                               let snippetID = issue.snippetID,
-                               let conflict = store.conflict(containing: snippetID) {
-                                LibraryConflictIssueRow(
-                                    issue: issue,
-                                    conflict: conflict,
-                                    snippetTitle: snippetTitle(for: issue),
-                                    theme: theme
-                                ) {
-                                    store.selectHealthIssue(issue)
-                                } rename: {
-                                    store.renameConflictingTrigger(snippetID: snippetID)
-                                } scope: {
-                                    store.scopeConflictSnippetToCurrentApp(snippetID: snippetID)
-                                } disable: {
-                                    store.disableConflictSnippet(snippetID: snippetID)
-                                } keepTrustedLocal: {
-                                    store.keepTrustedLocalForConflict(snippetID: snippetID)
-                                }
-                            } else {
-                                Button {
-                                    store.selectHealthIssue(issue)
-                                } label: {
-                                    LibraryHealthIssueRow(issue: issue, snippetTitle: snippetTitle(for: issue), theme: theme)
-                                }
-                                .buttonStyle(.plain)
-                            }
+        if issues.isEmpty {
+            EmptyHealthCard(text: "Library looks healthy. Conflicts, review items, failures, and stale snippets will appear here.", theme: theme)
+        } else {
+            ForEach(Array(issues.enumerated()), id: \.element.id) { index, issue in
+                if issue.kind == .conflict, let snippetID = issue.snippetID, let conflict = store.conflict(containing: snippetID) {
+                    HealthCard(
+                        label: issue.kind.label,
+                        color: severityColor(issue.severity, theme: theme),
+                        snippet: snippetTitle(issue.snippetID),
+                        message: issue.message,
+                        hint: conflict.provenanceSummary,
+                        theme: theme
+                    ) {
+                        HealthActionButton(title: "Open", theme: theme) { store.selectHealthIssue(issue) }
+                        HealthActionButton(title: "Rename", theme: theme) { store.renameConflictingTrigger(snippetID: snippetID) }
+                        HealthActionButton(title: "Scope", theme: theme) { store.scopeConflictSnippetToCurrentApp(snippetID: snippetID) }
+                        if conflict.suggestedFixes.contains(.keepTrustedLocal) {
+                            HealthActionButton(title: "Keep Local", theme: theme) { store.keepTrustedLocalForConflict(snippetID: snippetID) }
                         }
-                        .listStyle(.inset)
+                        HealthActionButton(title: "Disable", role: .danger, theme: theme) { store.disableConflictSnippet(snippetID: snippetID) }
                     }
-                }
-                .tabItem {
-                    Label("Issues", systemImage: "exclamationmark.triangle")
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Suggestions", isOn: Binding(
-                        get: { store.library.manifest.settings.snippetSuggestionsEnabled },
-                        set: { store.setSnippetSuggestionsEnabled($0) }
-                    ))
-                    .toggleStyle(.switch)
-
-                    if !store.library.manifest.settings.snippetSuggestionsEnabled {
-                        ContentUnavailableView("Suggestions Disabled", systemImage: "lightbulb.slash", description: Text("Enable suggestions to see local, explainable recommendations."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if suggestions.isEmpty {
-                        ContentUnavailableView("No Suggestions", systemImage: "lightbulb", description: Text("Janus will suggest trigger names, conflict reviews, and cleanup opportunities here."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        List(suggestions) { suggestion in
-                            SnippetSuggestionRow(
-                                suggestion: suggestion,
-                                snippetTitle: snippetTitle(for: suggestion),
-                                theme: theme
-                            ) {
-                                store.applySuggestion(suggestion)
-                            } dismiss: {
-                                store.dismissSuggestion(suggestion)
-                            }
+                    .janusEntrance(.healthRow, index: index, stamp: entranceStamp)
+                } else {
+                    HealthCard(
+                        label: issue.kind.label,
+                        color: severityColor(issue.severity, theme: theme),
+                        snippet: snippetTitle(issue.snippetID),
+                        message: issue.message,
+                        hint: nil,
+                        theme: theme
+                    ) {
+                        if issue.snippetID != nil {
+                            HealthActionButton(title: "Open", theme: theme) { store.selectHealthIssue(issue) }
                         }
-                        .listStyle(.inset)
                     }
-                }
-                .tabItem {
-                    Label("Suggestions", systemImage: "lightbulb")
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Button {
-                            store.requestNewSnippet()
-                        } label: {
-                            Label("Request Snippet", systemImage: "text.badge.plus")
-                        }
-
-                        Spacer()
-                    }
-
-                    if reviews.isEmpty {
-                        ContentUnavailableView("No Pending Reviews", systemImage: "checkmark.seal", description: Text("Snippet requests, outdated flags, import reviews, and promotions will appear here."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        List(reviews) { record in
-                            SnippetReviewRecordRow(
-                                record: record,
-                                snippetTitle: snippetTitle(for: record),
-                                channelName: channelName(for: record),
-                                noteDraft: Binding(
-                                    get: { reviewNoteDrafts[record.id, default: ""] },
-                                    set: { reviewNoteDrafts[record.id] = $0 }
-                                ),
-                                theme: theme
-                            ) {
-                                store.addReviewNote(record.id, note: reviewNoteDrafts[record.id, default: ""])
-                                reviewNoteDrafts[record.id] = ""
-                            } approve: {
-                                store.approveReview(record.id)
-                            } reject: {
-                                store.rejectReview(record.id)
-                            }
-                        }
-                        .listStyle(.inset)
-                    }
-                }
-                .tabItem {
-                    Label("Reviews", systemImage: "checkmark.shield")
+                    .janusEntrance(.healthRow, index: index, stamp: entranceStamp)
                 }
             }
         }
-        .padding(20)
-        .frame(width: 760, height: 600)
-        .onboardingAnchor(.libraryHealth)
-        .accessibilityLabel("Library Health sheet")
     }
 
-    private func snippetTitle(for issue: LibraryHealthIssue) -> String? {
-        guard let snippetID = issue.snippetID else { return nil }
+    // MARK: Suggestions
+
+    @ViewBuilder
+    private func suggestions(theme: JanusTheme) -> some View {
+        let suggestions = store.snippetSuggestions
+        HStack(spacing: 12) {
+            JanusToggle(
+                isOn: Binding(
+                    get: { store.library.manifest.settings.snippetSuggestionsEnabled },
+                    set: { store.setSnippetSuggestionsEnabled($0) }
+                ),
+                theme: theme,
+                size: .small,
+                accessibilityLabel: "Suggestions"
+            )
+            Text("Suggestions")
+                .font(theme.font(.m))
+            Text("Local and explainable")
+                .font(theme.font(.xs))
+                .foregroundStyle(theme.faint)
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 4)
+
+        if !store.library.manifest.settings.snippetSuggestionsEnabled {
+            EmptyHealthCard(text: "Suggestions are off. Turn them on to see local, explainable recommendations.", theme: theme)
+        } else if suggestions.isEmpty {
+            EmptyHealthCard(text: "No suggestions right now. Janus suggests trigger names, conflict reviews, and cleanup here.", theme: theme)
+        } else {
+            ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                HealthCard(
+                    label: suggestion.title,
+                    color: suggestion.kind == .suggestedTrigger ? theme.accent : theme.info,
+                    snippet: snippetTitle(suggestion.snippetID),
+                    message: suggestion.message,
+                    hint: suggestion.explanation,
+                    theme: theme
+                ) {
+                    HealthActionButton(title: "Dismiss", theme: theme) { store.dismissSuggestion(suggestion) }
+                    if suggestion.kind == .suggestedTrigger {
+                        HealthActionButton(title: "Add \(suggestion.proposedTrigger ?? "Trigger")", role: .primary, theme: theme) {
+                            store.applySuggestion(suggestion)
+                        }
+                    } else {
+                        HealthActionButton(title: "Open", theme: theme) { store.applySuggestion(suggestion) }
+                    }
+                }
+                .janusEntrance(.healthRow, index: index, stamp: entranceStamp)
+            }
+        }
+    }
+
+    // MARK: Reviews
+
+    @ViewBuilder
+    private func reviews(theme: JanusTheme) -> some View {
+        let reviews = store.pendingReviewRecords
+        HStack {
+            Button("Request Snippet") {
+                store.requestNewSnippet()
+            }
+            .buttonStyle(PillButtonStyle(theme: theme, kind: .outline, textStyle: .xs, weight: .emphasized, horizontalPadding: 13, verticalPadding: 6))
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 4)
+
+        if reviews.isEmpty {
+            EmptyHealthCard(text: "No pending reviews. Snippet requests, outdated flags, import reviews, and promotions appear here.", theme: theme)
+        } else {
+            ForEach(Array(reviews.enumerated()), id: \.element.id) { index, record in
+                HealthCard(
+                    label: record.kind.label,
+                    color: theme.accent,
+                    snippet: snippetTitle(record.snippetID) ?? record.title,
+                    message: record.body.isEmpty ? record.title : record.body,
+                    hint: channelName(record.channelID).map { "Channel: \($0)" },
+                    theme: theme
+                ) {
+                    HealthActionButton(title: "Reject", role: .danger, theme: theme) { store.rejectReview(record.id) }
+                    HealthActionButton(title: "Approve", role: .primary, theme: theme) { store.approveReview(record.id) }
+                } extra: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(record.notes) { note in
+                            Text("\(note.author): \(note.body)")
+                                .font(theme.font(.xs))
+                                .foregroundStyle(theme.muted)
+                        }
+                        HStack(spacing: 8) {
+                            TextField(
+                                "",
+                                text: Binding(
+                                    get: { reviewNoteDrafts[record.id, default: ""] },
+                                    set: { reviewNoteDrafts[record.id] = $0 }
+                                ),
+                                prompt: Text("Review note").foregroundStyle(theme.faint)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(theme.font(.s))
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 12)
+                            .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
+                            .accessibilityLabel("Review note")
+                            Button("Add Note") {
+                                store.addReviewNote(record.id, note: reviewNoteDrafts[record.id, default: ""])
+                                reviewNoteDrafts[record.id] = ""
+                            }
+                            .buttonStyle(PillButtonStyle(theme: theme, kind: .outline, textStyle: .xs, weight: .emphasized, horizontalPadding: 13, verticalPadding: 6))
+                            .disabled(reviewNoteDrafts[record.id, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .padding(.top, 10)
+                }
+                .janusEntrance(.healthRow, index: index, stamp: entranceStamp)
+            }
+        }
+    }
+
+    // MARK: Helpers
+
+    private func snippetTitle(_ snippetID: UUID?) -> String? {
+        guard let snippetID else { return nil }
         return store.library.snippets.first { $0.id == snippetID }?.title
     }
 
-    private func snippetTitle(for suggestion: SnippetSuggestion) -> String? {
-        guard let snippetID = suggestion.snippetID else { return nil }
-        return store.library.snippets.first { $0.id == snippetID }?.title
-    }
-
-    private func snippetTitle(for record: SnippetReviewRecord) -> String? {
-        guard let snippetID = record.snippetID else { return nil }
-        return store.library.snippets.first { $0.id == snippetID }?.title
-    }
-
-    private func channelName(for record: SnippetReviewRecord) -> String? {
-        guard let channelID = record.channelID else { return nil }
+    private func channelName(_ channelID: UUID?) -> String? {
+        guard let channelID else { return nil }
         return store.library.manifest.channels.first { $0.id == channelID }?.name
     }
 
+    private func severityColor(_ severity: ExpansionDiagnosticSeverity, theme: JanusTheme) -> Color {
+        switch severity {
+        case .info: theme.info
+        case .warning: theme.warn
+        case .error: theme.bad
+        }
+    }
+
     private func savedTimeLabel(_ seconds: Int) -> String {
+        if seconds >= 3_600 {
+            return "\(seconds / 3_600)h \((seconds % 3_600) / 60)m"
+        }
         if seconds >= 60 {
             return "\(seconds / 60)m"
         }
@@ -199,227 +280,164 @@ struct LibraryHealthView: View {
     }
 }
 
-private struct SnippetReviewRecordRow: View {
-    var record: SnippetReviewRecord
-    var snippetTitle: String?
-    var channelName: String?
-    @Binding var noteDraft: String
-    var theme: JanusTheme
-    var addNote: () -> Void
-    var approve: () -> Void
-    var reject: () -> Void
+private enum HealthTab: String, CaseIterable {
+    case issues
+    case suggestions
+    case reviews
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Label(record.kind.label, systemImage: record.kind.systemImage)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.blue)
-                if let snippetTitle {
-                    Text(snippetTitle)
-                        .font(.caption)
-                        .foregroundStyle(theme.mutedText)
-                }
-                Spacer()
-                Text(record.status.label)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-            }
-
-            Text(record.title)
-                .font(.callout.weight(.semibold))
-
-            if !record.body.isEmpty {
-                Text(record.body)
-                    .font(.callout)
-                    .foregroundStyle(.primary)
-            }
-
-            if let channelName {
-                Text("Channel: \(channelName)")
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
-            }
-
-            if !record.notes.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(record.notes) { note in
-                        Text("\(note.author): \(note.body)")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(theme.mutedText)
-            }
-
-            HStack {
-                TextField("Review note", text: $noteDraft)
-                    .textFieldStyle(.roundedBorder)
-
-                Button("Add Note") {
-                    addNote()
-                }
-                .disabled(noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            HStack {
-                Spacer()
-                Button("Reject", role: .destructive) {
-                    reject()
-                }
-                Button("Approve") {
-                    approve()
-                }
-                .buttonStyle(.borderedProminent)
-            }
+    var label: String {
+        switch self {
+        case .issues: "Issues"
+        case .suggestions: "Suggestions"
+        case .reviews: "Reviews"
         }
-        .padding(.vertical, 6)
     }
 }
 
-private struct HealthSummaryTile: View {
-    var title: String
+private struct MetricTile: View {
+    var label: String
     var value: String
+    var color: Color
     var theme: JanusTheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(theme.mutedText)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(theme.font(.xs, .emphasized))
+                .foregroundStyle(theme.faint)
             Text(value)
-                .font(.title3.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
-        }
-    }
-}
-
-private struct SnippetSuggestionRow: View {
-    var suggestion: SnippetSuggestion
-    var snippetTitle: String?
-    var theme: JanusTheme
-    var apply: () -> Void
-    var dismiss: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(.blue)
-                .frame(width: 18)
-
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text(suggestion.title)
-                        .font(.callout.weight(.semibold))
-                    if let snippetTitle {
-                        Text(snippetTitle)
-                            .font(.caption)
-                            .foregroundStyle(theme.mutedText)
-                    }
-                    Spacer()
-                }
-
-                Text(suggestion.message)
-                    .font(.callout)
-                    .foregroundStyle(.primary)
-
-                Text(suggestion.explanation)
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
-
-                HStack {
-                    if let proposedTrigger = suggestion.proposedTrigger {
-                        Text(proposedTrigger)
-                            .font(.caption.monospaced().weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(theme.selected, in: Capsule())
-                    }
-
-                    Spacer()
-
-                    Button("Dismiss") {
-                        dismiss()
-                    }
-                    .font(.caption)
-
-                    Button(actionTitle) {
-                        apply()
-                    }
-                    .font(.caption.weight(.semibold))
-                }
-            }
-        }
-        .padding(.vertical, 5)
-    }
-
-    private var actionTitle: String {
-        switch suggestion.kind {
-        case .suggestedTrigger:
-            "Add Trigger"
-        case .conflictWarning, .similarSnippet, .unusedCleanup, .staleCleanup, .reviewRequired:
-            "Open"
-        }
-    }
-
-    private var icon: String {
-        switch suggestion.kind {
-        case .suggestedTrigger:
-            "text.badge.plus"
-        case .conflictWarning:
-            "exclamationmark.triangle"
-        case .similarSnippet:
-            "rectangle.on.rectangle"
-        case .unusedCleanup:
-            "tray"
-        case .staleCleanup:
-            "clock"
-        case .reviewRequired:
-            "checkmark.shield"
-        }
-    }
-}
-
-private struct LibraryHealthIssueRow: View {
-    var issue: LibraryHealthIssue
-    var snippetTitle: String?
-    var theme: JanusTheme
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
+                .font(theme.font(.xxl, .bold).monospacedDigit())
+                .janusTracking(-0.02, size: theme.size(.xxl))
                 .foregroundStyle(color)
-                .frame(width: 18)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(label)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(color)
-                    if let snippetTitle {
-                        Text(snippetTitle)
-                            .font(.caption)
-                            .foregroundStyle(theme.mutedText)
-                    }
-                    Spacer()
-                }
-                Text(issue.message)
-                    .font(.callout)
-                    .foregroundStyle(.primary)
-            }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .padding(.vertical, 5)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
+}
 
-    private var label: String {
-        switch issue.kind {
+private struct EmptyHealthCard: View {
+    var text: String
+    var theme: JanusTheme
+
+    var body: some View {
+        Text(text)
+            .font(theme.font(.m))
+            .foregroundStyle(theme.muted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+            .padding(.horizontal, 16)
+            .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+/// A health row card: kind capsule + snippet, message, optional hint, and action pills.
+private struct HealthCard<Actions: View, Extra: View>: View {
+    var label: String
+    var color: Color
+    var snippet: String?
+    var message: String
+    var hint: String?
+    var theme: JanusTheme
+    @ViewBuilder var actions: Actions
+    @ViewBuilder var extra: Extra
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                StatusCapsule(label: label, color: color, theme: theme, fillOpacity: 0.15, weight: .bold)
+                if let snippet {
+                    Text(snippet)
+                        .font(theme.font(.s))
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                }
+            }
+
+            Text(message)
+                .font(theme.font(.m))
+                .janusLineHeight(1.45, size: theme.size(.m))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+
+            if let hint, !hint.isEmpty {
+                Text(hint)
+                    .font(theme.font(.xs))
+                    .foregroundStyle(theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 5)
+            }
+
+            extra
+
+            FlowLayout(spacing: 6, rowSpacing: 6) {
+                actions
+            }
+            .padding(.top, 12)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+extension HealthCard where Extra == EmptyView {
+    init(
+        label: String,
+        color: Color,
+        snippet: String?,
+        message: String,
+        hint: String?,
+        theme: JanusTheme,
+        @ViewBuilder actions: () -> Actions
+    ) {
+        self.label = label
+        self.color = color
+        self.snippet = snippet
+        self.message = message
+        self.hint = hint
+        self.theme = theme
+        self.actions = actions()
+        self.extra = EmptyView()
+    }
+}
+
+private enum HealthActionRole {
+    case normal
+    case danger
+    case primary
+}
+
+private struct HealthActionButton: View {
+    var title: String
+    var role: HealthActionRole = .normal
+    var theme: JanusTheme
+    var action: () -> Void
+
+    var body: some View {
+        // Primary actions keep a transparent 1pt border in the design, so they match the outline size.
+        let borderInset: CGFloat = role == .primary ? 1 : 0
+        Button(title, action: action)
+            .buttonStyle(PillButtonStyle(
+                theme: theme,
+                kind: role == .primary ? .primary : .outline,
+                textStyle: .xs,
+                weight: .emphasized,
+                horizontalPadding: 13 + borderInset,
+                verticalPadding: 6 + borderInset,
+                foregroundOverride: role == .danger ? theme.bad : nil
+            ))
+    }
+}
+
+extension LibraryHealthIssueKind {
+    var label: String {
+        switch self {
         case .conflict: "Conflict"
         case .unusedSnippet: "Unused"
         case .reviewRequired: "Review"
@@ -428,82 +446,5 @@ private struct LibraryHealthIssueRow: View {
         case .staleSnippet: "Stale"
         case .pendingReview: "Pending"
         }
-    }
-
-    private var icon: String {
-        switch issue.kind {
-        case .conflict: "exclamationmark.triangle"
-        case .unusedSnippet: "tray"
-        case .reviewRequired: "checkmark.shield"
-        case .failedExpansion: "xmark.octagon"
-        case .missingMetadata: "tag"
-        case .staleSnippet: "clock"
-        case .pendingReview: "checkmark.shield"
-        }
-    }
-
-    private var color: Color {
-        switch issue.severity {
-        case .info:
-            return .blue
-        case .warning:
-            return .orange
-        case .error:
-            return .red
-        }
-    }
-}
-
-private struct LibraryConflictIssueRow: View {
-    var issue: LibraryHealthIssue
-    var conflict: TriggerConflict
-    var snippetTitle: String?
-    var theme: JanusTheme
-    var open: () -> Void
-    var rename: () -> Void
-    var scope: () -> Void
-    var disable: () -> Void
-    var keepTrustedLocal: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            LibraryHealthIssueRow(issue: issue, snippetTitle: snippetTitle, theme: theme)
-
-            HStack(spacing: 8) {
-                Text(conflict.provenanceSummary)
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
-
-                Spacer()
-
-                Button("Open") {
-                    open()
-                }
-                .font(.caption)
-
-                Button("Rename") {
-                    rename()
-                }
-                .font(.caption)
-
-                Button("Scope") {
-                    scope()
-                }
-                .font(.caption)
-
-                if conflict.suggestedFixes.contains(.keepTrustedLocal) {
-                    Button("Keep Local") {
-                        keepTrustedLocal()
-                    }
-                    .font(.caption)
-                }
-
-                Button("Disable", role: .destructive) {
-                    disable()
-                }
-                .font(.caption)
-            }
-        }
-        .padding(.vertical, 5)
     }
 }

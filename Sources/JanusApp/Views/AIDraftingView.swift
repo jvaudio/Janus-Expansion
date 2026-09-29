@@ -1,97 +1,128 @@
 import JanusCore
 import SwiftUI
 
+/// AI Drafting: drafts are created on request, stored separately, and always reviewed.
 struct AIDraftingView: View {
     @EnvironmentObject private var store: JanusStore
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @State private var entranceStamp = Date()
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
         let settings = store.library.manifest.settings.aiAssistance
 
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label("AI Drafting", systemImage: "sparkles")
-                    .font(.title3.weight(.semibold))
-                Spacer()
-                Button("Close") {
-                    dismiss()
-                }
-            }
+        VStack(spacing: 0) {
+            SheetHeader(
+                systemImage: "sparkle",
+                title: "AI Drafting",
+                subtitle: "Drafts are stored separately and always require your review.",
+                theme: theme
+            )
 
-            Label(statusText(settings), systemImage: settings.isConfigured ? "checkmark.circle" : "exclamationmark.triangle")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(settings.isConfigured ? .green : .orange)
+            HuggingScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    statusBanner(settings: settings, theme: theme)
 
-            Picker("Draft type", selection: $store.aiDraftKind) {
-                ForEach(AIDraftKind.allCases, id: \.self) { kind in
-                    Text(kind.label).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
+                    CapsuleSegmented(
+                        options: AIDraftKind.allCases.map { SegmentOption(value: $0, label: $0.label) },
+                        selection: $store.aiDraftKind,
+                        theme: theme,
+                        segmentHorizontalPadding: 15,
+                        accessibilityLabel: "Draft type"
+                    )
 
-            TextField("Prompt", text: $store.aiDraftPrompt)
-                .textFieldStyle(.roundedBorder)
+                    SheetTextField(
+                        label: nil,
+                        placeholder: "Prompt",
+                        text: $store.aiDraftPrompt,
+                        theme: theme,
+                        verticalPadding: 12,
+                        horizontalPadding: 16,
+                        cornerRadius: 14
+                    )
 
-            TextEditor(text: $store.aiDraftInput)
-                .font(.system(.body, design: .default))
-                .frame(minHeight: 110)
-                .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(theme.border, lineWidth: 1)
-                }
+                    SheetTextArea(
+                        text: $store.aiDraftInput,
+                        placeholder: "Source text or notes (optional)",
+                        theme: theme,
+                        minHeight: theme.s(90)
+                    )
 
-            HStack {
-                Text(store.aiDraftStatus)
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
-                Spacer()
-                if store.isCreatingAIDraft {
-                    Button("Cancel") {
-                        store.cancelAIDraftGeneration()
+                    HStack(spacing: 10) {
+                        Text(store.aiDraftStatus)
+                            .font(theme.font(.xs))
+                            .foregroundStyle(theme.muted)
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
+                        if store.isCreatingAIDraft {
+                            Button("Cancel") {
+                                store.cancelAIDraftGeneration()
+                            }
+                            .buttonStyle(PillButtonStyle(theme: theme, kind: .surface, textStyle: .m, weight: .semibold, horizontalPadding: 18, verticalPadding: 9))
+                        }
+                        Button {
+                            store.createAIDraft()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if store.isCreatingAIDraft {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(theme.onAccent)
+                                } else {
+                                    Text("✦")
+                                }
+                                Text("Create Review Draft")
+                            }
+                        }
+                        .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .m, weight: .emphasized, horizontalPadding: 18, verticalPadding: 9))
+                        .disabled(!settings.isConfigured || store.isCreatingAIDraft)
                     }
-                }
-                Button {
-                    store.createAIDraft()
-                } label: {
-                    if store.isCreatingAIDraft {
-                        ProgressView()
-                            .controlSize(.small)
+
+                    Rectangle().fill(theme.line).frame(height: 1)
+
+                    if store.pendingAIDrafts.isEmpty {
+                        Text("No drafts awaiting review.")
+                            .font(theme.font(.m))
+                            .foregroundStyle(theme.muted)
+                            .frame(maxWidth: .infinity)
+                            .padding(26)
                     } else {
-                        Label("Create Review Draft", systemImage: "sparkles")
+                        ForEach(Array(store.pendingAIDrafts.enumerated()), id: \.element.id) { index, draft in
+                            AIDraftCard(draft: draft, theme: theme)
+                                .janusEntrance(.draft, index: index, stamp: entranceStamp)
+                        }
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(!settings.isConfigured || store.isCreatingAIDraft)
-            }
-
-            Divider()
-
-            if store.pendingAIDrafts.isEmpty {
-                ContentUnavailableView("No Drafts Awaiting Review", systemImage: "doc.text.magnifyingglass", description: Text("Create a draft, review the output, then save or insert explicitly."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(store.pendingAIDrafts) { draft in
-                    AIDraftRow(draft: draft, theme: theme) {
-                        store.saveAIDraftAsSnippet(draft.id)
-                    } insert: {
-                        store.insertAIDraft(draft.id)
-                    } dismiss: {
-                        store.dismissAIDraft(draft.id)
-                    }
-                }
-                .listStyle(.inset)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 20)
             }
         }
-        .padding(18)
-        .frame(width: 720, height: 640)
         .onboardingAnchor(.aiDrafting)
-        .accessibilityLabel("AI Drafting sheet")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("AI Drafting")
+        .onChange(of: store.pendingAIDrafts.map(\.id)) { _, _ in
+            entranceStamp = Date()
+        }
         .onDisappear {
             store.cancelAIDraftGeneration()
         }
+    }
+
+    private func statusBanner(settings: AIAssistanceSettings, theme: JanusTheme) -> some View {
+        let isReady = settings.isEnabled && settings.isConfigured
+        let color = isReady ? theme.ok : theme.warn
+        return HStack(spacing: 10) {
+            Image(systemName: isReady ? "checkmark.circle" : "exclamationmark.triangle")
+                .font(.system(size: 13.5, weight: .semibold))
+            Text(statusText(settings))
+                .font(theme.font(.s, .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(color)
+        .padding(.vertical, 11)
+        .padding(.horizontal, 14)
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func statusText(_ settings: AIAssistanceSettings) -> String {
@@ -102,68 +133,70 @@ struct AIDraftingView: View {
             if settings.usesAppleFoundationModels {
                 return store.aiProviderAvailabilityDescription + " Drafts still require review before save or insert."
             }
-            return "Provider configured. Drafts still require review before save or insert."
+            return "Provider configured · \(settings.providerName) \(settings.modelName). Drafts still require review before save or insert."
         }
         return "Provider setup is incomplete. No AI draft can be created yet."
     }
 }
 
-private struct AIDraftRow: View {
+private struct AIDraftCard: View {
+    @EnvironmentObject private var store: JanusStore
     var draft: AIDraftRecord
     var theme: JanusTheme
-    var save: () -> Void
-    var insert: () -> Void
-    var dismiss: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(draft.kind.label, systemImage: "sparkles")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.blue)
-                Spacer()
-                Text(draft.status.label)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("✦ \(draft.kind.label)")
+                    .font(theme.font(.xs, .emphasized))
+                    .foregroundStyle(theme.accent)
+                Spacer(minLength: 8)
+                StatusCapsule(label: draft.status.label, color: theme.warn, theme: theme, fillOpacity: 0.14)
             }
 
             Text(draft.generatedTitle)
-                .font(.headline)
+                .font(theme.font(.l, .bold))
+                .padding(.top, 8)
 
             Text(draft.generatedMarkdown)
-                .font(.callout)
-                .lineLimit(5)
+                .font(theme.font(.m))
+                .janusLineHeight(1.55, size: theme.size(.m))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
 
             if !draft.suggestedTriggers.isEmpty {
-                HStack(spacing: 6) {
+                FlowLayout(spacing: 6, rowSpacing: 6) {
                     ForEach(draft.suggestedTriggers, id: \.self) { trigger in
-                        Text(trigger)
-                            .font(.caption.monospaced().weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(theme.selected, in: Capsule())
+                        Keycap(text: trigger, size: .s, theme: theme)
                     }
                 }
+                .padding(.top, 10)
             }
 
-            Text("\(draft.providerName) · \(draft.modelName)")
-                .font(.caption)
-                .foregroundStyle(theme.mutedText)
-
-            HStack {
-                Button("Dismiss", role: .destructive) {
-                    dismiss()
+            HStack(spacing: 8) {
+                Text("\(draft.providerName) · \(draft.modelName)")
+                    .font(theme.font(.xs))
+                    .foregroundStyle(theme.faint)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Button("Dismiss") {
+                    store.dismissAIDraft(draft.id)
                 }
-                Spacer()
+                .buttonStyle(PillButtonStyle(theme: theme, kind: .text(theme.bad), textStyle: .s, weight: .semibold, horizontalPadding: 14, verticalPadding: 7))
                 Button("Insert") {
-                    insert()
+                    store.insertAIDraft(draft.id)
                 }
+                .buttonStyle(PillButtonStyle(theme: theme, kind: .secondary, textStyle: .s, weight: .semibold, horizontalPadding: 14, verticalPadding: 7))
                 Button("Save Snippet") {
-                    save()
+                    store.saveAIDraftAsSnippet(draft.id)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .s, weight: .emphasized, horizontalPadding: 16, verticalPadding: 7))
             }
+            .padding(.top, 14)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 17)
+        .padding(.horizontal, 19)
+        .janusSurface(theme.surface, cornerRadius: 18, border: theme.line)
     }
 }

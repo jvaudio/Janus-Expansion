@@ -114,6 +114,7 @@ struct ContentView: View {
             }
             // The design's 10pt window padding sits inside a 1pt window border.
             .padding(11)
+            .accessibilityHidden(activeSheet != nil)
             .overlay {
                 WindowChromeConfigurator(
                     // Window inset + panel border + row padding + half the 26pt row / 12pt light.
@@ -151,6 +152,7 @@ struct ContentView: View {
                     }
                 }
             }
+            .ignoresSafeArea()
             .animation(.janus(0.22), value: isTextSizeOpen)
         }
         .onEscapeKey(isActive: isTextSizeOpen) {
@@ -163,79 +165,59 @@ struct ContentView: View {
         .onChange(of: onboarding.currentStepID) { _, _ in
             prepareOnboardingTarget()
         }
+        .overlay {
+            JanusSheetPresenter(theme: theme, sheet: activeSheet, close: closeSheet) { sheet in
+                sheetCard(sheet)
+            }
+        }
+        .onChange(of: activeSheet) { _, sheet in
+            guard sheet != nil else { return }
+            isTextSizeOpen = false
+            // Keep keystrokes from reaching the editor behind the sheet.
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
         .onboardingTourOverlay(theme: theme, allowedTargets: OnboardingTarget.mainWindowTourTargets) {
             prepareOnboardingTarget(force: true)
         }
-        .sheet(isPresented: $store.isImportSheetPresented) {
-            EspansoImportSheet()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.importEspanso]) {
-                    prepareOnboardingTarget(force: true)
-                }
+    }
+
+    /// One in-window sheet at a time; the fill-in form takes priority because an expansion is waiting on it.
+    private var activeSheet: JanusSheetID? {
+        if store.isExpansionFormPresented { return .fillIn }
+        if store.isQuickInsertPresented { return .quickInsert }
+        if store.isSelectionTransformPresented { return .transform }
+        if store.isAIDraftingPresented { return .aiDrafting }
+        if store.isImportSheetPresented { return .importEspanso }
+        if store.isSnippetTestPresented { return .testHarness }
+        if store.isLibraryHealthPresented { return .libraryHealth }
+        if store.isDiagnosticsPresented { return .diagnostics }
+        return nil
+    }
+
+    private func closeSheet(_ sheet: JanusSheetID) {
+        switch sheet {
+        case .fillIn: store.cancelExpansionForm()
+        case .quickInsert: store.isQuickInsertPresented = false
+        case .transform: store.isSelectionTransformPresented = false
+        case .aiDrafting: store.isAIDraftingPresented = false
+        case .importEspanso: store.isImportSheetPresented = false
+        case .testHarness: store.isSnippetTestPresented = false
+        case .libraryHealth: store.isLibraryHealthPresented = false
+        case .diagnostics: store.isDiagnosticsPresented = false
         }
-        .sheet(isPresented: $store.isDiagnosticsPresented) {
-            ExpansionDiagnosticsView()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.expansionControls]) {
-                    prepareOnboardingTarget(force: true)
-                }
-        }
-        .sheet(isPresented: $store.isLibraryHealthPresented) {
-            LibraryHealthView()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.libraryHealth]) {
-                    prepareOnboardingTarget(force: true)
-                }
-        }
-        .sheet(isPresented: $store.isQuickInsertPresented) {
-            QuickInsertView()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.quickInsert]) {
-                    prepareOnboardingTarget(force: true)
-                }
-        }
-        .sheet(isPresented: $store.isSnippetTestPresented) {
-            SnippetTestHarnessView()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.snippetTest]) {
-                    prepareOnboardingTarget(force: true)
-                }
-        }
-        .sheet(isPresented: $store.isSelectionTransformPresented) {
-            SelectionTransformView()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.selectionTransform]) {
-                    prepareOnboardingTarget(force: true)
-                }
-        }
-        .sheet(isPresented: $store.isAIDraftingPresented) {
-            AIDraftingView()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.aiDrafting]) {
-                    prepareOnboardingTarget(force: true)
-                }
-        }
-        .sheet(isPresented: Binding(
-            get: { store.isExpansionFormPresented },
-            set: { isPresented in
-                if !isPresented {
-                    store.cancelExpansionForm()
-                }
-            }
-        )) {
-            ExpansionFormView()
-                .environmentObject(store)
-                .environmentObject(onboarding)
-                .onboardingTourOverlay(theme: theme, allowedTargets: [.editor]) {
-                    prepareOnboardingTarget(force: true)
-                }
+    }
+
+    @ViewBuilder
+    private func sheetCard(_ sheet: JanusSheetID) -> some View {
+        switch sheet {
+        case .fillIn: ExpansionFormView()
+        case .quickInsert: QuickInsertView()
+        case .transform: SelectionTransformView()
+        case .aiDrafting: AIDraftingView()
+        case .importEspanso: EspansoImportSheet()
+        case .testHarness: SnippetTestHarnessView()
+        case .libraryHealth: LibraryHealthView()
+        case .diagnostics: ExpansionDiagnosticsView()
         }
     }
 
@@ -406,6 +388,13 @@ private extension OnboardingTarget {
         .tags,
         .appScope,
         .packageTrust,
+        .snippetTest,
+        .importEspanso,
+        .libraryHealth,
+        .quickInsert,
+        .selectionTransform,
+        .aiDrafting,
+        .expansionControls,
         .settings,
         .menuBar,
         .finish
