@@ -210,6 +210,7 @@ private struct SnippetCard: View {
     var select: () -> Void
     var open: () -> Void
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -278,8 +279,8 @@ private struct SnippetCard: View {
             .janusShadow(isHovered ? theme.shadow : .clear, y: 18, blur: 40)
         }
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .offset(y: isHovered ? -4 : 0)
-        .animation(.janus(0.22), value: isHovered)
+        .offset(y: isHovered && !reduceMotion ? -4 : 0)
+        .animation(reduceMotion ? nil : .janus(0.22), value: isHovered)
         .onHover { isHovered = $0 }
         .onTapGesture(perform: select)
         .accessibilityElement(children: .contain)

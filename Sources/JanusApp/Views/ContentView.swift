@@ -48,6 +48,7 @@ struct ContentView: View {
     @SceneStorage("janus27.sidebarOverride") private var sidebarOverrideRaw = PaneOverride.auto.rawValue
     @SceneStorage("janus27.inspectorOverride") private var inspectorOverrideRaw = PaneOverride.auto.rawValue
     @State private var isTextSizeOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Pane and view choices from before the tour, which shows panes as it goes and puts them back after.
     @State private var layoutBeforeTour: LayoutChoices?
     @ObservedObject private var importRouter = ImportSheetRouter.shared
@@ -151,7 +152,11 @@ struct ContentView: View {
                         }
                         .frame(width: theme.s(300))
                         .offset(x: rect.maxX - theme.s(300), y: rect.maxY + 10)
-                        .transition(.opacity.combined(with: .offset(y: 8)).combined(with: .scale(scale: 0.97, anchor: .topTrailing)))
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .opacity.combined(with: .offset(y: 8)).combined(with: .scale(scale: 0.97, anchor: .topTrailing))
+                        )
                     }
                 }
             }

@@ -367,6 +367,7 @@ private struct ExpandableSettingsCard<Details: View>: View {
     var toggle: () -> Void
     @ViewBuilder var details: Details
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -409,7 +410,7 @@ private struct ExpandableSettingsCard<Details: View>: View {
                         .janusFont(theme, .m)
                         .foregroundStyle(theme.faint)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .animation(.easeOut(duration: 0.2), value: isOpen)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isOpen)
                         .accessibilityHidden(true)
                 }
                 .padding(.vertical, 14)

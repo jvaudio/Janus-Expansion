@@ -7,6 +7,7 @@ import SwiftUI
 struct InspectorView: View {
     @EnvironmentObject private var store: JanusStore
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var snippet: Snippet
     @State private var expandedTriggerID: UUID?
     @State private var expandedScopeIndex: Int?
@@ -69,7 +70,7 @@ struct InspectorView: View {
                         isExpanded: expandedTriggerID == trigger.id,
                         theme: theme
                     ) {
-                        withAnimation(.janus(0.2)) {
+                        withAnimation(reduceMotion ? nil : .janus(0.2)) {
                             expandedTriggerID = expandedTriggerID == trigger.id ? nil : trigger.id
                         }
                     }
@@ -147,7 +148,7 @@ struct InspectorView: View {
                             isExpanded: expandedScopeIndex == index,
                             theme: theme
                         ) {
-                            withAnimation(.janus(0.2)) {
+                            withAnimation(reduceMotion ? nil : .janus(0.2)) {
                                 expandedScopeIndex = expandedScopeIndex == index ? nil : index
                             }
                         }
@@ -274,6 +275,7 @@ struct InspectorView: View {
 /// the value, kind, default-prefix, and delete controls.
 private struct TriggerRow: View {
     @EnvironmentObject private var store: JanusStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var trigger: SnippetTrigger
     var canDelete: Bool
     var isExpanded: Bool
@@ -312,7 +314,7 @@ private struct TriggerRow: View {
             if isExpanded {
                 editor(prefix: prefix)
                     .padding(.top, 12)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.vertical, 10)
@@ -431,6 +433,7 @@ private struct TriggerRow: View {
 /// A scope rule: app icon, name, bundle ID, and Allowed/Blocked. Expanding it reveals the editors.
 private struct AppScopeRuleCard: View {
     @EnvironmentObject private var store: JanusStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var scope: AppScopeRule
     var isExpanded: Bool
     var theme: JanusTheme
@@ -494,7 +497,7 @@ private struct AppScopeRuleCard: View {
                         .accessibilityLabel("Delete app scope")
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.vertical, 10)
