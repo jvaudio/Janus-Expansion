@@ -1479,7 +1479,7 @@ final class JanusStore: ObservableObject {
             dismissSuggestion(suggestion)
             setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
             isLibraryHealthPresented = false
-        case .conflictWarning, .similarSnippet, .unusedCleanup, .staleCleanup, .reviewRequired:
+        case .exactDuplicate, .conflictWarning, .missingMetadata, .similarSnippet, .unusedCleanup, .staleCleanup, .reviewRequired:
             if let snippetID = suggestion.snippetID {
                 setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
                 selectedFolderID = nil

@@ -1,8 +1,10 @@
 import Foundation
 
 public enum SnippetSuggestionKind: String, Codable, CaseIterable, Sendable {
+    case exactDuplicate
     case suggestedTrigger
     case conflictWarning
+    case missingMetadata
     case similarSnippet
     case unusedCleanup
     case staleCleanup
@@ -48,11 +50,14 @@ public enum SnippetSuggestionService {
 
         let dismissed = Set(library.manifest.settings.dismissedSuggestionIDs)
         let healthIssues = LibraryHealthService.issues(for: library, now: now)
+        let exactDuplicateGroups = SnippetSuggestionResolutionService.exactDuplicateGroups(in: library)
         var suggestions: [SnippetSuggestion] = []
 
+        suggestions.append(contentsOf: exactDuplicateSuggestions(for: library, groups: exactDuplicateGroups))
         suggestions.append(contentsOf: triggerSuggestions(for: library))
-        suggestions.append(contentsOf: conflictSuggestions(for: library))
-        suggestions.append(contentsOf: similarSnippetSuggestions(for: library))
+        suggestions.append(contentsOf: conflictSuggestions(for: library, exactDuplicateGroups: exactDuplicateGroups))
+        suggestions.append(contentsOf: missingMetadataSuggestions(for: library))
+        suggestions.append(contentsOf: similarSnippetSuggestions(for: library, exactDuplicateGroups: exactDuplicateGroups))
         suggestions.append(contentsOf: cleanupSuggestions(for: library, healthIssues: healthIssues))
         suggestions.append(contentsOf: reviewSuggestions(for: library, healthIssues: healthIssues))
 
@@ -64,6 +69,35 @@ public enum SnippetSuggestionService {
                 }
                 return priority(left.kind) < priority(right.kind)
             }
+    }
+
+    private static func exactDuplicateSuggestions(
+        for library: JanusLibrary,
+        groups: [[UUID]]
+    ) -> [SnippetSuggestion] {
+        groups.compactMap { ids in
+            guard let survivorID = SnippetSuggestionResolutionService.canonicalSurvivor(in: ids, library: library),
+                  let survivor = library.snippets.first(where: { $0.id == survivorID })
+            else {
+                return nil
+            }
+            let trigger = survivor.triggers.first.map {
+                CompiledSnippetMatcher.effectiveTrigger(
+                    $0,
+                    defaultPrefix: library.manifest.settings.defaultPrefix
+                )
+            }
+            let triggerSummary = trigger.map { " for \($0)" } ?? ""
+            return SnippetSuggestion(
+                id: stableID("exact-duplicate", ids.map(\.uuidString).sorted().joined(separator: "|")),
+                kind: .exactDuplicate,
+                snippetID: survivorID,
+                relatedSnippetIDs: ids,
+                title: "Remove exact duplicates",
+                message: "\(ids.count) identical entries\(triggerSummary) can be consolidated.",
+                explanation: "Janus verified that their content, behavior, organization, provenance, trust, and assets match. The most-used copy will be retained and usage will be combined."
+            )
+        }
     }
 
     public static func suggestedTrigger(from title: String, defaultPrefix: String = ":") -> String? {
@@ -113,9 +147,14 @@ public enum SnippetSuggestionService {
         }
     }
 
-    private static func conflictSuggestions(for library: JanusLibrary) -> [SnippetSuggestion] {
-        ConflictDetector.report(for: library).triggerConflicts.map { conflict in
-            SnippetSuggestion(
+    private static func conflictSuggestions(
+        for library: JanusLibrary,
+        exactDuplicateGroups: [[UUID]]
+    ) -> [SnippetSuggestion] {
+        let exactGroups = Set(exactDuplicateGroups.map(Set.init))
+        return ConflictDetector.report(for: library).triggerConflicts.compactMap { conflict in
+            guard !exactGroups.contains(Set(conflict.snippetIDs)) else { return nil }
+            return SnippetSuggestion(
                 id: stableID("conflict", conflict.trigger, conflict.snippetIDs.map(\.uuidString).sorted().joined(separator: "|")),
                 kind: .conflictWarning,
                 snippetID: conflict.snippetIDs.first,
@@ -127,7 +166,33 @@ public enum SnippetSuggestionService {
         }
     }
 
-    private static func similarSnippetSuggestions(for library: JanusLibrary) -> [SnippetSuggestion] {
+    private static func missingMetadataSuggestions(for library: JanusLibrary) -> [SnippetSuggestion] {
+        library.snippets.compactMap { snippet in
+            guard snippet.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !snippet.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  snippet.packageProvenance == nil,
+                  snippet.builtInKind == nil,
+                  snippet.action == nil,
+                  snippet.insertionMode != .action
+            else {
+                return nil
+            }
+            return SnippetSuggestion(
+                id: stableID("missing-metadata", snippet.id.uuidString),
+                kind: .missingMetadata,
+                snippetID: snippet.id,
+                title: "Name untitled snippet",
+                message: "This snippet needs a descriptive title and may need a shortcut.",
+                explanation: "Open the snippet to add metadata, or use Apple Intelligence to propose a title and unique shortcut. Its body will not be changed."
+            )
+        }
+    }
+
+    private static func similarSnippetSuggestions(
+        for library: JanusLibrary,
+        exactDuplicateGroups: [[UUID]]
+    ) -> [SnippetSuggestion] {
+        let exactGroups = Set(exactDuplicateGroups.map(Set.init))
         let groups = Dictionary(grouping: library.snippets) { snippet in
             normalizedBody(snippet.markdown)
         }
@@ -135,6 +200,7 @@ public enum SnippetSuggestionService {
             let snippets = snippets.sorted { $0.title < $1.title }
             guard !key.isEmpty, snippets.count > 1 else { return nil }
             let ids = snippets.map(\.id)
+            guard !exactGroups.contains(Set(ids)) else { return nil }
             return SnippetSuggestion(
                 id: stableID("similar", ids.map(\.uuidString).sorted().joined(separator: "|")),
                 kind: .similarSnippet,
@@ -216,12 +282,14 @@ public enum SnippetSuggestionService {
 
     private static func priority(_ kind: SnippetSuggestionKind) -> Int {
         switch kind {
-        case .conflictWarning: 0
-        case .reviewRequired: 1
-        case .suggestedTrigger: 2
-        case .similarSnippet: 3
-        case .unusedCleanup: 4
-        case .staleCleanup: 5
+        case .exactDuplicate: 0
+        case .conflictWarning: 1
+        case .missingMetadata: 2
+        case .reviewRequired: 3
+        case .suggestedTrigger: 4
+        case .similarSnippet: 5
+        case .unusedCleanup: 6
+        case .staleCleanup: 7
         }
     }
 
