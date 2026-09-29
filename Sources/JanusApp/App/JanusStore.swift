@@ -1464,29 +1464,31 @@ final class JanusStore: ObservableObject {
         library.manifest.settings.dismissedSuggestionIDs.append(suggestion.id)
     }
 
+    func resolutionPlan(for suggestion: SnippetSuggestion) -> SnippetSuggestionResolutionPlan? {
+        SnippetSuggestionResolutionService.plan(for: suggestion, in: library)
+    }
+
+    @discardableResult
+    func applySuggestionResolution(
+        _ plan: SnippetSuggestionResolutionPlan
+    ) throws -> SnippetSuggestionResolutionOutcome {
+        let outcome = try SnippetSuggestionResolutionService.apply(plan, to: &library)
+        setSelectedSnippets(
+            [outcome.selectedSnippetID],
+            primary: outcome.selectedSnippetID,
+            anchor: outcome.selectedSnippetID
+        )
+        expansionService.reconfigure()
+        return outcome
+    }
+
     func applySuggestion(_ suggestion: SnippetSuggestion) {
-        switch suggestion.kind {
-        case .suggestedTrigger:
-            guard let snippetID = suggestion.snippetID,
-                  let proposedTrigger = suggestion.proposedTrigger
-            else { return }
-            let normalized = proposedTrigger.hasPrefix(library.manifest.settings.defaultPrefix)
-                ? String(proposedTrigger.dropFirst(library.manifest.settings.defaultPrefix.count))
-                : proposedTrigger
-            guard let index = library.snippets.firstIndex(where: { $0.id == snippetID }) else { return }
-            library.snippets[index].triggers.append(SnippetTrigger(kind: .prefix, value: normalized, usesDefaultPrefix: true))
-            library.snippets[index].updatedAt = Date()
-            dismissSuggestion(suggestion)
+        if let snippetID = suggestion.snippetID {
             setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
+            selectedFolderID = nil
+            selectedTagID = nil
+            selectedPackageID = nil
             isLibraryHealthPresented = false
-        case .exactDuplicate, .conflictWarning, .missingMetadata, .similarSnippet, .unusedCleanup, .staleCleanup, .reviewRequired:
-            if let snippetID = suggestion.snippetID {
-                setSelectedSnippets([snippetID], primary: snippetID, anchor: snippetID)
-                selectedFolderID = nil
-                selectedTagID = nil
-                selectedPackageID = nil
-                isLibraryHealthPresented = false
-            }
         }
     }
 

@@ -157,6 +157,21 @@ struct SnippetSuggestionResolutionTests {
         #expect(metric.estimatedSecondsSaved == 30)
     }
 
+    @Test("duplicate planning leaves the library unchanged until confirmation")
+    func duplicatePlanningDoesNotMutate() throws {
+        let first = duplicateSnippet(id: UUID(), updatedAt: Date(timeIntervalSince1970: 100))
+        let second = duplicateSnippet(id: UUID(), updatedAt: Date(timeIntervalSince1970: 200))
+        let library = JanusLibrary(snippets: [first, second])
+        let original = library
+        let suggestion = try #require(
+            SnippetSuggestionService.suggestions(for: library).first { $0.kind == .exactDuplicate }
+        )
+
+        _ = try #require(SnippetSuggestionResolutionService.plan(for: suggestion, in: library))
+
+        #expect(library == original)
+    }
+
     @Test("divergent conflicts never receive deterministic deletion plans")
     func divergentConflictHasNoPlan() throws {
         let first = Snippet(
