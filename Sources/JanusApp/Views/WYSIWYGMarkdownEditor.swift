@@ -106,19 +106,19 @@ private struct FormattingBar: View {
         // Wraps like the design's `flex-wrap: wrap` bar instead of scrolling.
         FlowLayout(spacing: 4, rowSpacing: 4) {
             FormatGlyphButton(help: "Bold", theme: theme, action: { apply(.bold) }) {
-                Text("B").font(theme.font(.m, .heavy))
+                Text("B").janusFont(theme, .m, .heavy)
             }
             FormatGlyphButton(help: "Italic", theme: theme, action: { apply(.italic) }) {
                 Text("I").font(.custom("Georgia", size: theme.size(.m)).italic().weight(.medium))
             }
             FormatGlyphButton(help: "Inline Code", theme: theme, action: { apply(.inlineCode) }) {
-                Text("</>").font(theme.font(.m, .semibold, mono: true))
+                Text("</>").janusFont(theme, .m, .semibold, mono: true)
             }
             FormatGlyphButton(help: "Bulleted List", theme: theme, action: { apply(.unorderedList) }) {
-                Text("•").font(theme.font(.m, .heavy))
+                Text("•").janusFont(theme, .m, .heavy)
             }
             FormatGlyphButton(help: "Task List", theme: theme, action: { apply(.taskList) }) {
-                Text("☐").font(theme.font(.m, .medium))
+                Text("☐").janusFont(theme, .m, .medium)
             }
             FormatGlyphButton(help: "Block Quote", theme: theme, action: { apply(.blockQuote) }) {
                 Text("❝").font(.custom("Georgia", size: theme.size(.m)).weight(.medium))
@@ -161,7 +161,7 @@ private struct FormattingBar: View {
                 .padding(.horizontal, 6)
 
             Text("Insert")
-                .font(theme.font(.xs, .semibold))
+                .janusFont(theme, .xs, .semibold)
                 .foregroundStyle(theme.faint)
                 .padding(.trailing, 4)
                 .fixedSize()
@@ -251,7 +251,7 @@ private struct TokenChipLabel: View {
 
     var body: some View {
         Text(label)
-            .font(theme.font(.xs, .semibold))
+            .janusFont(theme, .xs, .semibold)
             .foregroundStyle(theme.accent)
             .lineLimit(1)
             .fixedSize()
@@ -288,7 +288,7 @@ private struct AssetStrip: View {
                                     set: { store.updateAssetDescription(asset.id, description: $0) }
                                 ))
                                 .textFieldStyle(.plain)
-                                .font(theme.font(.xs))
+                                .janusFont(theme, .xs)
                                 .frame(width: 110)
                                 Button(role: .destructive) {
                                     store.removeAsset(asset.id)
@@ -335,19 +335,19 @@ private struct MarkdownTableBuilder: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Insert Table")
-                .font(theme.font(.xl, .bold))
+                .janusFont(theme, .xl, .bold)
             HStack(spacing: 16) {
                 Stepper("Rows: \(rows)", value: $rows, in: 1...10)
                 Stepper("Columns: \(columns)", value: $columns, in: 1...8)
             }
-            .font(theme.font(.s))
+            .janusFont(theme, .s)
             Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 6) {
                 ForEach(0...rows, id: \.self) { row in
                     GridRow {
                         ForEach(0..<columns, id: \.self) { column in
                             TextField(row == 0 ? "Header \(column + 1)" : "Value", text: binding(row, column))
                                 .textFieldStyle(.plain)
-                                .font(theme.font(.s))
+                                .janusFont(theme, .s)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .frame(width: 130)
@@ -394,7 +394,7 @@ private struct DynamicContentBuilder: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Insert Dynamic Content")
-                .font(theme.font(.xl, .bold))
+                .janusFont(theme, .xl, .bold)
             CapsuleSegmented(
                 options: DynamicContentKind.allCases.map { SegmentOption(value: $0, label: $0.rawValue) },
                 selection: $kind,
@@ -404,7 +404,7 @@ private struct DynamicContentBuilder: View {
             if !fields.isEmpty {
                 HStack(spacing: 6) {
                     Text("Fields")
-                        .font(theme.font(.xs, .emphasized))
+                        .janusFont(theme, .xs, .emphasized)
                         .foregroundStyle(theme.faint)
                     ForEach(fields.prefix(6)) { field in
                         Button(field.id) {
@@ -424,7 +424,7 @@ private struct DynamicContentBuilder: View {
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel(text: "Generated template", theme: theme, weight: .emphasized)
                 Text(generated)
-                    .font(theme.font(.s, mono: true))
+                    .janusFont(theme, .s, mono: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
@@ -447,7 +447,7 @@ private struct DynamicContentBuilder: View {
     private func builderField(_ placeholder: String, text: Binding<String>, mono: Bool) -> some View {
         TextField(placeholder, text: text)
             .textFieldStyle(.plain)
-            .font(theme.font(.m, mono: mono))
+            .janusFont(theme, .m, mono: mono)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .janusSurface(theme.field, cornerRadius: 12, border: theme.line)

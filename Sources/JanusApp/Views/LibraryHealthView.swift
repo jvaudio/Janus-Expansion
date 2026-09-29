@@ -41,9 +41,9 @@ struct LibraryHealthView: View {
                             accessibilityLabel: "Usage tracking"
                         )
                         Text("Usage tracking")
-                            .font(theme.font(.m))
+                            .janusFont(theme, .m)
                         Text("Stays on this Mac")
-                            .font(theme.font(.xs))
+                            .janusFont(theme, .xs)
                             .foregroundStyle(theme.faint)
                         Spacer(minLength: 8)
                         Button("Reset Usage") {
@@ -148,9 +148,9 @@ struct LibraryHealthView: View {
                 accessibilityLabel: "Suggestions"
             )
             Text("Suggestions")
-                .font(theme.font(.m))
+                .janusFont(theme, .m)
             Text("Local and explainable")
-                .font(theme.font(.xs))
+                .janusFont(theme, .xs)
                 .foregroundStyle(theme.faint)
             Spacer(minLength: 0)
         }
@@ -216,7 +216,7 @@ struct LibraryHealthView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(record.notes) { note in
                             Text("\(note.author): \(note.body)")
-                                .font(theme.font(.xs))
+                                .janusFont(theme, .xs)
                                 .foregroundStyle(theme.muted)
                         }
                         HStack(spacing: 8) {
@@ -229,7 +229,7 @@ struct LibraryHealthView: View {
                                 prompt: Text("Review note").foregroundStyle(theme.faint)
                             )
                             .textFieldStyle(.plain)
-                            .font(theme.font(.s))
+                            .janusFont(theme, .s)
                             .padding(.vertical, 8)
                             .padding(.horizontal, 12)
                             .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
@@ -303,10 +303,11 @@ private struct MetricTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(theme.font(.xs, .emphasized))
+                .janusFont(theme, .xs, .emphasized)
                 .foregroundStyle(theme.faint)
             Text(value)
-                .font(theme.font(.xxl, .bold).monospacedDigit())
+                .janusFont(theme, .xxl, .bold)
+                .monospacedDigit()
                 .janusTracking(-0.02, size: theme.size(.xxl))
                 .foregroundStyle(color)
                 .lineLimit(1)
@@ -325,7 +326,7 @@ private struct EmptyHealthCard: View {
 
     var body: some View {
         Text(text)
-            .font(theme.font(.m))
+            .janusFont(theme, .m)
             .foregroundStyle(theme.muted)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
@@ -352,21 +353,20 @@ private struct HealthCard<Actions: View, Extra: View>: View {
                 StatusCapsule(label: label, color: color, theme: theme, fillOpacity: 0.15, weight: .bold)
                 if let snippet {
                     Text(snippet)
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                 }
             }
 
             Text(message)
-                .font(theme.font(.m))
-                .janusLineHeight(1.45, size: theme.size(.m))
+                .janusFont(theme, .m, lineHeight: 1.45)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
 
             if let hint, !hint.isEmpty {
                 Text(hint)
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.faint)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 5)

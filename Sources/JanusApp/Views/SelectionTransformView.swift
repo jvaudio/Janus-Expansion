@@ -51,8 +51,7 @@ struct SelectionTransformView: View {
                     SectionLabel(text: "Preview", theme: theme, weight: .emphasized)
                         .padding(.top, 4)
                     Text(preview.error == nil ? preview.text : " ")
-                        .font(theme.font(.m, mono: true))
-                        .janusLineHeight(1.55, size: theme.size(.m))
+                        .janusFont(theme, .m, mono: true, lineHeight: 1.55)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, minHeight: theme.s(130) - 30, alignment: .topLeading)
                         .padding(15)
@@ -65,7 +64,7 @@ struct SelectionTransformView: View {
 
                     if let error = preview.error ?? errorMessage {
                         Text(error)
-                            .font(theme.font(.xs, .semibold))
+                            .janusFont(theme, .xs, .semibold)
                             .foregroundStyle(theme.bad)
                     }
                 }
@@ -76,7 +75,7 @@ struct SelectionTransformView: View {
 
             SheetFooter(theme: theme, showsDivider: false) {
                 Text(store.selectionTransformStatus)
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.muted)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -122,7 +121,7 @@ private struct TransformKindRow: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(theme.font(.m, isSelected ? .emphasized : .regular))
+                .janusFont(theme, .m, isSelected ? .emphasized : .regular)
                 .foregroundStyle(isSelected ? theme.onAccent : theme.text)
                 .lineLimit(1)
                 .padding(.vertical, 9)

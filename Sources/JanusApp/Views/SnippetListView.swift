@@ -26,7 +26,7 @@ struct SnippetListView: View {
                     }
                 } label: {
                     Text("\(store.snippetSortOption.label) ▾")
-                        .font(theme.font(.xs, .semibold))
+                        .janusFont(theme, .xs, .semibold)
                         .foregroundStyle(theme.accent)
                         .lineLimit(1)
                         .fixedSize()
@@ -67,7 +67,7 @@ struct SnippetListView: View {
 
                     if visibleSnippets.isEmpty {
                         Text(emptyMessage)
-                            .font(theme.font(.m))
+                            .janusFont(theme, .m)
                             .foregroundStyle(theme.muted)
                             .multilineTextAlignment(.center)
                             .padding(.vertical, 40)
@@ -123,7 +123,7 @@ private struct SnippetListRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text(snippet.title)
-                        .font(theme.font(.l, .emphasized))
+                        .janusFont(theme, .l, .emphasized)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,7 +135,7 @@ private struct SnippetListRow: View {
                         .layoutPriority(2)
                     TwinArrow(size: 14, color: theme.faint)
                     Text(preview)
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -144,7 +144,7 @@ private struct SnippetListRow: View {
 
                 HStack(spacing: 8) {
                     Text("\(folderName) · \(snippet.insertionMode.label)")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                         .lineLimit(1)
                         .fixedSize()
@@ -226,7 +226,7 @@ private struct ConflictStrip: View {
                         .lineLimit(1)
                         .fixedSize()
                 }
-                .font(theme.font(.xs, .semibold))
+                .janusFont(theme, .xs, .semibold)
                 .foregroundStyle(theme.warn)
                 .padding(.vertical, 10)
                 .padding(.horizontal, 12)

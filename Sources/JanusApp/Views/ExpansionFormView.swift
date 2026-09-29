@@ -34,8 +34,7 @@ struct ExpansionFormView: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 SectionLabel(text: "Live preview", theme: theme, weight: .emphasized)
                                 Text(livePreview(for: request))
-                                    .font(theme.font(.m))
-                                    .janusLineHeight(1.6, size: theme.size(.m))
+                                    .janusFont(theme, .m, lineHeight: 1.6)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,7 +48,7 @@ struct ExpansionFormView: View {
 
                         ForEach(errors, id: \.self) { message in
                             Label(message, systemImage: "exclamationmark.triangle.fill")
-                                .font(theme.font(.xs, .semibold))
+                                .janusFont(theme, .xs, .semibold)
                                 .foregroundStyle(theme.bad)
                                 .padding(.vertical, 8)
                                 .padding(.horizontal, 12)
@@ -63,7 +62,7 @@ struct ExpansionFormView: View {
 
                 SheetFooter(theme: theme) {
                     Text(triggeredBy(request))
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -101,7 +100,7 @@ struct ExpansionFormView: View {
                     accessibilityLabel: field.label
                 )
                 Text(field.label)
-                    .font(theme.font(.m))
+                    .janusFont(theme, .m)
             }
             .padding(.vertical, 10)
         default:
@@ -110,7 +109,7 @@ struct ExpansionFormView: View {
                     .foregroundStyle(theme.muted)
                     + Text(field.isRequired ? " *" : "")
                     .foregroundStyle(theme.bad))
-                    .font(theme.font(.xs, .emphasized))
+                    .janusFont(theme, .xs, .emphasized)
                 input(for: field, theme: theme)
             }
         }
@@ -135,7 +134,7 @@ struct ExpansionFormView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(theme.faint)
                 }
-                .font(theme.font(.m))
+                .janusFont(theme, .m)
                 .padding(.vertical, 12)
                 .padding(.horizontal, 15)
                 .janusSurface(theme.field, cornerRadius: 12, border: theme.line)
@@ -159,7 +158,7 @@ struct ExpansionFormView: View {
     private func fieldTextInput(_ field: FormFieldDefinition, placeholder: String, axis: Axis, theme: JanusTheme) -> some View {
         TextField("", text: binding(for: field.id), prompt: Text(placeholder).foregroundStyle(theme.faint), axis: axis)
             .textFieldStyle(.plain)
-            .font(theme.font(.m))
+            .janusFont(theme, .m)
             .lineLimit(axis == .vertical ? 3...6 : 1...1)
             .padding(.vertical, 12)
             .padding(.horizontal, 15)

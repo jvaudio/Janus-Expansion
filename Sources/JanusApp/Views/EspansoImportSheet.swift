@@ -42,7 +42,7 @@ struct EspansoImportSheet: View {
 
             SheetFooter(theme: theme) {
                 Text(footerStatus)
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.muted)
                     .lineLimit(2)
                 Spacer(minLength: 8)
@@ -78,13 +78,13 @@ struct EspansoImportSheet: View {
             case .local:
                 VStack(alignment: .leading, spacing: 5) {
                     Text("File or folder")
-                        .font(theme.font(.xs, .emphasized))
+                        .janusFont(theme, .xs, .emphasized)
                         .foregroundStyle(theme.faint)
                     Button {
                         store.previewLocalEspansoImport()
                     } label: {
                         Text(store.pendingImportSourceLabel.isEmpty ? "Choose a .yml file or package folder" : store.pendingImportSourceLabel)
-                            .font(theme.font(.m, mono: true))
+                            .janusFont(theme, .m, mono: true)
                             .foregroundStyle(store.pendingImportSourceLabel.isEmpty ? theme.faint : theme.text)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -138,7 +138,7 @@ struct EspansoImportSheet: View {
                 ProgressView()
                     .controlSize(.small)
                 Text("Building preview…")
-                    .font(theme.font(.m))
+                    .janusFont(theme, .m)
                     .foregroundStyle(theme.muted)
             }
             .frame(maxWidth: .infinity)
@@ -147,7 +147,7 @@ struct EspansoImportSheet: View {
             ImportPreviewCard(result: result, sourceLabel: store.pendingImportSourceLabel, diff: store.pendingPackageUpdateDiff, theme: theme)
         } else {
             Text("Choose a local file or folder, a Git URL, or an Espanso Hub package to preview the import.")
-                .font(theme.font(.m))
+                .janusFont(theme, .m)
                 .foregroundStyle(theme.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -186,20 +186,20 @@ private struct ImportPreviewCard: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if let package = result.packageRecord {
                         Text(package.title)
-                            .font(theme.font(.l, .bold))
+                            .janusFont(theme, .l, .bold)
                         Text(package.packageDescription.isEmpty ? package.name : package.packageDescription)
-                            .font(theme.font(.s))
+                            .janusFont(theme, .s)
                             .foregroundStyle(theme.muted)
                             .padding(.top, 2)
                         Text([package.name, package.version, package.author].compactMap { $0 }.joined(separator: " · "))
-                            .font(theme.font(.xs))
+                            .janusFont(theme, .xs)
                             .foregroundStyle(theme.faint)
                             .padding(.top, 5)
                     } else {
                         Text(sourceLabel.isEmpty ? "Local YAML" : sourceLabel)
-                            .font(theme.font(.l, .bold))
+                            .janusFont(theme, .l, .bold)
                         Text("Espanso matches")
-                            .font(theme.font(.s))
+                            .janusFont(theme, .s)
                             .foregroundStyle(theme.muted)
                             .padding(.top, 2)
                     }
@@ -225,7 +225,7 @@ private struct ImportPreviewCard: View {
                     ])
                     if diff.hasUnsafeChanges {
                         Label("Review required: this update changes trust, actions, dynamic templates, regex triggers, app scopes, or provenance.", systemImage: "exclamationmark.triangle")
-                            .font(theme.font(.xs, .semibold))
+                            .janusFont(theme, .xs, .semibold)
                             .foregroundStyle(theme.warn)
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -240,7 +240,7 @@ private struct ImportPreviewCard: View {
                                 .foregroundStyle(theme.muted)
                                 .lineLimit(1)
                         }
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                     }
                 }
                 .padding(.top, 12)
@@ -250,7 +250,7 @@ private struct ImportPreviewCard: View {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(result.warnings, id: \.self) { warning in
                         Label(warning, systemImage: "exclamationmark.triangle")
-                            .font(theme.font(.xs))
+                            .janusFont(theme, .xs)
                             .foregroundStyle(theme.warn)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -266,18 +266,18 @@ private struct ImportPreviewCard: View {
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(SnippetDisplay.primaryTrigger(snippet, defaultPrefix: store.library.manifest.settings.defaultPrefix))
-                            .font(theme.font(.s, mono: true))
+                            .janusFont(theme, .s, mono: true)
                             .foregroundStyle(theme.muted)
                             .lineLimit(1)
                         TrustBadge(trust: snippet.trust, theme: theme)
                     }
-                    .font(theme.font(.s))
+                    .janusFont(theme, .s)
                     .padding(.vertical, 9)
                     .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
                 }
                 if result.snippets.count > 12 {
                     Text("+ \(result.snippets.count - 12) more")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 9)
@@ -290,7 +290,7 @@ private struct ImportPreviewCard: View {
                 VStack(alignment: .leading, spacing: 6) {
                     SectionLabel(text: "README", theme: theme, weight: .emphasized)
                     Text(readme)
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .textSelection(.enabled)
                         .lineLimit(12)
@@ -314,12 +314,12 @@ private struct StatGrid: View {
             ForEach(stats, id: \.label) { stat in
                 VStack(alignment: .leading, spacing: 0) {
                     Text(stat.value)
-                        .font(theme.font(.xl, .bold))
+                        .janusFont(theme, .xl, .bold)
                         .foregroundStyle(stat.color)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Text(stat.label)
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                         .lineLimit(1)
                 }

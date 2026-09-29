@@ -102,7 +102,7 @@ struct JanusSheetPresenter<Card: View>: View {
                         }
                         .padding(.top, sheet.alignsTop ? topInset : 0)
                         .foregroundStyle(theme.text)
-                        .font(theme.font(.m))
+                        .janusFont(theme, .m)
                         .transition(
                             reduceMotion
                                 ? .opacity
@@ -143,12 +143,12 @@ struct SheetHeader: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(theme.font(.xl, .bold))
+                    .janusFont(theme, .xl, .bold)
                     .janusTracking(-0.01, size: theme.size(.xl))
                     .lineLimit(1)
                 if let subtitle {
                     Text(subtitle)
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .foregroundStyle(theme.muted)
                         .lineLimit(2)
                 }
@@ -253,12 +253,12 @@ struct SheetTextField: View {
         VStack(alignment: .leading, spacing: 5) {
             if let label {
                 Text(label)
-                    .font(theme.font(.xs, .emphasized))
+                    .janusFont(theme, .xs, .emphasized)
                     .foregroundStyle(theme.faint)
             }
             TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(theme.faint))
                 .textFieldStyle(.plain)
-                .font(theme.font(.m, mono: mono))
+                .janusFont(theme, .m, mono: mono)
                 .padding(.vertical, verticalPadding + 1)
                 .padding(.horizontal, horizontalPadding + 1)
                 .janusSurface(theme.field, cornerRadius: cornerRadius, border: theme.line)
@@ -283,7 +283,7 @@ struct SheetTextArea: View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
                 Text(placeholder)
-                    .font(theme.font(.m, mono: mono))
+                    .janusFont(theme, .m, mono: mono)
                     .foregroundStyle(theme.faint)
                     .padding(.top, padding.top + 1)
                     .padding(.leading, padding.leading + 1)

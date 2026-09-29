@@ -50,7 +50,7 @@ struct AIDraftingView: View {
 
                     HStack(spacing: 10) {
                         Text(store.aiDraftStatus)
-                            .font(theme.font(.xs))
+                            .janusFont(theme, .xs)
                             .foregroundStyle(theme.muted)
                             .lineLimit(2)
                         Spacer(minLength: 8)
@@ -82,7 +82,7 @@ struct AIDraftingView: View {
 
                     if store.pendingAIDrafts.isEmpty {
                         Text("No drafts awaiting review.")
-                            .font(theme.font(.m))
+                            .janusFont(theme, .m)
                             .foregroundStyle(theme.muted)
                             .frame(maxWidth: .infinity)
                             .padding(26)
@@ -115,7 +115,7 @@ struct AIDraftingView: View {
             Image(systemName: isReady ? "checkmark.circle" : "exclamationmark.triangle")
                 .font(.system(size: 13.5, weight: .semibold))
             Text(statusText(settings))
-                .font(theme.font(.s, .semibold))
+                .janusFont(theme, .s, .semibold)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -148,19 +148,18 @@ private struct AIDraftCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("✦ \(draft.kind.label)")
-                    .font(theme.font(.xs, .emphasized))
+                    .janusFont(theme, .xs, .emphasized)
                     .foregroundStyle(theme.accent)
                 Spacer(minLength: 8)
                 StatusCapsule(label: draft.status.label, color: theme.warn, theme: theme, fillOpacity: 0.14)
             }
 
             Text(draft.generatedTitle)
-                .font(theme.font(.l, .bold))
+                .janusFont(theme, .l, .bold)
                 .padding(.top, 8)
 
             Text(draft.generatedMarkdown)
-                .font(theme.font(.m))
-                .janusLineHeight(1.55, size: theme.size(.m))
+                .janusFont(theme, .m, lineHeight: 1.55)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
@@ -176,7 +175,7 @@ private struct AIDraftCard: View {
 
             HStack(spacing: 8) {
                 Text("\(draft.providerName) · \(draft.modelName)")
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
                 Spacer(minLength: 8)

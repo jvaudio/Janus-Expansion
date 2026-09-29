@@ -19,9 +19,9 @@ struct SnippetEditorView: View {
                         .font(.system(size: 30 * theme.scale, weight: .medium))
                         .foregroundStyle(theme.faint)
                     Text("No snippet selected")
-                        .font(theme.font(.l, .bold))
+                        .janusFont(theme, .l, .bold)
                     Text("Create or select a snippet to edit its text, triggers, tags, and trust.")
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .foregroundStyle(theme.muted)
                         .multilineTextAlignment(.center)
                 }
@@ -101,7 +101,7 @@ struct SnippetEditorView: View {
                         .fixedSize()
                 }
             }
-            .font(theme.font(.xs, .semibold))
+            .janusFont(theme, .xs, .semibold)
             .foregroundStyle(theme.faint)
 
             TextField("Snippet title", text: Binding(
@@ -109,7 +109,7 @@ struct SnippetEditorView: View {
                 set: { value in store.updateSelectedSnippet { $0.title = value } }
             ))
             .textFieldStyle(.plain)
-            .font(theme.font(.hero, .bold))
+            .janusFont(theme, .hero, .bold)
             .janusTracking(-0.02, size: theme.size(.hero))
             .padding(.vertical, 1)
             .padding(.top, 8)
@@ -212,7 +212,7 @@ private struct TwinStrip: View {
             VStack(alignment: .leading, spacing: 5) {
                 SectionLabel(text: "Janus inserts", theme: theme)
                 Text(output)
-                    .font(theme.font(.l))
+                    .janusFont(theme, .l)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .padding(.vertical, 6)
@@ -259,16 +259,16 @@ private struct ActionSourceCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     Text("Action Source")
-                        .font(theme.font(.m, .emphasized))
+                        .janusFont(theme, .m, .emphasized)
                     StatusCapsule(label: action.kind.displayName, color: theme.warn, theme: theme, fillOpacity: 0.16)
                     Spacer(minLength: 8)
                     Text("Timeout \(formattedTimeout(action.timeoutSeconds))")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                 }
 
                 Text(verbatim: commandText(action))
-                    .font(theme.font(.m, mono: true))
+                    .janusFont(theme, .m, mono: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 12)
@@ -278,7 +278,7 @@ private struct ActionSourceCard: View {
 
                 HStack(spacing: 10) {
                     Text(helperText(needsGrant: needsGrant))
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .foregroundStyle(theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)

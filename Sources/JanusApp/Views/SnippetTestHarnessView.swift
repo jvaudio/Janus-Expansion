@@ -42,7 +42,7 @@ struct SnippetTestHarnessView: View {
                                             isDatePickerPresented.toggle()
                                         } label: {
                                             Text(date.formatted(date: .abbreviated, time: .omitted))
-                                                .font(theme.font(.s))
+                                                .janusFont(theme, .s)
                                                 .foregroundStyle(theme.text)
                                         }
                                         .buttonStyle(.plain)
@@ -83,7 +83,7 @@ struct SnippetTestHarnessView: View {
                         }
                     } else {
                         Text("Select a snippet to test it.")
-                            .font(theme.font(.m))
+                            .janusFont(theme, .m)
                             .foregroundStyle(theme.muted)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 40)
@@ -170,7 +170,7 @@ private struct HarnessRow<Value: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(label)
-                .font(theme.font(.s))
+                .janusFont(theme, .s)
                 .foregroundStyle(theme.muted)
                 .lineLimit(1)
                 .frame(width: harnessLabelWidth(theme), alignment: .leading)
@@ -192,7 +192,7 @@ private struct HarnessField: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Text(label)
-                .font(theme.font(.s))
+                .janusFont(theme, .s)
                 .foregroundStyle(theme.muted)
                 .lineLimit(1)
                 .frame(width: harnessLabelWidth(theme), alignment: .leading)
@@ -205,7 +205,7 @@ private struct HarnessField: View {
                 }
             }
             .textFieldStyle(.plain)
-            .font(theme.font(.s, mono: mono))
+            .janusFont(theme, .s, mono: mono)
             .multilineTextAlignment(.trailing)
             .accessibilityLabel(label)
         }
@@ -230,7 +230,7 @@ private struct HarnessMenu<Value: Hashable>: View {
         } label: {
             HStack(spacing: 4) {
                 Text(selection[keyPath: label])
-                    .font(theme.font(.s))
+                    .janusFont(theme, .s)
                     .foregroundStyle(theme.text)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .semibold))
@@ -269,10 +269,10 @@ private struct HarnessReport: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(snippet.title)
-                        .font(theme.font(.l, .bold))
+                        .janusFont(theme, .l, .bold)
                         .lineLimit(1)
                     Text("\(parsed.tokens.count) \(parsed.tokens.count == 1 ? "token" : "tokens")")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                 }
                 Spacer(minLength: 8)
@@ -309,11 +309,11 @@ private struct HarnessReport: View {
                     if !triggerInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if let matched = report.matchedTrigger {
                             Text("✓ Matched \(matched)")
-                                .font(theme.font(.s, .semibold))
+                                .janusFont(theme, .s, .semibold)
                                 .foregroundStyle(theme.ok)
                         } else {
                             Text("No trigger match")
-                                .font(theme.font(.s, .semibold))
+                                .janusFont(theme, .s, .semibold)
                                 .foregroundStyle(theme.warn)
                         }
                     }
@@ -322,8 +322,7 @@ private struct HarnessReport: View {
 
             HarnessBlock(title: "Rendered Output", theme: theme, fill: theme.tint, border: theme.tintLine) {
                 Text(rendered.text.isEmpty ? " " : rendered.text)
-                    .font(theme.font(.l))
-                    .janusLineHeight(1.55, size: theme.size(.l))
+                    .janusFont(theme, .l, lineHeight: 1.55)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -331,7 +330,7 @@ private struct HarnessReport: View {
             if let html = rendered.html, !html.isEmpty {
                 HarnessBlock(title: "HTML", theme: theme) {
                     Text(html)
-                        .font(theme.font(.xs, mono: true))
+                        .janusFont(theme, .xs, mono: true)
                         .foregroundStyle(theme.muted)
                         .textSelection(.enabled)
                         .lineLimit(6)
@@ -340,7 +339,7 @@ private struct HarnessReport: View {
 
             if let cursorOffset = rendered.cursorOffset {
                 Text("Cursor offset: \(cursorOffset)")
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.muted)
             }
 
@@ -364,7 +363,7 @@ private struct HarnessReport: View {
                 FlowLayout(spacing: 6, rowSpacing: 6) {
                     ForEach(Array(parsed.tokens.enumerated()), id: \.offset) { _, token in
                         Text(tokenLabel(token))
-                            .font(theme.font(.xs, mono: true))
+                            .janusFont(theme, .xs, mono: true)
                             .foregroundStyle(theme.muted)
                             .lineLimit(2)
                             .padding(.vertical, 4)
@@ -457,7 +456,7 @@ private struct IssueBlock: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(values, id: \.self) { value in
                     Label(value, systemImage: "exclamationmark.triangle")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(color)
                         .fixedSize(horizontal: false, vertical: true)
                 }

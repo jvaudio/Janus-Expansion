@@ -25,7 +25,7 @@ struct ExpansionDiagnosticsView: View {
                         ForEach(tiles(snapshot: snapshot, theme: theme), id: \.label) { tile in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(tile.label)
-                                    .font(theme.font(.xs, .emphasized))
+                                    .janusFont(theme, .xs, .emphasized)
                                     .foregroundStyle(theme.faint)
                                     .lineLimit(1)
                                 HStack(spacing: 7) {
@@ -33,7 +33,7 @@ struct ExpansionDiagnosticsView: View {
                                         .fill(tile.dot)
                                         .frame(width: 8, height: 8)
                                     Text(tile.value)
-                                        .font(theme.font(.l, .emphasized))
+                                        .janusFont(theme, .l, .emphasized)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
                                 }
@@ -116,7 +116,7 @@ struct ExpansionDiagnosticsView: View {
 
     private func emptyRow(_ text: String, theme: JanusTheme) -> some View {
         Text(text)
-            .font(theme.font(.m))
+            .janusFont(theme, .m)
             .foregroundStyle(theme.muted)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 22)
@@ -201,21 +201,21 @@ private struct DiagnosticRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text(kind)
-                        .font(theme.font(.s, .emphasized))
+                        .janusFont(theme, .s, .emphasized)
                     if let trigger {
                         Text(trigger)
-                            .font(theme.font(.xs, mono: true))
+                            .janusFont(theme, .xs, mono: true)
                             .foregroundStyle(theme.muted)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     Text(time, style: .time)
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                 }
 
                 Text(message)
-                    .font(theme.font(.m))
+                    .janusFont(theme, .m)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
@@ -231,14 +231,14 @@ private struct DiagnosticRow: View {
 
                 if let detail {
                     Text(detail)
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .padding(.top, 4)
                 }
 
                 if let app {
                     Text([app.processName, app.bundleIdentifier].compactMap { $0 }.joined(separator: " — "))
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                         .padding(.top, 3)
                 }

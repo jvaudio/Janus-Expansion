@@ -26,7 +26,7 @@ struct QuickInsertView: View {
                     prompt: Text("Search snippets, triggers, tags, folders, packages…").foregroundStyle(theme.faint)
                 )
                 .textFieldStyle(.plain)
-                .font(theme.font(.xl, .medium))
+                .janusFont(theme, .xl, .medium)
                 .padding(.vertical, 1)
                 .focused($isSearchFocused)
                 .onKeyPress(.upArrow) {
@@ -64,7 +64,7 @@ struct QuickInsertView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(sections) { section in
                             Text(section.title)
-                                .font(theme.font(.xs, .emphasized))
+                                .janusFont(theme, .xs, .emphasized)
                                 .janusTracking(0.04, size: theme.size(.xs))
                                 .foregroundStyle(theme.faint)
                                 .padding(.top, 10)
@@ -91,7 +91,7 @@ struct QuickInsertView: View {
 
                         if rows.isEmpty {
                             Text("No snippets match “\(store.quickInsertSearch)”.")
-                                .font(theme.font(.m))
+                                .janusFont(theme, .m)
                                 .foregroundStyle(theme.muted)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 30)
@@ -115,7 +115,7 @@ struct QuickInsertView: View {
                 Spacer(minLength: 0)
                 Text("esc Close")
             }
-            .font(theme.font(.xs))
+            .janusFont(theme, .xs)
             .foregroundStyle(theme.muted)
             .lineLimit(1)
             .padding(.vertical, 12)
@@ -223,18 +223,18 @@ private struct QuickInsertRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(snippet.title)
-                            .font(theme.font(.l, .emphasized))
+                            .janusFont(theme, .l, .emphasized)
                             .lineLimit(1)
                         if let reason {
                             Text("✦ \(reason)")
-                                .font(theme.font(.xs, .emphasized))
+                                .janusFont(theme, .xs, .emphasized)
                                 .foregroundStyle(theme.accent)
                                 .lineLimit(1)
                                 .fixedSize()
                         }
                     }
                     Text(preview)
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -242,7 +242,7 @@ private struct QuickInsertRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Text("\(snippet.insertionMode.label) · \(folderName)")
-                    .font(theme.font(.xs, .semibold))
+                    .janusFont(theme, .xs, .semibold)
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
                     .fixedSize()
@@ -253,7 +253,7 @@ private struct QuickInsertRow: View {
 
                 if isHighlighted {
                     Text("↩")
-                        .font(theme.font(.s, .bold))
+                        .janusFont(theme, .s, .bold)
                         .foregroundStyle(theme.accent)
                 }
             }

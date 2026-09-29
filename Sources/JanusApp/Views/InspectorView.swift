@@ -54,7 +54,7 @@ struct InspectorView: View {
                 expandedTriggerID = trigger.id
             } label: {
                 Text("+ Add")
-                    .font(theme.font(.xs, .emphasized))
+                    .janusFont(theme, .xs, .emphasized)
                     .foregroundStyle(theme.accent)
             }
             .buttonStyle(.plain)
@@ -100,7 +100,7 @@ struct InspectorView: View {
                                 .lineLimit(1)
                                 .fixedSize()
                         }
-                        .font(theme.font(.s, .semibold))
+                        .janusFont(theme, .s, .semibold)
                         .foregroundStyle(isOn ? theme.text : theme.muted)
                         .padding(.leading, 10)
                         .padding(.trailing, 12)
@@ -134,7 +134,7 @@ struct InspectorView: View {
                             .foregroundStyle(theme.accent)
                             .frame(width: 18, height: 18)
                         Text("Available in all apps")
-                            .font(theme.font(.s))
+                            .janusFont(theme, .s)
                         Spacer(minLength: 0)
                     }
                     .padding(.vertical, 10)
@@ -192,7 +192,7 @@ struct InspectorView: View {
                         .foregroundStyle(theme.muted)
                     Spacer(minLength: 8)
                     Text(snippet.packageProvenance?.packageName ?? "Local")
-                        .font(theme.font(.s, mono: true))
+                        .janusFont(theme, .s, mono: true)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -216,7 +216,7 @@ struct InspectorView: View {
                     .padding(.top, 10)
                 }
             }
-            .font(theme.font(.s))
+            .janusFont(theme, .s)
         }
     }
 
@@ -252,11 +252,11 @@ struct InspectorView: View {
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(theme.accent)
                                 Text(record.kind.label)
-                                    .font(theme.font(.xs, .emphasized))
+                                    .janusFont(theme, .xs, .emphasized)
                                     .lineLimit(1)
                                 Spacer(minLength: 6)
                                 Text(record.status.label)
-                                    .font(theme.font(.xs))
+                                    .janusFont(theme, .xs)
                                     .foregroundStyle(record.status == .pending ? theme.warn : theme.muted)
                             }
                         }
@@ -290,7 +290,7 @@ private struct TriggerRow: View {
                         Keycap(text: CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: prefix), size: .m, theme: theme)
                         Spacer(minLength: 8)
                         Text(kindLabel)
-                            .font(theme.font(.xs, .emphasized))
+                            .janusFont(theme, .xs, .emphasized)
                             .foregroundStyle(theme.muted)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
@@ -298,7 +298,7 @@ private struct TriggerRow: View {
                             .fixedSize()
                     }
                     Text(note(prefix: prefix))
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                         .lineLimit(2)
                         .padding(.top, 7)
@@ -353,7 +353,7 @@ private struct TriggerRow: View {
                     }
                 ))
                 .textFieldStyle(.plain)
-                .font(theme.font(.s, mono: true))
+                .janusFont(theme, .s, mono: true)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
@@ -377,9 +377,9 @@ private struct TriggerRow: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Use default prefix (\(prefix))")
-                            .font(theme.font(.xs, .semibold))
+                            .janusFont(theme, .xs, .semibold)
                         Text("Typed shortcut: \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: prefix))")
-                            .font(theme.font(.xs))
+                            .janusFont(theme, .xs)
                             .foregroundStyle(theme.faint)
                     }
                     Spacer(minLength: 8)
@@ -443,17 +443,17 @@ private struct AppScopeRuleCard: View {
                     AppIcon(bundleIdentifier: scope.bundleIdentifier, fallbackName: displayName, theme: theme)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(displayName)
-                            .font(theme.font(.s, .emphasized))
+                            .janusFont(theme, .s, .emphasized)
                             .lineLimit(1)
                         Text(scope.bundleIdentifier ?? scope.processNameRegex ?? "Any app")
-                            .font(theme.font(.xs, mono: true))
+                            .janusFont(theme, .xs, mono: true)
                             .foregroundStyle(theme.faint)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     Spacer(minLength: 6)
                     Text(scope.isEnabled ? "Allowed" : "Blocked")
-                        .font(theme.font(.xs, .emphasized))
+                        .janusFont(theme, .xs, .emphasized)
                         .foregroundStyle(scope.isEnabled ? theme.ok : theme.bad)
                         .fixedSize()
                 }
@@ -469,7 +469,7 @@ private struct AppScopeRuleCard: View {
                     scopeField("Window title regex", value: scope.windowTitleRegex) { $0.windowTitleRegex = $1 }
                     HStack(spacing: 8) {
                         Text("Allow in matching apps")
-                            .font(theme.font(.xs, .semibold))
+                            .janusFont(theme, .xs, .semibold)
                         Spacer(minLength: 6)
                         JanusToggle(
                             isOn: Binding(
@@ -525,7 +525,7 @@ private struct AppScopeRuleCard: View {
             }
         ))
         .textFieldStyle(.plain)
-        .font(theme.font(.xs, mono: true))
+        .janusFont(theme, .xs, mono: true)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .janusSurface(theme.surface, cornerRadius: 8, border: theme.line)
@@ -579,7 +579,7 @@ private struct ActionReviewDetails: View {
                 StatusCapsule(label: action.kind.displayName, color: theme.warn, theme: theme, fillOpacity: 0.16)
                 Spacer(minLength: 6)
                 Text(summary.validation.status.rawValue.capitalized)
-                    .font(theme.font(.xs, .emphasized))
+                    .janusFont(theme, .xs, .emphasized)
                     .foregroundStyle(statusColor(summary.validation.status))
             }
 
@@ -592,7 +592,7 @@ private struct ActionReviewDetails: View {
 
             if summary.requestedCapabilities.isEmpty {
                 Text("No elevated capabilities requested.")
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.muted)
             } else {
                 FlowLayout(spacing: 6, rowSpacing: 6) {
@@ -603,7 +603,7 @@ private struct ActionReviewDetails: View {
             }
 
             Text(summary.validation.message)
-                .font(theme.font(.xs))
+                .janusFont(theme, .xs)
                 .foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -611,7 +611,7 @@ private struct ActionReviewDetails: View {
                 if let grant {
                     HStack(spacing: 8) {
                         Label("Granted \(grant.capabilities.count) capabilities", systemImage: "checkmark.shield")
-                            .font(theme.font(.xs, .semibold))
+                            .janusFont(theme, .xs, .semibold)
                             .foregroundStyle(theme.ok)
                         Spacer(minLength: 6)
                         Button("Revoke") {
@@ -629,7 +629,7 @@ private struct ActionReviewDetails: View {
 
             if summary.validation.status == .succeeded {
                 Text(executionReadinessText(for: action.kind))
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -650,7 +650,7 @@ private struct ActionReviewDetails: View {
                                 .foregroundStyle(theme.muted)
                                 .lineLimit(1)
                         }
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                     }
                 }
             }
@@ -659,18 +659,18 @@ private struct ActionReviewDetails: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Key Macro")
-                            .font(theme.font(.xs, .emphasized))
+                            .janusFont(theme, .xs, .emphasized)
                         Spacer()
                         Text(keyMacro.risk == .low ? "Low Risk" : "Review")
-                            .font(theme.font(.xs, .emphasized))
+                            .janusFont(theme, .xs, .emphasized)
                             .foregroundStyle(keyMacro.risk == .low ? theme.ok : theme.warn)
                     }
                     Text(keyMacro.displaySequence.isEmpty ? "No steps" : keyMacro.displaySequence)
-                        .font(theme.font(.xs, mono: true))
+                        .janusFont(theme, .xs, mono: true)
                         .textSelection(.enabled)
                     ForEach(keyMacro.issues) { issue in
                         Label(issue.message, systemImage: "exclamationmark.triangle")
-                            .font(theme.font(.xs))
+                            .janusFont(theme, .xs)
                             .foregroundStyle(theme.warn)
                     }
                 }
@@ -682,14 +682,14 @@ private struct ActionReviewDetails: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Sandboxed JavaScript")
-                            .font(theme.font(.xs, .emphasized))
+                            .janusFont(theme, .xs, .emphasized)
                         Spacer()
                         Text(javaScript.isAllowed ? "Allowed" : "Denied")
-                            .font(theme.font(.xs, .emphasized))
+                            .janusFont(theme, .xs, .emphasized)
                             .foregroundStyle(javaScript.isAllowed ? theme.ok : theme.bad)
                     }
                     Text(javaScript.message)
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !javaScript.deniedPatterns.isEmpty {
@@ -706,7 +706,7 @@ private struct ActionReviewDetails: View {
 
             if summary.isImported {
                 Text("Imported actions stay review-required until explicitly trusted.")
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -714,7 +714,7 @@ private struct ActionReviewDetails: View {
             VStack(alignment: .leading, spacing: 4) {
                 SectionLabel(text: "Source", theme: theme)
                 Text(action.source)
-                    .font(theme.font(.xs, mono: true))
+                    .janusFont(theme, .xs, mono: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
@@ -732,7 +732,7 @@ private struct ActionReviewDetails: View {
                 .lineLimit(2)
                 .textSelection(.enabled)
         }
-        .font(theme.font(.xs))
+        .janusFont(theme, .xs)
     }
 
     private func statusColor(_ status: ActionExecutionStatus) -> Color {

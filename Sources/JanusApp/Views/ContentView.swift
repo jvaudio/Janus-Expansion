@@ -128,7 +128,7 @@ struct ContentView: View {
             }
         }
         .foregroundStyle(theme.text)
-        .font(theme.font(.m))
+        .janusFont(theme, .m)
         .background {
             ZStack {
                 VisualEffectBackground(material: .underWindowBackground, blendingMode: .behindWindow)
@@ -427,9 +427,9 @@ private struct InspectorPane: View {
                         .font(.system(size: 26 * theme.scale, weight: .medium))
                         .foregroundStyle(theme.faint)
                     Text("No snippet selected")
-                        .font(theme.font(.m, .semibold))
+                        .janusFont(theme, .m, .semibold)
                     Text("Select a snippet to edit triggers, tags, and trust.")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .multilineTextAlignment(.center)
                 }
@@ -481,13 +481,13 @@ private struct MainToolbar: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(scopeTitle)
-                    .font(theme.font(.xl, .bold))
+                    .janusFont(theme, .xl, .bold)
                     .janusTracking(-0.015, size: theme.size(.xl))
                     .lineLimit(1)
                     .fixedSize()
                 if layout.showsCount {
                     Text(countLabel)
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                         .fixedSize()
@@ -626,11 +626,11 @@ private struct MainToolbar: View {
                 prompt: Text("Search snippets, triggers, tags").foregroundStyle(theme.faint)
             )
             .textFieldStyle(.plain)
-            .font(theme.font(.m))
+            .janusFont(theme, .m)
             .focused($isSearchFocused)
             .accessibilityLabel("Search snippets, triggers, tags, folders, channels, and packages")
             Text("⌘F")
-                .font(theme.font(.xs))
+                .janusFont(theme, .xs)
                 .foregroundStyle(theme.faint)
                 .fixedSize()
         }
@@ -690,11 +690,10 @@ private struct TextSizePopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Text size")
-                .font(theme.font(.m, .bold))
+                .janusFont(theme, .m, .bold)
             Text("Scales every label, list, and editor in Janus. Great on large or high-resolution displays.")
-                .font(theme.font(.xs))
+                .janusFont(theme, .xs, lineHeight: 1.45)
                 .foregroundStyle(theme.muted)
-                .janusLineHeight(1.45, size: theme.size(.xs))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 3)
 

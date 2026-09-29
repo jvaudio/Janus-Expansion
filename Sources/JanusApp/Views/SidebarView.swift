@@ -30,10 +30,10 @@ struct SidebarView: View {
                 JanusLogoMark(theme: theme)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Janus")
-                        .font(theme.font(.l, .bold))
+                        .janusFont(theme, .l, .bold)
                         .janusTracking(-0.01, size: theme.size(.l))
                     Text("Personal library")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                         .fixedSize()
@@ -84,7 +84,7 @@ struct SidebarView: View {
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: 18, height: 18)
                 Text("All Snippets")
-                    .font(theme.font(.m, isAllSelected ? .emphasized : .regular))
+                    .janusFont(theme, .m, isAllSelected ? .emphasized : .regular)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 CountBadge(count: store.library.snippets.count, isWarning: false, theme: theme)
@@ -98,7 +98,7 @@ struct SidebarView: View {
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: 18, height: 18)
                 Text("Library Health")
-                    .font(theme.font(.m))
+                    .janusFont(theme, .m)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 CountBadge(count: issueCount, isWarning: issueCount > 0, theme: theme)
@@ -245,7 +245,7 @@ private struct SidebarSectionHeader: View {
                 Button(action: add) {
                     // `line-height: 1` at the `m` size sets the header's content height.
                     Text("+")
-                        .font(theme.font(.m, .semibold))
+                        .janusFont(theme, .m, .semibold)
                         .foregroundStyle(theme.faint)
                         .frame(height: theme.size(.m))
                         .contentShape(Rectangle())
@@ -300,7 +300,7 @@ private struct CountBadge: View {
 
     var body: some View {
         Text("\(count)")
-            .font(theme.font(.xs, .semibold))
+            .janusFont(theme, .xs, .semibold)
             .foregroundStyle(isWarning ? theme.warn : theme.faint)
             .padding(.horizontal, 8)
             .padding(.vertical, 1)
@@ -333,18 +333,18 @@ private struct FolderRow: View {
                 if isRenaming {
                     TextField("Folder", text: $draftName)
                         .textFieldStyle(.plain)
-                        .font(theme.font(.m, .emphasized))
+                        .janusFont(theme, .m, .emphasized)
                         .focused($isNameFocused)
                         .onSubmit(commitRename)
                         .onExitCommand { isRenaming = false }
                 } else {
                     Text(folder.name)
-                        .font(theme.font(.m, isSelected ? .emphasized : .regular))
+                        .janusFont(theme, .m, isSelected ? .emphasized : .regular)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text("\(snippetCount)")
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.faint)
             }
             .simultaneousGesture(TapGesture(count: 2).onEnded(beginRename))
@@ -450,7 +450,7 @@ private struct TagChip: View {
                 if isRenaming {
                     TextField("Tag", text: $draftName)
                         .textFieldStyle(.plain)
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .frame(minWidth: 40)
                         .fixedSize()
                         .focused($isNameFocused)
@@ -458,7 +458,7 @@ private struct TagChip: View {
                         .onExitCommand { isRenaming = false }
                 } else {
                     Text(tag.name)
-                        .font(theme.font(.s))
+                        .janusFont(theme, .s)
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -553,17 +553,17 @@ private struct ChannelRow: View {
                 .frame(width: 17, height: 17)
             VStack(alignment: .leading, spacing: 0) {
                 Text(summary.channel.name)
-                    .font(theme.font(.m, isSelected ? .emphasized : .regular))
+                    .janusFont(theme, .m, isSelected ? .emphasized : .regular)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(kindLine)
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
             Text("\(summary.snippetCount)")
-                .font(theme.font(.xs))
+                .janusFont(theme, .xs)
                 .foregroundStyle(theme.faint)
         }
     }
@@ -598,11 +598,11 @@ private struct PackageRow: View {
                 .foregroundStyle(theme.muted)
                 .frame(width: 17, height: 17)
             Text(package.name)
-                .font(theme.font(.m, isSelected ? .emphasized : .regular))
+                .janusFont(theme, .m, isSelected ? .emphasized : .regular)
                 .lineLimit(1)
             Spacer(minLength: 4)
             Text("\(snippetCount)")
-                .font(theme.font(.xs))
+                .janusFont(theme, .xs)
                 .foregroundStyle(theme.faint)
         }
     }
@@ -628,10 +628,10 @@ private struct SidebarFooter: View {
                 PulsingDot(color: isActive ? theme.ok : theme.faint, isPulsing: isActive)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(isActive ? "Expansion active" : "Expansion paused")
-                        .font(theme.font(.s, .semibold))
+                        .janusFont(theme, .s, .semibold)
                         .lineLimit(1)
                     Text(syncSummary)
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                 }
@@ -660,10 +660,10 @@ private struct SidebarFooter: View {
                         .foregroundStyle(theme.muted)
                         .frame(width: 18, height: 18)
                     Text("Settings")
-                        .font(theme.font(.m))
+                        .janusFont(theme, .m)
                     Spacer(minLength: 4)
                     Text("⌘,")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
                 }
                 .foregroundStyle(theme.text)

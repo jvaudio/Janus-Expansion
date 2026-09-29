@@ -117,7 +117,7 @@ private struct CoachCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("Step \(stepNumber) of \(stepCount)")
-                    .font(theme.font(.xs, .bold))
+                    .janusFont(theme, .xs, .bold)
                     .janusTracking(0.04, size: theme.size(.xs))
                     .foregroundStyle(theme.accent)
                 Spacer(minLength: 8)
@@ -125,21 +125,20 @@ private struct CoachCard: View {
                     onboarding.confirmPermanentDismiss()
                 }
                 .buttonStyle(.plain)
-                .font(theme.font(.xs, .emphasized))
+                .janusFont(theme, .xs, .emphasized)
                 .foregroundStyle(theme.muted)
                 .help("Stop the tour. Restart it any time from Help › Onboarding Tour.")
             }
 
             Text(step.title)
-                .font(theme.font(.xl, .bold))
+                .janusFont(theme, .xl, .bold)
                 .janusTracking(-0.01, size: theme.size(.xl))
                 .foregroundStyle(theme.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
 
             Text(step.body)
-                .font(theme.font(.m))
-                .janusLineHeight(1.5, size: theme.size(.m))
+                .janusFont(theme, .m, lineHeight: 1.5)
                 .foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)

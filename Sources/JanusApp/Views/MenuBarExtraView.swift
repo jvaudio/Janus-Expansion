@@ -19,10 +19,10 @@ struct MenuBarExtraView: View {
                     .frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(isActive ? "Expansion active" : "Expansion paused")
-                        .font(theme.font(.m, .semibold))
+                        .janusFont(theme, .m, .semibold)
                         .lineLimit(1)
                     Text("\(triggerCount) triggers · \(syncSummary)")
-                        .font(theme.font(.xs))
+                        .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .lineLimit(1)
                 }
@@ -155,11 +155,11 @@ private struct MenuItem: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Text(label)
-                    .font(theme.font(.s))
+                    .janusFont(theme, .s)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(shortcut)
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .janusTracking(0.04, size: theme.size(.xs))
                     .opacity(0.6)
                     .fixedSize()
@@ -194,7 +194,7 @@ private struct RecentRow: View {
                     lip: 1
                 )
                 Text(snippet.title)
-                    .font(theme.font(.s))
+                    .janusFont(theme, .s)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)

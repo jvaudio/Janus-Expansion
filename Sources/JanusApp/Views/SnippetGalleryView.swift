@@ -66,7 +66,7 @@ struct SnippetGalleryView: View {
 
                     if groups.isEmpty {
                         Text(emptyMessage)
-                            .font(theme.font(.m))
+                            .janusFont(theme, .m)
                             .foregroundStyle(theme.muted)
                             .multilineTextAlignment(.center)
                             .padding(.vertical, 40)
@@ -182,11 +182,11 @@ private struct GroupHeader: View {
                 .fill(group.color)
                 .frame(width: 11, height: 11)
             Text(group.name)
-                .font(theme.font(.l, .bold))
+                .janusFont(theme, .l, .bold)
                 .lineLimit(1)
                 .fixedSize()
             Text("\(group.items.count)")
-                .font(theme.font(.xs, .emphasized))
+                .janusFont(theme, .xs, .emphasized)
                 .foregroundStyle(theme.muted)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 2)
@@ -215,7 +215,7 @@ private struct SnippetCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 Text(snippet.title)
-                    .font(theme.font(.l, .bold))
+                    .janusFont(theme, .l, .bold)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -226,15 +226,14 @@ private struct SnippetCard: View {
                 Keycap(text: trigger, size: .m, theme: theme, lip: 2)
                 TwinArrow(size: 16, color: theme.accent)
                 Text(snippet.insertionMode.label)
-                    .font(theme.font(.xs, .semibold))
+                    .janusFont(theme, .xs, .semibold)
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
             }
             .padding(.top, 14)
 
             Text(rendered)
-                .font(theme.font(.m))
-                .janusLineHeight(1.55, size: theme.size(.m))
+                .janusFont(theme, .m, lineHeight: 1.55)
                 .lineLimit(3)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, minHeight: theme.s(76) - 26, alignment: .topLeading)
@@ -245,7 +244,7 @@ private struct SnippetCard: View {
 
             HStack(spacing: 8) {
                 Text(folderName)
-                    .font(theme.font(.xs))
+                    .janusFont(theme, .xs)
                     .foregroundStyle(theme.faint)
                     .lineLimit(1)
                 ForEach(tagColors, id: \.self) { hex in
@@ -256,7 +255,7 @@ private struct SnippetCard: View {
                 Spacer(minLength: 6)
                 Button(action: open) {
                     Text("Open in editor ›")
-                        .font(theme.font(.xs, .emphasized))
+                        .janusFont(theme, .xs, .emphasized)
                         .foregroundStyle(theme.accent)
                         .lineLimit(1)
                         .fixedSize()
