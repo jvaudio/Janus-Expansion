@@ -2,195 +2,381 @@ import AppKit
 import JanusCore
 import SwiftUI
 
+/// Markdown and Rich snippet body: the formatting bar, any image assets, and the live editor.
 struct WYSIWYGMarkdownEditor: View {
     @EnvironmentObject private var store: JanusStore
     @Environment(\.colorScheme) private var colorScheme
     @Binding var markdown: String
     var mode: InsertionMode
     @State private var selectedRange = NSRange(location: 0, length: 0)
-    @State private var editorMode: MarkdownEditorMode = .code
     @State private var isDynamicBuilderPresented = false
     @State private var isTableBuilderPresented = false
+    @AppStorage("janus27.showsMarkdownMarks") private var showsMarkdownMarks = false
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
 
         VStack(spacing: 0) {
-            FormattingToolbar(editorMode: $editorMode, theme: theme, apply: { command in
-                let result = MarkdownFormatter.apply(command, to: markdown, selectedRange: selectedRange)
-                markdown = result.text
-                selectedRange = result.selectedRange
-            }, insertImage: {
-                store.chooseImageForSelectedSnippet { asset in insert("{{image:\(asset.id.uuidString)}}") }
-            }, insertTable: {
-                isTableBuilderPresented = true
-            }, insertDynamic: { value in
-                if value.isEmpty { isDynamicBuilderPresented = true } else { insert(value) }
-            })
-
-            Rectangle().fill(theme.border).frame(height: 1)
+            FormattingBar(
+                theme: theme,
+                showsMarkdownMarks: $showsMarkdownMarks,
+                apply: { command in
+                    let result = MarkdownFormatter.apply(command, to: markdown, selectedRange: selectedRange)
+                    markdown = result.text
+                    selectedRange = result.selectedRange
+                },
+                insert: insert,
+                insertImage: {
+                    store.chooseImageForSelectedSnippet { asset in insert("{{image:\(asset.id.uuidString)}}") }
+                },
+                insertTable: {
+                    isTableBuilderPresented = true
+                },
+                openDynamicBuilder: {
+                    isDynamicBuilderPresented = true
+                },
+                snippetTriggers: snippetTriggers
+            )
+            .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
 
             if let assets = store.selectedSnippet?.assets, !assets.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(assets) { asset in
-                            if let data = SnippetAssetStore.data(for: asset), let image = NSImage(data: data) {
-                                VStack(alignment: .leading) {
-                                    Image(nsImage: image).resizable().scaledToFit().frame(width: 90, height: 56)
-                                    HStack {
-                                        TextField("Alt text", text: Binding(get: { asset.accessibilityDescription }, set: { store.updateAssetDescription(asset.id, description: $0) }))
-                                            .textFieldStyle(.plain).font(.caption2).frame(width: 110)
-                                        Button(role: .destructive) { store.removeAsset(asset.id) } label: { Image(systemName: "trash") }
-                                            .buttonStyle(.borderless)
-                                    }
-                                }.padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
-                            }
-                        }
-                    }.padding(.horizontal, 10).padding(.vertical, 6)
-                }.frame(height: 80)
-                Rectangle().fill(theme.border).frame(height: 1)
+                AssetStrip(assets: assets, theme: theme)
+                    .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }
             }
 
-            switch activeMode {
-            case .code:
-                MarkdownTextView(text: $markdown, selectedRange: $selectedRange, theme: theme)
-            case .preview:
-                EditableMarkdownPreview(markdown: $markdown, selectedRange: $selectedRange, theme: theme)
-            case .split:
-                HSplitView {
-                    MarkdownTextView(text: $markdown, selectedRange: $selectedRange, theme: theme)
-                        .frame(minWidth: 300)
-
-                    EditableMarkdownPreview(markdown: $markdown, selectedRange: $selectedRange, theme: theme)
-                        .frame(minWidth: 260)
-                }
-            }
+            LiveTextEditor(
+                text: $markdown,
+                selectedRange: $selectedRange,
+                theme: theme,
+                style: .markdown,
+                showsMarkup: showsMarkdownMarks,
+                horizontalInset: 30,
+                verticalInset: 26
+            )
+            .accessibilityLabel(mode == .richText ? "Rich text snippet editor" : "Markdown snippet editor")
         }
         .sheet(isPresented: $isDynamicBuilderPresented) {
-            DynamicContentBuilder(fields: TemplateParser.formFields(in: markdown)) { value in
-                insert(value); isDynamicBuilderPresented = false
+            DynamicContentBuilder(fields: TemplateParser.formFields(in: markdown), theme: theme) { value in
+                insert(value)
+                isDynamicBuilderPresented = false
             }
         }
         .sheet(isPresented: $isTableBuilderPresented) {
-            MarkdownTableBuilder { value in insert(value); isTableBuilderPresented = false }
+            MarkdownTableBuilder(theme: theme) { value in
+                insert(value)
+                isTableBuilderPresented = false
+            }
         }
+    }
+
+    private var snippetTriggers: [(title: String, trigger: String)] {
+        let prefix = store.library.manifest.settings.defaultPrefix
+        return store.library.snippets
+            .filter { $0.id != store.selectedSnippetID && $0.insertionMode != .action }
+            .compactMap { snippet in
+                let trigger = SnippetDisplay.primaryTrigger(snippet, defaultPrefix: prefix)
+                return trigger.isEmpty ? nil : (snippet.title, trigger)
+            }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
     private func insert(_ value: String) {
         let source = markdown as NSString
-        let range = NSRange(location: min(selectedRange.location, source.length), length: min(selectedRange.length, max(0, source.length - selectedRange.location)))
+        let location = min(selectedRange.location, source.length)
+        let range = NSRange(location: location, length: min(selectedRange.length, max(0, source.length - location)))
         markdown = source.replacingCharacters(in: range, with: value)
         selectedRange = NSRange(location: range.location + (value as NSString).length, length: 0)
     }
-
-    private var activeMode: MarkdownEditorMode {
-        mode == .richText && editorMode == .code ? .split : editorMode
-    }
 }
 
-private enum MarkdownEditorMode: String, CaseIterable, Identifiable {
-    case code
-    case preview
-    case split
+// MARK: - Formatting bar
 
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .code: "Code"
-        case .preview: "Preview"
-        case .split: "Split"
-        }
-    }
-}
-
-private struct FormattingToolbar: View {
-    @Binding var editorMode: MarkdownEditorMode
+private struct FormattingBar: View {
     var theme: JanusTheme
+    @Binding var showsMarkdownMarks: Bool
     var apply: (MarkdownFormatCommand) -> Void
+    var insert: (String) -> Void
     var insertImage: () -> Void
     var insertTable: () -> Void
-    var insertDynamic: (String) -> Void
+    var openDynamicBuilder: () -> Void
+    var snippetTriggers: [(title: String, trigger: String)]
 
     var body: some View {
-        HStack(spacing: 6) {
-            Picker("Editor", selection: $editorMode) {
-                ForEach(MarkdownEditorMode.allCases) { mode in
-                    Text(mode.label).tag(mode)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                FormatGlyphButton(help: "Bold", theme: theme, action: { apply(.bold) }) {
+                    Text("B").font(theme.font(.m, .heavy))
                 }
+                FormatGlyphButton(help: "Italic", theme: theme, action: { apply(.italic) }) {
+                    Text("I").font(.custom("Georgia", size: theme.size(.m)).italic().weight(.medium))
+                }
+                FormatGlyphButton(help: "Inline Code", theme: theme, action: { apply(.inlineCode) }) {
+                    Text("</>").font(theme.font(.m, .semibold, mono: true))
+                }
+                FormatGlyphButton(help: "Bulleted List", theme: theme, action: { apply(.unorderedList) }) {
+                    Text("•").font(theme.font(.m, .heavy))
+                }
+                FormatGlyphButton(help: "Task List", theme: theme, action: { apply(.taskList) }) {
+                    Text("☐").font(theme.font(.m, .medium))
+                }
+                FormatGlyphButton(help: "Block Quote", theme: theme, action: { apply(.blockQuote) }) {
+                    Text("❝").font(.custom("Georgia", size: theme.size(.m)).weight(.medium))
+                }
+                FormatGlyphButton(help: "Link", theme: theme, action: { apply(.link) }) {
+                    Image(systemName: "link").font(.system(size: theme.size(.m) * 0.85, weight: .medium))
+                }
+
+                Menu {
+                    Button("Heading") { apply(.heading(level: 2)) }
+                    Button("Numbered List") { apply(.orderedList) }
+                    Button("Indent List Item") { apply(.indent) }
+                    Button("Outdent List Item") { apply(.outdent) }
+                    Button("Code Block") { apply(.codeBlock) }
+                    Divider()
+                    Button("Insert Image…") { insertImage() }
+                    Button("Insert Table…") { insertTable() }
+                    Divider()
+                    Button("Condition") { insert("{{if:condition}}Text{{else}}Other{{endif}}") }
+                    Button("Validation") { insert("{{validate:amount > 0|Amount must be greater than zero.}}") }
+                    Button("Repeat") { insert("{{repeat:count as item}}{{formula:item}}{{endrepeat}}") }
+                    Button("Dynamic Content Builder…") { openDynamicBuilder() }
+                    Divider()
+                    Toggle("Show Markdown Marks", isOn: $showsMarkdownMarks)
+                } label: {
+                    FormatGlyphLabel(theme: theme) {
+                        Image(systemName: "ellipsis").font(.system(size: theme.size(.m) * 0.85, weight: .semibold))
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More formatting")
+                .accessibilityLabel("More formatting")
+
+                Rectangle()
+                    .fill(theme.line)
+                    .frame(width: 1, height: 20)
+                    .padding(.horizontal, 6)
+
+                Text("Insert")
+                    .font(theme.font(.xs, .semibold))
+                    .foregroundStyle(theme.faint)
+                    .padding(.trailing, 4)
+                    .fixedSize()
+
+                TokenChip(label: "Cursor", theme: theme) { insert(CursorHint.marker) }
+                TokenChip(label: "Date", theme: theme) { insert("{{date}}") }
+                TokenChip(label: "Clipboard", theme: theme) { insert("{{clipboard}}") }
+                TokenChip(label: "Field", theme: theme) { insert("{{field:name:Name}}") }
+                Menu {
+                    if snippetTriggers.isEmpty {
+                        Text("No other snippets")
+                    }
+                    ForEach(snippetTriggers, id: \.trigger) { item in
+                        Button("\(item.title)  \(item.trigger)") {
+                            insert("{{snippet:\(item.trigger)}}")
+                        }
+                    }
+                } label: {
+                    TokenChipLabel(label: "Snippet", theme: theme)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Insert a nested snippet")
+                TokenChip(label: "Formula", theme: theme, action: openDynamicBuilder)
             }
-            .pickerStyle(.segmented)
-            .tint(theme.accent)
-            .frame(width: 190)
-            .labelsHidden()
-            .help("Switch between Markdown code, formatted preview, and split editor")
-
-            Divider().frame(height: 18)
-
-            FormatButton(systemImage: "bold", help: "Bold") { apply(.bold) }
-            FormatButton(systemImage: "italic", help: "Italic") { apply(.italic) }
-            FormatButton(systemImage: "chevron.left.forwardslash.chevron.right", help: "Inline Code") { apply(.inlineCode) }
-
-            Divider().frame(height: 18)
-
-            FormatButton(systemImage: "textformat.size", help: "Heading") { apply(.heading(level: 2)) }
-            FormatButton(systemImage: "list.bullet", help: "Bulleted List") { apply(.unorderedList) }
-            FormatButton(systemImage: "list.number", help: "Numbered List") { apply(.orderedList) }
-            FormatButton(systemImage: "checklist", help: "Task List") { apply(.taskList) }
-            FormatButton(systemImage: "increase.indent", help: "Indent List Item") { apply(.indent) }
-            FormatButton(systemImage: "decrease.indent", help: "Outdent List Item") { apply(.outdent) }
-            FormatButton(systemImage: "quote.opening", help: "Block Quote") { apply(.blockQuote) }
-
-            Divider().frame(height: 18)
-
-            FormatButton(systemImage: "link", help: "Link") { apply(.link) }
-            FormatButton(systemImage: "curlybraces", help: "Code Block") { apply(.codeBlock) }
-            FormatButton(systemImage: "photo", help: "Insert Image") { insertImage() }
-            FormatButton(systemImage: "tablecells", help: "Insert Table") { insertTable() }
-            Menu {
-                Button("Open Builder…") { insertDynamic("") }
-                Divider()
-                Button("Formula") { insertDynamic("{{formula:amount * 1.0}}") }
-                Button("Condition") { insertDynamic("{{if:condition}}Text{{else}}Other{{endif}}") }
-                Button("Validation") { insertDynamic("{{validate:amount > 0|Amount must be greater than zero.}}") }
-                Button("Repeat") { insertDynamic("{{repeat:count as item}}{{formula:item}}{{endrepeat}}") }
-            } label: { Image(systemName: "function").frame(width: 24, height: 22) }
-            .menuStyle(.borderlessButton).fixedSize().help("Insert Dynamic Content")
-
-            Spacer()
+            .padding(.vertical, 6)
+            .padding(.horizontal, 22)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(theme.background)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 }
 
+private struct FormatGlyphButton<Glyph: View>: View {
+    var help: String
+    var theme: JanusTheme
+    var action: () -> Void
+    @ViewBuilder var glyph: Glyph
+
+    var body: some View {
+        Button(action: action) {
+            FormatGlyphLabel(theme: theme) { glyph }
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// Formatting button face: min 34×32 scaled, radius 8, `muted` turning `text` with a `hover` fill.
+private struct FormatGlyphLabel<Glyph: View>: View {
+    var theme: JanusTheme
+    @ViewBuilder var glyph: Glyph
+    @State private var isHovered = false
+
+    var body: some View {
+        glyph
+            .foregroundStyle(isHovered ? theme.text : theme.muted)
+            .padding(.horizontal, 8)
+            .frame(minWidth: theme.s(34), minHeight: theme.s(32))
+            .background(isHovered ? theme.hover : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+}
+
+private struct TokenChip: View {
+    var label: String
+    var theme: JanusTheme
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            TokenChipLabel(label: label, theme: theme)
+        }
+        .buttonStyle(.plain)
+        .help("Insert \(label.lowercased()) token")
+        .accessibilityLabel("Insert \(label)")
+    }
+}
+
+private struct TokenChipLabel: View {
+    var label: String
+    var theme: JanusTheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Text(label)
+            .font(theme.font(.xs, .semibold))
+            .foregroundStyle(theme.accent)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(theme.tint, in: Capsule(style: .continuous))
+            .brightness(isHovered ? 0.08 : 0)
+            .contentShape(Capsule(style: .continuous))
+            .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Assets
+
+private struct AssetStrip: View {
+    @EnvironmentObject private var store: JanusStore
+    var assets: [SnippetAsset]
+    var theme: JanusTheme
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(assets) { asset in
+                    if let data = SnippetAssetStore.data(for: asset), let image = NSImage(data: data) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 90, height: 56)
+                                .accessibilityLabel(asset.accessibilityDescription)
+                            HStack(spacing: 6) {
+                                TextField("Alt text", text: Binding(
+                                    get: { asset.accessibilityDescription },
+                                    set: { store.updateAssetDescription(asset.id, description: $0) }
+                                ))
+                                .textFieldStyle(.plain)
+                                .font(theme.font(.xs))
+                                .frame(width: 110)
+                                Button(role: .destructive) {
+                                    store.removeAsset(asset.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .foregroundStyle(theme.bad)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove image")
+                                .accessibilityLabel("Remove image")
+                            }
+                        }
+                        .padding(8)
+                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 8)
+        }
+        .frame(height: 96)
+    }
+}
+
+// MARK: - Builders
+
 private enum DynamicContentKind: String, CaseIterable, Identifiable {
-    case formula = "Formula", condition = "Condition", validation = "Validation", repeatSection = "Repeat"
+    case formula = "Formula"
+    case condition = "Condition"
+    case validation = "Validation"
+    case repeatSection = "Repeat"
+
     var id: String { rawValue }
 }
 
 private struct MarkdownTableBuilder: View {
     @Environment(\.dismiss) private var dismiss
+    var theme: JanusTheme
     var insert: (String) -> Void
     @State private var rows = 2
     @State private var columns = 2
     @State private var cells: [String: String] = [:]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Insert Table").font(.title3.weight(.semibold))
-            HStack { Stepper("Rows: \(rows)", value: $rows, in: 1...10); Stepper("Columns: \(columns)", value: $columns, in: 1...8) }
+            Text("Insert Table")
+                .font(theme.font(.xl, .bold))
+            HStack(spacing: 16) {
+                Stepper("Rows: \(rows)", value: $rows, in: 1...10)
+                Stepper("Columns: \(columns)", value: $columns, in: 1...8)
+            }
+            .font(theme.font(.s))
             Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 6) {
                 ForEach(0...rows, id: \.self) { row in
-                    GridRow { ForEach(0..<columns, id: \.self) { column in TextField(row == 0 ? "Header \(column + 1)" : "Value", text: binding(row, column)).textFieldStyle(.roundedBorder).frame(width: 120) } }
+                    GridRow {
+                        ForEach(0..<columns, id: \.self) { column in
+                            TextField(row == 0 ? "Header \(column + 1)" : "Value", text: binding(row, column))
+                                .textFieldStyle(.plain)
+                                .font(theme.font(.s))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(width: 130)
+                                .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
+                        }
+                    }
                 }
             }
-            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Insert") { insert(markdown) }.buttonStyle(.borderedProminent) }
-        }.padding(20)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .secondary, textStyle: .m, horizontalPadding: 18, verticalPadding: 9))
+                Button("Insert") { insert(markdown) }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .m, weight: .emphasized, horizontalPadding: 20, verticalPadding: 9))
+            }
+        }
+        .foregroundStyle(theme.text)
+        .padding(22)
     }
-    private func binding(_ row: Int, _ column: Int) -> Binding<String> { Binding(get: { cells["\(row):\(column)"] ?? "" }, set: { cells["\(row):\(column)"] = $0 }) }
+
+    private func binding(_ row: Int, _ column: Int) -> Binding<String> {
+        Binding(get: { cells["\(row):\(column)"] ?? "" }, set: { cells["\(row):\(column)"] = $0 })
+    }
+
     private var markdown: String {
-        let lines = (0...rows).map { row in "| " + (0..<columns).map { (cells["\(row):\($0)"] ?? "").replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |" }
+        let lines = (0...rows).map { row in
+            "| " + (0..<columns).map { (cells["\(row):\($0)"] ?? "").replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |"
+        }
         let separator = "| " + Array(repeating: "---", count: columns).joined(separator: " | ") + " |"
         return ([lines[0], separator] + Array(lines.dropFirst())).joined(separator: "\n")
     }
@@ -199,6 +385,7 @@ private struct MarkdownTableBuilder: View {
 private struct DynamicContentBuilder: View {
     @Environment(\.dismiss) private var dismiss
     var fields: [FormFieldDefinition]
+    var theme: JanusTheme
     var insert: (String) -> Void
     @State private var kind: DynamicContentKind = .formula
     @State private var expression = ""
@@ -207,21 +394,64 @@ private struct DynamicContentBuilder: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Insert Dynamic Content").font(.title3.weight(.semibold))
-            Picker("Type", selection: $kind) { ForEach(DynamicContentKind.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+            Text("Insert Dynamic Content")
+                .font(theme.font(.xl, .bold))
+            CapsuleSegmented(
+                options: DynamicContentKind.allCases.map { SegmentOption(value: $0, label: $0.rawValue) },
+                selection: $kind,
+                theme: theme,
+                accessibilityLabel: "Dynamic content type"
+            )
             if !fields.isEmpty {
-                HStack {
-                    Text("Fields").foregroundStyle(.secondary)
-                    ForEach(fields.prefix(6)) { field in Button(field.id) { expression += expression.isEmpty ? field.id : " \(field.id)" } }
+                HStack(spacing: 6) {
+                    Text("Fields")
+                        .font(theme.font(.xs, .emphasized))
+                        .foregroundStyle(theme.faint)
+                    ForEach(fields.prefix(6)) { field in
+                        Button(field.id) {
+                            expression += expression.isEmpty ? field.id : " \(field.id)"
+                        }
+                        .buttonStyle(PillButtonStyle(theme: theme, kind: .outline, textStyle: .xs, weight: .emphasized, horizontalPadding: 12, verticalPadding: 5))
+                    }
                 }
             }
-            TextField(kind == .repeatSection ? "Count or list expression" : "Expression", text: $expression)
-                .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
-            if kind == .validation { TextField("Validation message", text: $message).textFieldStyle(.roundedBorder) }
-            if kind == .repeatSection { TextField("Item variable", text: $variable).textFieldStyle(.roundedBorder) }
-            GroupBox("Generated template") { Text(generated).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(6) }
-            HStack { Button("Cancel") { dismiss() }; Spacer(); Button("Insert") { insert(generated) }.buttonStyle(.borderedProminent).disabled(expression.trimmingCharacters(in: .whitespaces).isEmpty) }
-        }.padding(20).frame(width: 540)
+            builderField(kind == .repeatSection ? "Count or list expression" : "Expression", text: $expression, mono: true)
+            if kind == .validation {
+                builderField("Validation message", text: $message, mono: false)
+            }
+            if kind == .repeatSection {
+                builderField("Item variable", text: $variable, mono: true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(text: "Generated template", theme: theme, weight: .emphasized)
+                Text(generated)
+                    .font(theme.font(.s, mono: true))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .janusSurface(theme.tint, cornerRadius: 12, border: theme.tintLine)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .secondary, textStyle: .m, horizontalPadding: 18, verticalPadding: 9))
+                Button("Insert") { insert(generated) }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .m, weight: .emphasized, horizontalPadding: 20, verticalPadding: 9))
+                    .disabled(expression.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .foregroundStyle(theme.text)
+        .padding(22)
+        .frame(width: 560)
+    }
+
+    private func builderField(_ placeholder: String, text: Binding<String>, mono: Bool) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(theme.font(.m, mono: mono))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .janusSurface(theme.field, cornerRadius: 12, border: theme.line)
     }
 
     private var generated: String {
@@ -230,316 +460,6 @@ private struct DynamicContentBuilder: View {
         case .condition: "{{if:\(expression)}}Text{{else}}Other{{endif}}"
         case .validation: "{{validate:\(expression)|\(message)}}"
         case .repeatSection: "{{repeat:\(expression) as \(variable)}}{{formula:\(variable)}}{{endrepeat}}"
-        }
-    }
-}
-
-private struct FormatButton: View {
-    var systemImage: String
-    var help: String
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .frame(width: 24, height: 22)
-        }
-        .buttonStyle(.borderless)
-        .help(help)
-    }
-}
-
-private struct MarkdownTextView: NSViewRepresentable {
-    @Binding var text: String
-    @Binding var selectedRange: NSRange
-    var theme: JanusTheme
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, selectedRange: $selectedRange)
-    }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
-        scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-
-        guard let textView = scrollView.documentView as? NSTextView else {
-            return scrollView
-        }
-
-        textView.delegate = context.coordinator
-        textView.string = text
-        textView.isRichText = false
-        textView.importsGraphics = false
-        textView.allowsUndo = true
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.font = theme.editorCodeNSFont
-        textView.textContainerInset = NSSize(width: 14, height: 14)
-        textView.drawsBackground = false
-        textView.typingAttributes = [
-            .font: theme.editorCodeNSFont,
-            .foregroundColor: NSColor.labelColor
-        ]
-        configureWrapping(for: textView, in: scrollView)
-        context.coordinator.textView = textView
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView else { return }
-
-        if textView.font != theme.editorCodeNSFont {
-            textView.font = theme.editorCodeNSFont
-            textView.typingAttributes[.font] = theme.editorCodeNSFont
-        }
-
-        if textView.string != text {
-            textView.string = text
-        }
-
-        let clampedRange = NSRange(
-            location: min(selectedRange.location, (textView.string as NSString).length),
-            length: min(selectedRange.length, max(0, (textView.string as NSString).length - selectedRange.location))
-        )
-
-        if textView.selectedRange() != clampedRange {
-            textView.setSelectedRange(clampedRange)
-            textView.scrollRangeToVisible(clampedRange)
-        }
-    }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        @Binding var text: String
-        @Binding var selectedRange: NSRange
-        weak var textView: NSTextView?
-
-        init(text: Binding<String>, selectedRange: Binding<NSRange>) {
-            self._text = text
-            self._selectedRange = selectedRange
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            text = textView.string
-        }
-
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            selectedRange = textView.selectedRange()
-        }
-    }
-}
-
-private struct EditableMarkdownPreview: NSViewRepresentable {
-    @Binding var markdown: String
-    @Binding var selectedRange: NSRange
-    var theme: JanusTheme
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(markdown: $markdown, selectedRange: $selectedRange)
-    }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
-        scrollView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-
-        guard let textView = scrollView.documentView as? NSTextView else {
-            return scrollView
-        }
-
-        textView.delegate = context.coordinator
-        textView.isRichText = true
-        textView.importsGraphics = false
-        textView.allowsUndo = true
-        textView.textContainerInset = NSSize(width: 16, height: 16)
-        textView.drawsBackground = false
-        configureWrapping(for: textView, in: scrollView)
-        context.coordinator.textView = textView
-        context.coordinator.render(markdown: markdown, theme: theme, in: textView)
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView else { return }
-        if (context.coordinator.lastRenderedMarkdown != markdown || context.coordinator.lastRenderedFontSignature != theme.editorFontSignature),
-           !context.coordinator.isEditingPreview {
-            context.coordinator.render(markdown: markdown, theme: theme, in: textView)
-        }
-    }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        @Binding var markdown: String
-        @Binding var selectedRange: NSRange
-        weak var textView: NSTextView?
-        var lastRenderedMarkdown = ""
-        var lastRenderedFontSignature = ""
-        var isEditingPreview = false
-
-        init(markdown: Binding<String>, selectedRange: Binding<NSRange>) {
-            self._markdown = markdown
-            self._selectedRange = selectedRange
-        }
-
-        @MainActor
-        func render(markdown: String, theme: JanusTheme, in textView: NSTextView) {
-            lastRenderedMarkdown = markdown
-            lastRenderedFontSignature = theme.editorFontSignature
-            textView.textStorage?.setAttributedString(MarkdownPreviewRenderer.render(markdown, theme: theme))
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            isEditingPreview = true
-            markdown = textView.string
-            lastRenderedMarkdown = markdown
-            isEditingPreview = false
-        }
-
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            selectedRange = textView.selectedRange()
-        }
-    }
-}
-
-@MainActor
-private func configureWrapping(for textView: NSTextView, in scrollView: NSScrollView) {
-    scrollView.hasHorizontalScroller = false
-    textView.isHorizontallyResizable = false
-    textView.isVerticallyResizable = true
-    textView.autoresizingMask = [.width]
-    textView.textContainer?.widthTracksTextView = true
-    textView.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
-}
-
-private enum MarkdownPreviewRenderer {
-    static func render(_ markdown: String, theme: JanusTheme) -> NSAttributedString {
-        let output = NSMutableAttributedString()
-        let lines = markdown.components(separatedBy: "\n")
-
-        for (index, rawLine) in lines.enumerated() {
-            output.append(renderBlock(rawLine, theme: theme))
-            if index < lines.count - 1 {
-                output.append(NSAttributedString(string: "\n"))
-            }
-        }
-
-        return output
-    }
-
-    private static func renderBlock(_ line: String, theme: JanusTheme) -> NSAttributedString {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        let leadingWhitespace = String(line.prefix { $0 == " " || $0 == "\t" })
-
-        for level in 1...6 {
-            let marker = String(repeating: "#", count: level) + " "
-            if trimmed.hasPrefix(marker) {
-                return attributed(String(trimmed.dropFirst(marker.count)), font: theme.editorPreviewHeadingNSFont(level: level), theme: theme, paragraphSpacing: level <= 2 ? 8 : 5)
-            }
-        }
-
-        if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("- [x] ") {
-            let checked = trimmed.hasPrefix("- [x] ")
-            return attributed("\(leadingWhitespace)\(checked ? "☑" : "☐") \(trimmed.dropFirst(6))", font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
-        }
-
-        if trimmed.hasPrefix("- ") {
-            return attributed("\(leadingWhitespace)• \(trimmed.dropFirst(2))", font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
-        }
-
-        if trimmed.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil {
-            return attributed("\(leadingWhitespace)\(trimmed)", font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
-        }
-
-        if trimmed.hasPrefix("> ") {
-            return attributed("“\(trimmed.dropFirst(2))”", font: theme.editorPreviewItalicNSFont(size: theme.editorPreviewFontSize), theme: theme, paragraphSpacing: 4, color: .secondaryLabelColor)
-        }
-
-        return attributed(line, font: theme.editorPreviewBodyNSFont, theme: theme, paragraphSpacing: 4)
-    }
-
-    private static func attributed(
-        _ text: String,
-        font: NSFont,
-        theme: JanusTheme,
-        paragraphSpacing: CGFloat,
-        color: NSColor = .labelColor
-    ) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.paragraphSpacing = paragraphSpacing
-        paragraph.lineBreakMode = .byWordWrapping
-
-        let attributed = NSMutableAttributedString(
-            string: text,
-            attributes: [
-                .font: font,
-                .foregroundColor: color,
-                .paragraphStyle: paragraph
-            ]
-        )
-        applyInlineMarkdown(to: attributed, baseFont: font, theme: theme, color: color, paragraph: paragraph)
-        return attributed
-    }
-
-    private static func applyInlineMarkdown(
-        to attributed: NSMutableAttributedString,
-        baseFont: NSFont,
-        theme: JanusTheme,
-        color: NSColor,
-        paragraph: NSParagraphStyle
-    ) {
-        applyPattern(#"\*\*(.+?)\*\*"#, to: attributed, attributes: [
-            .font: NSFontManager.shared.convert(baseFont, toHaveTrait: .boldFontMask),
-            .foregroundColor: color,
-            .paragraphStyle: paragraph
-        ])
-
-        applyPattern(#"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)"#, to: attributed, attributes: [
-            .font: theme.editorPreviewItalicNSFont(size: baseFont.pointSize),
-            .foregroundColor: color,
-            .paragraphStyle: paragraph
-        ])
-
-        applyPattern(#"_(.+?)_"#, to: attributed, attributes: [
-            .font: theme.editorPreviewItalicNSFont(size: baseFont.pointSize),
-            .foregroundColor: color,
-            .paragraphStyle: paragraph
-        ])
-
-        applyPattern(#"`(.+?)`"#, to: attributed, attributes: [
-            .font: theme.editorInlineCodeNSFont(size: baseFont.pointSize),
-            .foregroundColor: color,
-            .paragraphStyle: paragraph,
-            .backgroundColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.18)
-        ])
-
-        applyPattern(#"\[(.+?)\]\((.+?)\)"#, to: attributed, attributes: [
-            .font: baseFont,
-            .foregroundColor: NSColor.linkColor,
-            .paragraphStyle: paragraph,
-            .underlineStyle: NSUnderlineStyle.single.rawValue
-        ])
-    }
-
-    private static func applyPattern(
-        _ pattern: String,
-        to attributed: NSMutableAttributedString,
-        attributes: [NSAttributedString.Key: Any]
-    ) {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-        let fullRange = NSRange(location: 0, length: attributed.length)
-        let source = attributed.string as NSString
-
-        for match in regex.matches(in: attributed.string, range: fullRange).reversed() {
-            guard match.numberOfRanges > 1 else { continue }
-            let replacement = source.substring(with: match.range(at: 1))
-            attributed.replaceCharacters(
-                in: match.range,
-                with: NSAttributedString(string: replacement, attributes: attributes)
-            )
         }
     }
 }

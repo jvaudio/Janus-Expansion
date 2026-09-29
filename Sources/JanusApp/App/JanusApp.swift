@@ -38,6 +38,7 @@ struct JanusApp: App {
                     store.handleDeepLink(url)
                 }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1_600, height: 760)
         .commands {
             SidebarCommands()

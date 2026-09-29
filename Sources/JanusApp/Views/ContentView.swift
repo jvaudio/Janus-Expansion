@@ -2,97 +2,159 @@ import AppKit
 import JanusCore
 import SwiftUI
 
+enum SnippetViewMode: String, CaseIterable {
+    case list
+    case cards
+}
+
+enum CardsGrouping: String, CaseIterable {
+    case tag
+    case folder
+    case trust
+    case channel
+
+    var label: String {
+        switch self {
+        case .tag: "Tag"
+        case .folder: "Folder"
+        case .trust: "Trust"
+        case .channel: "Channel"
+        }
+    }
+}
+
+/// A user's explicit pane choice. `auto` lets the available room decide.
+enum PaneOverride: String {
+    case auto
+    case shown
+    case hidden
+
+    func resolve(automatic: Bool) -> Bool {
+        switch self {
+        case .auto: automatic
+        case .shown: true
+        case .hidden: false
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject private var store: JanusStore
     @EnvironmentObject private var onboarding: OnboardingCoordinator
     @EnvironmentObject private var updater: JanusUpdateController
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityShowBorders) private var accessibilityShowBorders
-    @SceneStorage("janus.libraryPaneCollapsed") private var isLibraryCollapsed = false
-    @SceneStorage("janus.inspectorPaneCollapsed") private var isInspectorCollapsed = false
-    @AppStorage("janus.libraryPaneWidth") private var libraryPaneWidth = 240.0
-    @AppStorage("janus.snippetListPaneWidth") private var snippetListPaneWidth = 300.0
-    @AppStorage("janus.inspectorPaneWidth") private var inspectorPaneWidth = 320.0
+    @SceneStorage("janus27.viewMode") private var viewModeRaw = SnippetViewMode.list.rawValue
+    @SceneStorage("janus27.cardsGroupBy") private var groupByRaw = CardsGrouping.tag.rawValue
+    @SceneStorage("janus27.sidebarOverride") private var sidebarOverrideRaw = PaneOverride.auto.rawValue
+    @SceneStorage("janus27.inspectorOverride") private var inspectorOverrideRaw = PaneOverride.auto.rawValue
+    @State private var isTextSizeOpen = false
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
 
-        VStack(spacing: 0) {
-            JanusTopToolbar(
-                theme: theme,
-                isLibraryCollapsed: $isLibraryCollapsed,
-                isInspectorCollapsed: $isInspectorCollapsed
+        GeometryReader { proxy in
+            let layout = WorkspaceLayout(
+                width: proxy.size.width,
+                scale: theme.scale,
+                sidebarOverride: sidebarOverride,
+                inspectorOverride: inspectorOverride
             )
-            .frame(height: 64)
-            .onboardingAnchor(.toolbar)
 
-            GeometryReader { geometry in
-                let widths = MainPaneLayout.resolve(
-                    totalWidth: Double(geometry.size.width),
-                    preferredLibraryWidth: libraryPaneWidth,
-                    preferredSnippetListWidth: snippetListPaneWidth,
-                    preferredInspectorWidth: inspectorPaneWidth,
-                    libraryVisible: !isLibraryCollapsed,
-                    inspectorVisible: !isInspectorCollapsed
-                )
-
-                HStack(spacing: 0) {
-                    if !isLibraryCollapsed {
-                        SidebarView()
-                            .frame(width: CGFloat(widths.library))
-                            .onboardingAnchor(.sidebar)
-                        ResizablePaneDivider(
-                            name: "Library",
-                            theme: theme,
-                            currentWidth: widths.library,
-                            accessibilityShowBorders: accessibilityShowBorders
-                        ) { proposedWidth in
-                            libraryPaneWidth = MainPaneLayout.clampLibraryWidth(proposedWidth)
-                        }
+            HStack(spacing: 10) {
+                if layout.showsSidebar {
+                    SidebarView {
+                        sidebarOverrideRaw = PaneOverride.hidden.rawValue
                     }
+                    .frame(width: theme.s(252))
+                    .onboardingAnchor(.sidebar)
+                }
 
-                    SnippetListView()
-                        .frame(width: CGFloat(widths.snippetList))
-                        .onboardingAnchor(.snippetList)
-
-                    ResizablePaneDivider(
-                        name: "Snippet list",
+                VStack(spacing: 0) {
+                    MainToolbar(
                         theme: theme,
-                        currentWidth: widths.snippetList,
-                        accessibilityShowBorders: accessibilityShowBorders
-                    ) { proposedWidth in
-                        snippetListPaneWidth = MainPaneLayout.clampSnippetListWidth(proposedWidth)
-                    }
-
-                    SnippetEditorView()
-                        .frame(width: CGFloat(widths.editor))
-                        .frame(maxHeight: .infinity)
-                        .onboardingAnchor(.editor)
-
-                    if !isInspectorCollapsed {
-                        ResizablePaneDivider(
-                            name: "Inspector",
-                            theme: theme,
-                            currentWidth: widths.inspector,
-                            dragDirection: -1,
-                            accessibilityShowBorders: accessibilityShowBorders
-                        ) { proposedWidth in
-                            inspectorPaneWidth = MainPaneLayout.clampInspectorWidth(proposedWidth)
+                        layout: layout,
+                        viewMode: viewModeBinding,
+                        isTextSizeOpen: $isTextSizeOpen,
+                        showSidebar: {
+                            sidebarOverrideRaw = PaneOverride.shown.rawValue
+                        },
+                        toggleInspector: {
+                            inspectorOverrideRaw = (layout.showsInspector ? PaneOverride.hidden : PaneOverride.shown).rawValue
                         }
-                        InspectorPane()
-                            .frame(width: CGFloat(widths.inspector))
+                    )
+                    .zIndex(2)
+                    .onboardingAnchor(.toolbar)
+
+                    HStack(spacing: 10) {
+                        switch viewMode {
+                        case .list:
+                            SnippetListView()
+                                .frame(width: layout.listWidth(theme: theme, available: contentWidth(proxy: proxy, layout: layout, theme: theme)))
+                                .onboardingAnchor(.snippetList)
+
+                            SnippetEditorView()
+                                .frame(minWidth: theme.s(380), maxWidth: .infinity, maxHeight: .infinity)
+                                .onboardingAnchor(.editor)
+                        case .cards:
+                            SnippetGalleryView(groupBy: groupByBinding) {
+                                viewModeRaw = SnippetViewMode.list.rawValue
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .onboardingAnchor(.snippetList)
+                        }
+
+                        if layout.showsInspector {
+                            InspectorPane()
+                                .frame(width: theme.s(318))
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            // The design's 10pt window padding sits inside a 1pt window border.
+            .padding(11)
+            .overlay {
+                WindowChromeConfigurator(
+                    // Window inset + panel border + row padding + half the 26pt row / 12pt light.
+                    trafficLightCenter: layout.showsSidebar
+                        ? CGPoint(x: 11 + 1 + 16 + 6, y: 11 + 1 + 15 + 13)
+                        : CGPoint(x: 11 + 4 + 6 + 6, y: 11 + 4 + toolbarRowHeight(layout: layout, theme: theme) / 2)
+                )
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+        }
+        .foregroundStyle(theme.text)
+        .font(theme.font(.m))
+        .background {
+            ZStack {
+                VisualEffectBackground(material: .underWindowBackground, blendingMode: .behindWindow)
+                theme.win
+            }
+            .ignoresSafeArea()
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .overlayPreferenceValue(TextSizeAnchorKey.self) { anchor in
+            GeometryReader { proxy in
+                if isTextSizeOpen, let anchor {
+                    let rect = proxy[anchor]
+                    ZStack(alignment: .topLeading) {
+                        Color.black.opacity(0.001)
+                            .onTapGesture { isTextSizeOpen = false }
+                        TextSizePopover(theme: theme) { value in
+                            store.updateTextScale(value)
+                        }
+                        .frame(width: theme.s(300))
+                        .offset(x: rect.maxX - theme.s(300), y: rect.maxY + 10)
+                        .transition(.opacity.combined(with: .offset(y: 8)).combined(with: .scale(scale: 0.97, anchor: .topTrailing)))
                     }
                 }
             }
+            .animation(.janus(0.22), value: isTextSizeOpen)
         }
-        .background {
-            theme.background
-                .ignoresSafeArea()
-        }
-        .overlay {
-            WindowChromeConfigurator()
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
+        .onEscapeKey(isActive: isTextSizeOpen) {
+            isTextSizeOpen = false
         }
         .onAppear {
             store.startExpansionMonitoring()
@@ -177,14 +239,58 @@ struct ContentView: View {
         }
     }
 
+    private var viewMode: SnippetViewMode {
+        SnippetViewMode(rawValue: viewModeRaw) ?? .list
+    }
+
+    private var viewModeBinding: Binding<SnippetViewMode> {
+        Binding(
+            get: { viewMode },
+            set: { viewModeRaw = $0.rawValue }
+        )
+    }
+
+    private var groupByBinding: Binding<CardsGrouping> {
+        Binding(
+            get: { CardsGrouping(rawValue: groupByRaw) ?? .tag },
+            set: { groupByRaw = $0.rawValue }
+        )
+    }
+
+    private var sidebarOverride: PaneOverride {
+        PaneOverride(rawValue: sidebarOverrideRaw) ?? .auto
+    }
+
+    private var inspectorOverride: PaneOverride {
+        PaneOverride(rawValue: inspectorOverrideRaw) ?? .auto
+    }
+
+    /// The toolbar row is as tall as its tallest control: the tool group when shown, else 38×scale.
+    private func toolbarRowHeight(layout: WorkspaceLayout, theme: JanusTheme) -> CGFloat {
+        layout.showsTools ? theme.s(32) + 8 : theme.s(38)
+    }
+
+    private func contentWidth(proxy: GeometryProxy, layout: WorkspaceLayout, theme: JanusTheme) -> CGFloat {
+        var width = proxy.size.width - 22
+        if layout.showsSidebar {
+            width -= theme.s(252) + 10
+        }
+        if layout.showsInspector {
+            width -= theme.s(318) + 10
+        }
+        return width
+    }
+
     private func prepareOnboardingTarget(force: Bool = false) {
         guard let target = onboarding.currentStep?.target else { return }
 
         switch target {
-        case .sidebar, .settings, .libraryHealth:
-            isLibraryCollapsed = false
-        case .triggers, .tags, .appScope, .packageTrust, .snippetTest:
-            isInspectorCollapsed = false
+        case .sidebar, .settings, .libraryHealth, .menuBar:
+            sidebarOverrideRaw = PaneOverride.shown.rawValue
+        case .triggers, .tags, .appScope, .packageTrust:
+            inspectorOverrideRaw = PaneOverride.shown.rawValue
+        case .editor, .insertionMode, .wysiwygEditor, .snippetTest:
+            viewModeRaw = SnippetViewMode.list.rawValue
         default:
             break
         }
@@ -256,6 +362,35 @@ struct ContentView: View {
     }
 }
 
+/// Adaptive layout driven by `room`, the window width divided by the text scale.
+struct WorkspaceLayout {
+    var room: CGFloat
+    var showsSidebar: Bool
+    var showsInspector: Bool
+
+    init(width: CGFloat, scale: CGFloat, sidebarOverride: PaneOverride, inspectorOverride: PaneOverride) {
+        room = width / max(scale, 0.01)
+        showsSidebar = sidebarOverride.resolve(automatic: room >= 1180)
+        showsInspector = inspectorOverride.resolve(automatic: room >= (showsSidebar ? 1500 : 1240))
+    }
+
+    var showsTools: Bool {
+        room >= (showsSidebar ? 1280 : 1020)
+    }
+
+    var showsCount: Bool {
+        room >= 1000
+    }
+
+    /// The snippet list is `flex: 0 1 340×scale` with a 250×scale minimum; the editor keeps 380×scale.
+    func listWidth(theme: JanusTheme, available: CGFloat) -> CGFloat {
+        let preferred = theme.s(340)
+        let minimum = theme.s(250)
+        let editorMinimum = theme.s(380)
+        return max(minimum, min(preferred, available - editorMinimum - 10))
+    }
+}
+
 private extension OnboardingTarget {
     static let mainWindowTourTargets: Set<OnboardingTarget> = [
         .welcome,
@@ -286,246 +421,375 @@ private extension OnboardingTarget {
     }
 }
 
-private struct JanusTopToolbar: View {
+private struct InspectorPane: View {
     @EnvironmentObject private var store: JanusStore
-    var theme: JanusTheme
-    @Binding var isLibraryCollapsed: Bool
-    @Binding var isInspectorCollapsed: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
 
-                Text("Janus")
-                    .font(.headline.weight(.semibold))
+        Group {
+            if let snippet = store.selectedSnippet {
+                InspectorView(snippet: snippet)
+                    .padding(1)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 26 * theme.scale, weight: .medium))
+                        .foregroundStyle(theme.faint)
+                    Text("No snippet selected")
+                        .font(theme.font(.m, .semibold))
+                    Text("Select a snippet to edit triggers, tags, and trust.")
+                        .font(theme.font(.xs))
+                        .foregroundStyle(theme.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .janusGlass(theme, cornerRadius: 18)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
 
-                IconButton(systemImage: "sidebar.left", help: "Toggle Library") {
-                    isLibraryCollapsed.toggle()
+// MARK: - Toolbar
+
+private struct MainToolbar: View {
+    @EnvironmentObject private var store: JanusStore
+    var theme: JanusTheme
+    var layout: WorkspaceLayout
+    @Binding var viewMode: SnippetViewMode
+    @Binding var isTextSizeOpen: Bool
+    var showSidebar: () -> Void
+    var toggleInspector: () -> Void
+    @FocusState private var isSearchFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if !layout.showsSidebar {
+                Color.clear
+                    .frame(width: 12 * 3 + 8 * 2 + 12, height: 12)
+                    .accessibilityHidden(true)
+
+                Button(action: showSidebar) {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(theme.text)
+                        .frame(width: 36, height: 36)
+                        .background {
+                            ZStack {
+                                Circle().fill(theme.glass)
+                                Circle().strokeBorder(theme.glassBorder, lineWidth: 1)
+                            }
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Show sidebar")
+                .accessibilityLabel("Show sidebar")
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(scopeTitle)
+                    .font(theme.font(.xl, .bold))
+                    .janusTracking(-0.015, size: theme.size(.xl))
+                    .lineLimit(1)
+                    .fixedSize()
+                if layout.showsCount {
+                    Text(countLabel)
+                        .font(theme.font(.s))
+                        .foregroundStyle(theme.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
-            .frame(width: 140, alignment: .leading)
-            .onboardingAnchor(.menuBar)
+            .padding(.horizontal, 8)
+            .layoutPriority(3)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 0)
 
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(theme.mutedText)
-                TextField("Search snippets, triggers, tags...", text: $store.searchText)
-                    .textFieldStyle(.plain)
+            CapsuleSegmented(
+                options: [
+                    SegmentOption(value: SnippetViewMode.list, label: "List"),
+                    SegmentOption(value: SnippetViewMode.cards, label: "Cards")
+                ],
+                selection: $viewMode,
+                theme: theme,
+                glassTrack: true,
+                accessibilityLabel: "View mode"
+            )
+            .layoutPriority(2)
+
+            searchField
+                .onboardingAnchor(.search)
+
+            if layout.showsTools {
+                GlassCapsuleGroup(theme: theme) {
+                    GlassIconButton(systemImage: "text.magnifyingglass", help: "Quick Insert  ⌥Space", theme: theme) {
+                        store.showQuickInsert()
+                    }
+                    .onboardingAnchor(.quickInsert)
+                    GlassIconButton(systemImage: "wand.and.stars", help: "Transform Selection  ⌥T", theme: theme) {
+                        store.showSelectionTransform()
+                    }
+                    .onboardingAnchor(.selectionTransform)
+                    GlassIconButton(systemImage: "sparkles", help: "AI Drafting  ⌥A", theme: theme) {
+                        store.showAIDrafting()
+                    }
+                    .onboardingAnchor(.aiDrafting)
+                    GlassIconButton(systemImage: "waveform.path.ecg", help: "Expansion Diagnostics", theme: theme) {
+                        store.showDiagnostics()
+                    }
+                    .onboardingAnchor(.expansionControls)
+                    GlassIconButton(systemImage: "square.and.arrow.down", help: "Import Espanso", theme: theme) {
+                        store.showImportSheet()
+                    }
+                    .onboardingAnchor(.importEspanso)
+                }
+                .layoutPriority(2)
             }
-            .padding(.horizontal, 12)
-            .frame(minWidth: 260, idealWidth: 460, maxWidth: 460, minHeight: 32, idealHeight: 32, maxHeight: 32)
-            .onboardingAnchor(.search)
-            .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(theme.border, lineWidth: 1)
-            }
-            .accessibilityLabel("Search snippets, triggers, tags, folders, channels, and packages")
 
-            Spacer(minLength: 12)
+            Button {
+                isTextSizeOpen.toggle()
+            } label: {
+                HStack(alignment: .lastTextBaseline, spacing: 3) {
+                    Text("A").font(.system(size: 13, weight: .bold))
+                    Text("A").font(.system(size: 18, weight: .bold))
+                }
+                .foregroundStyle(theme.text)
+                .padding(.horizontal, 15)
+                .frame(height: theme.s(38))
+                .background {
+                    ZStack {
+                        Capsule(style: .continuous).fill(isTextSizeOpen ? theme.tint : theme.glass)
+                        InnerTopHighlight(cornerRadius: 999, color: theme.hi)
+                        Capsule(style: .continuous).strokeBorder(theme.glassBorder, lineWidth: 1)
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .anchorPreference(key: TextSizeAnchorKey.self, value: .bounds) { $0 }
+            .help("Text size  ⌘+ / ⌘−")
+            .accessibilityLabel("Text size")
+            .layoutPriority(2)
 
             Button {
                 store.createSnippet()
+                viewMode = .list
             } label: {
-                Label("New", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
+                HStack(spacing: 7) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .bold))
+                    Text("New")
+                }
+                .frame(height: theme.s(38))
             }
+            .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .m, weight: .emphasized, horizontalPadding: 18, verticalPadding: 0, glow: true))
             .onboardingAnchor(.newSnippet)
-            .buttonStyle(PrimaryToolbarButtonStyle(theme: theme))
             .accessibilityLabel("Create new snippet")
+            .layoutPriority(2)
 
-            Button {
-                store.showImportSheet()
-            } label: {
-                Label("Import", systemImage: "square.and.arrow.down")
-            }
-            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
-            .onboardingAnchor(.importEspanso)
-            .accessibilityLabel("Import Espanso")
-
-            Button {
-                store.showQuickInsert()
-            } label: {
-                Image(systemName: "text.magnifyingglass")
-                    .frame(width: 18)
-            }
-            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
-            .help("Quick Insert")
-            .onboardingAnchor(.quickInsert)
-            .accessibilityLabel("Quick Insert")
-
-            Button {
-                store.showSelectionTransform()
-            } label: {
-                Image(systemName: "wand.and.stars")
-                    .frame(width: 18)
-            }
-            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
-            .help("Transform Selection")
-            .onboardingAnchor(.selectionTransform)
-            .accessibilityLabel("Transform Selection")
-
-            Button {
-                store.showAIDrafting()
-            } label: {
-                Image(systemName: "sparkles")
-                    .frame(width: 18)
-            }
-            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
-            .help("AI Drafting")
-            .onboardingAnchor(.aiDrafting)
-            .accessibilityLabel("AI Drafting")
-
-            Button {
-                store.showDiagnostics()
-            } label: {
-                Image(systemName: "stethoscope")
-                    .frame(width: 18)
-            }
-            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
-            .help("Expansion Diagnostics")
-            .onboardingAnchor(.expansionControls)
-            .accessibilityLabel("Expansion Diagnostics")
-
-            Button {
-                store.toggleExpansion()
-            } label: {
-                Image(systemName: store.library.manifest.settings.expansionEnabled ? "bolt.fill" : "pause.circle")
-                    .foregroundStyle(store.library.manifest.settings.expansionEnabled ? theme.accent : theme.mutedText)
-                    .frame(width: 18)
-            }
-            .buttonStyle(JanusToolbarButtonStyle(theme: theme))
-            .help(store.library.manifest.settings.expansionEnabled ? "Expansion Active" : "Expansion Paused")
-            .accessibilityLabel(store.library.manifest.settings.expansionEnabled ? "Expansion Active" : "Expansion Paused")
-
-            IconButton(systemImage: "sidebar.right", help: "Toggle Inspector") {
-                isInspectorCollapsed.toggle()
-            }
-        }
-        .padding(.leading, 96)
-        .padding(.trailing, 16)
-        .padding(.bottom, 6)
-        .background(theme.pane)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(theme.border).frame(height: 1)
-        }
-    }
-}
-
-private struct InspectorPane: View {
-    @EnvironmentObject private var store: JanusStore
-
-    var body: some View {
-        if let snippet = store.selectedSnippet {
-            InspectorView(snippet: snippet)
-        } else {
-            ContentUnavailableView("No Inspector", systemImage: "sidebar.right", description: Text("Select a snippet to edit triggers, tags, and trust."))
-        }
-    }
-}
-
-private struct ResizablePaneDivider: View {
-    var name: String
-    var theme: JanusTheme
-    var currentWidth: Double
-    var dragDirection = 1.0
-    var accessibilityShowBorders: Bool
-    var updateWidth: (Double) -> Void
-    @State private var dragStartWidth: Double?
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(Color.clear)
-
-            Rectangle()
-                .fill(accessibilityShowBorders ? Color.primary.opacity(0.82) : theme.border)
-                .frame(width: accessibilityShowBorders ? 2 : 1)
-        }
-        .frame(width: CGFloat(MainPaneLayout.dividerWidth))
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if dragStartWidth == nil {
-                        dragStartWidth = currentWidth
+            Button(action: toggleInspector) {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(layout.showsInspector ? theme.accent : theme.text)
+                    .frame(width: theme.s(38), height: theme.s(38))
+                    .background {
+                        ZStack {
+                            Circle().fill(layout.showsInspector ? theme.tint : theme.glass)
+                            Circle().strokeBorder(theme.glassBorder, lineWidth: 1)
+                        }
                     }
-                    guard let dragStartWidth else { return }
-                    updateWidth(dragStartWidth + (dragDirection * Double(value.translation.width)))
-                }
-                .onEnded { _ in
-                    dragStartWidth = nil
-                }
-        )
-        .onHover { isHovering in
-            (isHovering ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Toggle inspector")
+            .accessibilityLabel("Toggle inspector")
+            .layoutPriority(2)
         }
-        .accessibilityElement()
-        .accessibilityLabel("Resize \(name) pane")
-        .accessibilityValue("\(Int(currentWidth.rounded())) points wide")
-        .accessibilityAdjustableAction { direction in
-            let step = direction == .increment ? 20.0 : -20.0
-            updateWidth(currentWidth + step)
+        .padding(.top, 4)
+        .padding(.horizontal, 4)
+        .padding(.bottom, 12)
+        .background {
+            // ⌘F focuses search. Kept out of the row so it adds no spacing.
+            Button("") {
+                isSearchFocused = true
+            }
+            .keyboardShortcut("f", modifiers: [.command])
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(theme.muted)
+            TextField(
+                "",
+                text: $store.searchText,
+                prompt: Text("Search snippets, triggers, tags").foregroundStyle(theme.faint)
+            )
+            .textFieldStyle(.plain)
+            .font(theme.font(.m))
+            .focused($isSearchFocused)
+            .accessibilityLabel("Search snippets, triggers, tags, folders, channels, and packages")
+            Text("⌘F")
+                .font(theme.font(.xs))
+                .foregroundStyle(theme.faint)
+                .fixedSize()
+        }
+        .padding(.horizontal, 15)
+        .frame(minWidth: theme.s(140), idealWidth: theme.s(290), maxWidth: theme.s(290))
+        .frame(height: theme.s(38))
+        .background {
+            ZStack {
+                Capsule(style: .continuous).fill(theme.glass)
+                InnerTopHighlight(cornerRadius: 999, color: theme.hi)
+                Capsule(style: .continuous).strokeBorder(theme.glassBorder, lineWidth: 1)
+            }
+        }
+        .layoutPriority(1)
+    }
+
+    private var scopeTitle: String {
+        if let packageID = store.selectedPackageID,
+           let package = store.library.manifest.packages.first(where: { $0.id == packageID }) {
+            return package.title
+        }
+        if let tag = store.selectedTag {
+            return tag.name
+        }
+        if let channel = store.selectedChannel {
+            return channel.name
+        }
+        if let folderID = store.selectedFolderID,
+           let folder = store.library.manifest.folders.first(where: { $0.id == folderID }) {
+            return folder.name
+        }
+        return "All Snippets"
+    }
+
+    private var countLabel: String {
+        let count = store.visibleSnippets.count
+        let base = count == 1 ? "1 snippet" : "\(count) snippets"
+        guard store.selectedSnippetCount > 1 else { return base }
+        return "\(base) · \(store.selectedSnippetCount) selected"
     }
 }
 
-private struct IconButton: View {
-    @Environment(\.accessibilityShowBorders) private var accessibilityShowBorders
-    var systemImage: String
-    var help: String
-    var action: () -> Void
+struct TextSizeAnchorKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
+/// The toolbar Aa popover: four text size tiles and the keyboard hints.
+private struct TextSizePopover: View {
+    @EnvironmentObject private var store: JanusStore
+    var theme: JanusTheme
+    var select: (Double) -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .overlay {
-            if accessibilityShowBorders {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .stroke(.primary.opacity(0.72), lineWidth: 2)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Text size")
+                .font(theme.font(.m, .bold))
+            Text("Scales every label, list, and editor in Janus. Great on large or high-resolution displays.")
+                .font(theme.font(.xs))
+                .foregroundStyle(theme.muted)
+                .janusLineHeight(1.45, size: theme.size(.xs))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 3)
+
+            HStack(alignment: .bottom, spacing: 6) {
+                ForEach(UITextScale.allowedValues, id: \.self) { value in
+                    let isOn = abs(value - Double(theme.scale)) < 0.01
+                    Button {
+                        select(value)
+                    } label: {
+                        VStack(spacing: 6) {
+                            Text("Aa")
+                                .font(.system(size: (14 * value * 1.15).rounded(), weight: .bold))
+                            Text(UITextScale.label(for: value))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(isOn ? theme.accent : theme.muted)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .padding(.top, 10)
+                        .padding(.bottom, 8)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity)
+                        .janusSurface(isOn ? theme.tint : .clear, cornerRadius: 12, border: isOn ? theme.tintLine : theme.line)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(HoverFillButtonStyle(theme: theme, cornerRadius: 12))
+                    .accessibilityLabel(UITextScale.label(for: value))
+                    .accessibilityAddTraits(isOn ? [.isSelected] : [])
+                }
             }
+            .padding(.top, 14)
+
+            HStack {
+                Text("⌘−  smaller")
+                Spacer(minLength: 4)
+                Text("⌘0  reset")
+                Spacer(minLength: 4)
+                Text("⌘+  larger")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(theme.faint)
+            .lineLimit(1)
+            .padding(.top, 12)
         }
-        .help(help)
+        .foregroundStyle(theme.text)
+        .padding(16)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(theme.sheet)
+                RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.glassBorder, lineWidth: 1)
+            }
+            .janusShadow(theme.shadow, y: 24, blur: 60)
+        }
     }
 }
 
-private struct JanusToolbarButtonStyle: ButtonStyle {
+/// Adds the design's `hover` fill to plain buttons without changing their layout.
+struct HoverFillButtonStyle: ButtonStyle {
     var theme: JanusTheme
+    var cornerRadius: CGFloat
+    var isEnabledHover = true
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 10)
-            .frame(minWidth: 78, minHeight: 32)
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .background(configuration.isPressed ? theme.selected : theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(theme.border, lineWidth: 1)
-            }
+        HoverFillBody(configuration: configuration, theme: theme, cornerRadius: cornerRadius, isEnabledHover: isEnabledHover)
     }
 }
 
-private struct PrimaryToolbarButtonStyle: ButtonStyle {
+private struct HoverFillBody: View {
+    var configuration: ButtonStyleConfiguration
     var theme: JanusTheme
+    var cornerRadius: CGFloat
+    var isEnabledHover: Bool
+    @State private var isHovered = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    var body: some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(minWidth: 78, minHeight: 32)
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .background(configuration.isPressed ? theme.accent.opacity(0.78) : theme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background {
+                if isHovered && isEnabledHover {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(theme.hover)
+                }
+            }
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .onHover { isHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovered)
     }
 }

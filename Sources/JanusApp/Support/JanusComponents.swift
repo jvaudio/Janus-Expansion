@@ -137,13 +137,14 @@ struct Keycap: View {
     var minWidth: CGFloat?
 
     var body: some View {
+        // CSS borders sit outside the padding, so the 1pt keyBorder is added to each inset.
         Text(verbatim: text.isEmpty ? " " : text)
             .font(theme.font(size.textStyle, weight, mono: true))
             .foregroundStyle(theme.text)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, size.horizontalPadding)
-            .padding(.vertical, size.verticalPadding)
+            .padding(.horizontal, size.horizontalPadding + 1)
+            .padding(.vertical, size.verticalPadding + 1)
             .frame(minWidth: minWidth)
             .background {
                 ZStack {
@@ -227,7 +228,7 @@ struct CapsuleSegmented<Value: Hashable>: View {
                 .accessibilityAddTraits(isOn ? [.isSelected] : [])
             }
         }
-        .padding(3)
+        .padding(glassTrack ? 4 : 3)
         .background {
             if glassTrack {
                 ZStack {
@@ -254,7 +255,7 @@ struct GlassCapsuleGroup<Content: View>: View {
         HStack(spacing: 2) {
             content
         }
-        .padding(3)
+        .padding(4)
         .background {
             ZStack {
                 Capsule(style: .continuous).fill(theme.glass)
@@ -298,12 +299,22 @@ struct GlassIconButton: View {
 
 enum PillKind {
     case primary
+    /// `surface` fill with a 1pt `line` border.
     case secondary
+    /// `surface` fill without a border, like Cancel and Clear.
+    case surface
     /// Transparent with a 1pt `line` border.
     case outline
     case destructive
     /// No fill or border; colored text, like "Dismiss" and "Reset Usage".
     case text(Color? = nil)
+
+    var hasBorder: Bool {
+        switch self {
+        case .secondary, .outline, .destructive: true
+        case .primary, .surface, .text: false
+        }
+    }
 }
 
 /// Capsule button. Primary is `accent`/`onAccent`, secondary `surface` + `line`, destructive `bad`.
@@ -346,13 +357,15 @@ private struct PillButtonBody: View {
     @State private var isHovered = false
 
     var body: some View {
+        // CSS borders sit outside the padding; compensate for the inset stroke.
+        let borderInset: CGFloat = kind.hasBorder ? 1 : 0
         configuration.label
             .font(theme.font(textStyle, weight))
             .lineLimit(1)
             .fixedSize(horizontal: !fillsWidth, vertical: false)
             .foregroundStyle(foreground)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
+            .padding(.horizontal, horizontalPadding + borderInset)
+            .padding(.vertical, verticalPadding + borderInset)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
             .background {
                 ZStack {
@@ -383,7 +396,7 @@ private struct PillButtonBody: View {
     private var foreground: Color {
         switch kind {
         case .primary: theme.onAccent
-        case .secondary, .outline: theme.text
+        case .secondary, .surface, .outline: theme.text
         case .destructive: theme.bad
         case let .text(color): color ?? theme.text
         }
@@ -393,7 +406,7 @@ private struct PillButtonBody: View {
         switch kind {
         case .primary:
             theme.accent
-        case .secondary:
+        case .secondary, .surface:
             isHovered && isEnabled ? theme.hover : theme.surface
         case .outline:
             isHovered && isEnabled ? theme.hover : .clear
@@ -406,7 +419,7 @@ private struct PillButtonBody: View {
 
     private var border: Color? {
         switch kind {
-        case .primary, .text: nil
+        case .primary, .surface, .text: nil
         case .secondary, .outline: theme.line
         case .destructive: theme.bad.opacity(0.40)
         }
@@ -590,7 +603,7 @@ struct InsetGroup<Trailing: View, Content: View>: View {
             }
             content
         }
-        .padding(14)
+        .padding(border == nil ? 14 : 15)
         .frame(maxWidth: .infinity, alignment: .leading)
         .janusSurface(fill ?? theme.surface, cornerRadius: 14, border: border)
     }

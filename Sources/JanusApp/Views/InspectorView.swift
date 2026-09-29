@@ -1,184 +1,568 @@
+import AppKit
 import JanusCore
 import SwiftUI
 
+/// The floating glass inspector: triggers, tags, app scope, package trust, review,
+/// and (for actions) the capability review.
 struct InspectorView: View {
     @EnvironmentObject private var store: JanusStore
     @Environment(\.colorScheme) private var colorScheme
     var snippet: Snippet
+    @State private var expandedTriggerID: UUID?
+    @State private var expandedScopeIndex: Int?
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                InspectorSection("Triggers", theme: theme) {
-                    ForEach(snippet.triggers) { trigger in
-                        TriggerEditorRow(snippet: snippet, trigger: trigger, theme: theme)
-                    }
-
-                    Button {
-                        store.updateSelectedSnippet {
-                            $0.triggers.append(SnippetTrigger(kind: .prefix, value: "shortcut", usesDefaultPrefix: true))
-                        }
-                    } label: {
-                        Label("Add Trigger", systemImage: "plus")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(InspectorButtonStyle(theme: theme))
-                }
-                .onboardingAnchor(.triggers)
-
-                InspectorSection("Tags", theme: theme) {
-                    ForEach(store.library.manifest.tags) { tag in
-                        TagToggleRow(tag: tag, snippet: snippet, theme: theme)
-                    }
-                }
-                .onboardingAnchor(.tags)
-
-                InspectorSection("Preview", theme: theme) {
-                    Button {
-                        store.showSnippetTestHarness()
-                    } label: {
-                        Label("Test Snippet", systemImage: "play.circle")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(InspectorButtonStyle(theme: theme))
-                    .onboardingAnchor(.snippetTest)
-                    .accessibilityLabel("Test Snippet")
-                }
-
-                InspectorSection("App Scope", theme: theme) {
-                    if snippet.appScopes.isEmpty {
-                        HStack {
-                            Image(systemName: "globe")
-                                .foregroundStyle(theme.accent)
-                            Text("Available in all apps")
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .foregroundStyle(theme.subtleText)
-                        }
-                        .padding(10)
-                        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(theme.border, lineWidth: 1)
-                        }
-                    } else {
-                        ForEach(snippet.appScopes, id: \.self) { scope in
-                            AppScopeEditorRow(scope: scope, theme: theme)
-                        }
-                    }
-
-                    HStack {
-                        Button {
-                            store.captureCurrentAppScope()
-                        } label: {
-                            Label("Current App", systemImage: "scope")
-                        }
-                        .buttonStyle(InspectorButtonStyle(theme: theme))
-
-                        Button {
-                            store.addBlankAppScope()
-                        } label: {
-                            Label("Add Rule", systemImage: "plus")
-                        }
-                        .buttonStyle(InspectorButtonStyle(theme: theme))
-                    }
-                }
-                .onboardingAnchor(.appScope)
-
-                InspectorSection("Package Trust", theme: theme) {
-                    if let channel = channel(for: snippet) {
-                        TrustInfoRow(label: "Channel", value: "\(channel.name) · \(channel.trustPolicy.label)", theme: theme)
-                    }
-                    TrustInfoRow(label: "Package", value: snippet.packageProvenance?.packageName ?? "Local", theme: theme)
-                    HStack {
-                        Text("Trust")
-                            .foregroundStyle(theme.mutedText)
-                        Spacer()
-                        TrustPill(trust: snippet.trust)
-                    }
-
-                    if snippet.trust == .packageReviewRequired {
-                        Button {
-                            store.trustSelectedAction()
-                        } label: {
-                            Label("Trust Action", systemImage: "checkmark.shield")
-                        }
-                    }
-                }
-                .onboardingAnchor(.packageTrust)
-
-                InspectorSection("Review", theme: theme) {
-                    let records = store.reviewRecords(for: snippet.id)
-                    HStack {
-                        Button {
-                            store.flagSelectedSnippetOutdated()
-                        } label: {
-                            Label("Flag Outdated", systemImage: "flag")
-                        }
-                        .buttonStyle(InspectorButtonStyle(theme: theme))
-
-                        Button {
-                            store.requestSelectedSnippetPromotion()
-                        } label: {
-                            Label("Promote", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(InspectorButtonStyle(theme: theme))
-                    }
-
-                    Button {
-                        store.createReviewForSelectedSnippet()
-                    } label: {
-                        Label("Request Review", systemImage: "checkmark.shield")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(InspectorButtonStyle(theme: theme))
-
-                    if records.isEmpty {
-                        Text("No review records.")
-                            .font(.caption)
-                            .foregroundStyle(theme.mutedText)
-                    } else {
-                        ForEach(records.prefix(3)) { record in
-                            HStack {
-                                Label(record.kind.label, systemImage: record.kind.systemImage)
-                                    .font(.caption.weight(.semibold))
-                                Spacer()
-                                Text(record.status.label)
-                                    .font(.caption)
-                                    .foregroundStyle(theme.mutedText)
-                            }
-                            Text(record.title)
-                                .font(.caption)
-                                .foregroundStyle(theme.mutedText)
-                        }
-                    }
-                }
-
+            VStack(alignment: .leading, spacing: 14) {
+                triggersGroup(theme: theme)
+                    .onboardingAnchor(.triggers)
+                tagsGroup(theme: theme)
+                    .onboardingAnchor(.tags)
+                appScopeGroup(theme: theme)
+                    .onboardingAnchor(.appScope)
+                packageTrustGroup(theme: theme)
+                    .onboardingAnchor(.packageTrust)
+                reviewGroup(theme: theme)
                 if let action = snippet.action {
-                    InspectorSection("Action Source", theme: theme) {
-                        ActionReviewCard(snippet: snippet, action: action, theme: theme)
-                        Text(action.source)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
+                    InsetGroup(title: "Action Review", theme: theme) {
+                        ActionReviewDetails(snippet: snippet, action: action, theme: theme)
                     }
                 }
             }
-            .padding(.horizontal, 20)
             .padding(.vertical, 18)
+            .padding(.horizontal, 16)
         }
-        .background(theme.pane)
+        .scrollIndicators(.automatic)
+        .foregroundStyle(theme.text)
+        .onChange(of: snippet.id) { _, _ in
+            expandedTriggerID = nil
+            expandedScopeIndex = nil
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Snippet inspector")
     }
 
-    private func channel(for snippet: Snippet) -> LibraryChannel? {
+    // MARK: Triggers
+
+    private func triggersGroup(theme: JanusTheme) -> some View {
+        InsetGroup(title: "Triggers", theme: theme) {
+            Button {
+                let trigger = SnippetTrigger(kind: .prefix, value: "shortcut", usesDefaultPrefix: true)
+                store.updateSelectedSnippet { $0.triggers.append(trigger) }
+                expandedTriggerID = trigger.id
+            } label: {
+                Text("+ Add")
+                    .font(theme.font(.xs, .emphasized))
+                    .foregroundStyle(theme.accent)
+            }
+            .buttonStyle(.plain)
+            .help("Add trigger")
+            .accessibilityLabel("Add trigger")
+        } content: {
+            VStack(spacing: 0) {
+                ForEach(snippet.triggers) { trigger in
+                    TriggerRow(
+                        trigger: trigger,
+                        canDelete: snippet.triggers.count > 1,
+                        isExpanded: expandedTriggerID == trigger.id,
+                        theme: theme
+                    ) {
+                        withAnimation(.janus(0.2)) {
+                            expandedTriggerID = expandedTriggerID == trigger.id ? nil : trigger.id
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Tags
+
+    private func tagsGroup(theme: JanusTheme) -> some View {
+        InsetGroup(title: "Tags", theme: theme) {
+            FlowLayout(spacing: 6, rowSpacing: 6) {
+                ForEach(store.library.manifest.tags) { tag in
+                    let isOn = snippet.tagIDs.contains(tag.id)
+                    Button {
+                        if isOn {
+                            store.removeTag(tag.id, from: [snippet.id])
+                        } else {
+                            store.addTag(tag.id, to: [snippet.id])
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Color(hex: tag.colorHex))
+                                .frame(width: 9, height: 9)
+                            Text(tag.name)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .font(theme.font(.s, .semibold))
+                        .foregroundStyle(isOn ? theme.text : theme.muted)
+                        .padding(.leading, 10)
+                        .padding(.trailing, 12)
+                        .padding(.vertical, 6)
+                        .background(isOn ? theme.tint : .clear, in: Capsule(style: .continuous))
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .strokeBorder(isOn ? theme.tintLine : theme.line, lineWidth: 1)
+                        }
+                        .contentShape(Capsule(style: .continuous))
+                        .animation(.easeOut(duration: 0.15), value: isOn)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Tag \(tag.name)")
+                    .accessibilityValue(isOn ? "On" : "Off")
+                    .accessibilityAddTraits(.isToggle)
+                }
+            }
+        }
+    }
+
+    // MARK: App scope
+
+    private func appScopeGroup(theme: JanusTheme) -> some View {
+        InsetGroup(title: "App Scope", theme: theme, titleSpacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                if snippet.appScopes.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(theme.accent)
+                            .frame(width: 18, height: 18)
+                        Text("Available in all apps")
+                            .font(theme.font(.s))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+                    .janusSurface(theme.field, cornerRadius: 11, border: theme.line)
+                } else {
+                    ForEach(Array(snippet.appScopes.enumerated()), id: \.offset) { index, scope in
+                        AppScopeRuleCard(
+                            scope: scope,
+                            isExpanded: expandedScopeIndex == index,
+                            theme: theme
+                        ) {
+                            withAnimation(.janus(0.2)) {
+                                expandedScopeIndex = expandedScopeIndex == index ? nil : index
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button("Current App") {
+                        store.captureCurrentAppScope()
+                    }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .outline, textStyle: .xs, weight: .emphasized, horizontalPadding: 7, verticalPadding: 7, fillsWidth: true))
+                    .help("Limit this snippet to the frontmost app")
+
+                    Button("Add Rule") {
+                        store.addBlankAppScope()
+                        expandedScopeIndex = snippet.appScopes.count
+                    }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .outline, textStyle: .xs, weight: .emphasized, horizontalPadding: 7, verticalPadding: 7, fillsWidth: true))
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+
+    // MARK: Package trust
+
+    private func packageTrustGroup(theme: JanusTheme) -> some View {
+        let needsTrust = snippet.trust == .packageReviewRequired || snippet.trust == .untrusted
+
+        return InsetGroup(
+            title: "Package Trust",
+            theme: theme,
+            fill: needsTrust ? theme.warn.opacity(0.09) : nil,
+            border: needsTrust ? theme.warn.opacity(0.35) : .clear,
+            titleSpacing: 10
+        ) {
+            TrustBadge(trust: snippet.trust, theme: theme)
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("Package")
+                        .foregroundStyle(theme.muted)
+                    Spacer(minLength: 8)
+                    Text(snippet.packageProvenance?.packageName ?? "Local")
+                        .font(theme.font(.s, mono: true))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.vertical, 4)
+
+                HStack {
+                    Text("Channel")
+                        .foregroundStyle(theme.muted)
+                    Spacer(minLength: 8)
+                    Text(channelName)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .padding(.vertical, 4)
+
+                if needsTrust {
+                    Button("Trust Action") {
+                        store.trustSelectedAction()
+                    }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .s, weight: .emphasized, horizontalPadding: 8, verticalPadding: 8, fillsWidth: true))
+                    .padding(.top, 10)
+                }
+            }
+            .font(theme.font(.s))
+        }
+    }
+
+    private var channelName: String {
         let channelID = LibraryChannelService.channelID(for: snippet)
-        return store.library.manifest.channels.first { $0.id == channelID }
+        return store.library.manifest.channels.first { $0.id == channelID }?.name ?? "Personal"
+    }
+
+    // MARK: Review
+
+    private func reviewGroup(theme: JanusTheme) -> some View {
+        InsetGroup(title: "Review", theme: theme, titleSpacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                FlowLayout(spacing: 6, rowSpacing: 6) {
+                    Button("Flag Outdated") {
+                        store.flagSelectedSnippetOutdated()
+                    }
+                    Button("Promote") {
+                        store.requestSelectedSnippetPromotion()
+                    }
+                    Button("Request Review") {
+                        store.createReviewForSelectedSnippet()
+                    }
+                }
+                .buttonStyle(PillButtonStyle(theme: theme, kind: .outline, textStyle: .xs, weight: .emphasized, horizontalPadding: 12, verticalPadding: 6))
+
+                let records = store.reviewRecords(for: snippet.id)
+                if !records.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(records.prefix(3)) { record in
+                            HStack(spacing: 6) {
+                                Image(systemName: record.kind.systemImage)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
+                                Text(record.kind.label)
+                                    .font(theme.font(.xs, .emphasized))
+                                    .lineLimit(1)
+                                Spacer(minLength: 6)
+                                Text(record.status.label)
+                                    .font(theme.font(.xs))
+                                    .foregroundStyle(record.status == .pending ? theme.warn : theme.muted)
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
     }
 }
 
-private struct ActionReviewCard: View {
+// MARK: - Trigger row
+
+/// One trigger: the effective trigger as a keycap with its kind. Expanding the row reveals
+/// the value, kind, default-prefix, and delete controls.
+private struct TriggerRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var trigger: SnippetTrigger
+    var canDelete: Bool
+    var isExpanded: Bool
+    var theme: JanusTheme
+    var toggle: () -> Void
+
+    var body: some View {
+        let prefix = store.library.manifest.settings.defaultPrefix
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Keycap(text: CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: prefix), size: .m, theme: theme)
+                        Spacer(minLength: 8)
+                        Text(kindLabel)
+                            .font(theme.font(.xs, .emphasized))
+                            .foregroundStyle(theme.muted)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(theme.seg, in: Capsule(style: .continuous))
+                            .fixedSize()
+                    }
+                    Text(note(prefix: prefix))
+                        .font(theme.font(.xs))
+                        .foregroundStyle(theme.faint)
+                        .lineLimit(2)
+                        .padding(.top, 7)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isExpanded ? "Hide trigger settings" : "Edit trigger")
+            .accessibilityLabel("Trigger \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: prefix)), \(kindLabel)")
+
+            if isExpanded {
+                editor(prefix: prefix)
+                    .padding(.top, 12)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) {
+            Rectangle().fill(theme.line).frame(height: 1)
+        }
+    }
+
+    private func editor(prefix: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CapsuleSegmented(
+                options: [
+                    SegmentOption(value: TriggerKind.prefix, label: "Prefix"),
+                    SegmentOption(value: TriggerKind.exact, label: "Exact"),
+                    SegmentOption(value: TriggerKind.regex, label: "Regex")
+                ],
+                selection: Binding(
+                    get: { trigger.kind },
+                    set: { value in
+                        store.updateTrigger(trigger.id) {
+                            $0.kind = value
+                            $0.usesDefaultPrefix = value == .prefix
+                        }
+                    }
+                ),
+                theme: theme,
+                small: true,
+                accessibilityLabel: "Trigger type"
+            )
+
+            HStack(spacing: 8) {
+                TextField("Shortcut", text: Binding(
+                    get: { trigger.value },
+                    set: { value in
+                        store.updateTrigger(trigger.id) {
+                            $0.value = normalizedShortcut(value, prefix: prefix)
+                        }
+                    }
+                ))
+                .textFieldStyle(.plain)
+                .font(theme.font(.s, mono: true))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
+                .accessibilityLabel("Trigger value")
+
+                Button(role: .destructive) {
+                    store.deleteTrigger(trigger.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(canDelete ? theme.bad : theme.faint)
+                        .frame(width: 30, height: 30)
+                        .background(theme.surface, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Delete trigger")
+                .accessibilityLabel("Delete trigger")
+            }
+
+            if trigger.kind == .prefix {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Use default prefix (\(prefix))")
+                            .font(theme.font(.xs, .semibold))
+                        Text("Typed shortcut: \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: prefix))")
+                            .font(theme.font(.xs))
+                            .foregroundStyle(theme.faint)
+                    }
+                    Spacer(minLength: 8)
+                    JanusToggle(
+                        isOn: Binding(
+                            get: { trigger.usesDefaultPrefix },
+                            set: { value in store.updateTrigger(trigger.id) { $0.usesDefaultPrefix = value } }
+                        ),
+                        theme: theme,
+                        size: .small,
+                        accessibilityLabel: "Use default prefix"
+                    )
+                }
+            }
+        }
+    }
+
+    private var kindLabel: String {
+        switch trigger.kind {
+        case .prefix: "Prefix"
+        case .exact: "Exact"
+        case .regex: "Regex"
+        }
+    }
+
+    private func note(prefix: String) -> String {
+        switch trigger.kind {
+        case .prefix where trigger.usesDefaultPrefix:
+            return "Default prefix “\(prefix)” + “\(trigger.value)”"
+        case .prefix:
+            return "Matches “\(trigger.value)” without the default prefix"
+        case .exact:
+            return "Matches exactly as typed"
+        case .regex:
+            return "Regular expression"
+        }
+    }
+
+    private func normalizedShortcut(_ value: String, prefix: String) -> String {
+        guard trigger.kind == .prefix, trigger.usesDefaultPrefix, value.hasPrefix(prefix) else {
+            return value
+        }
+        return String(value.dropFirst(prefix.count))
+    }
+}
+
+// MARK: - App scope rule
+
+/// A scope rule: app icon, name, bundle ID, and Allowed/Blocked. Expanding it reveals the editors.
+private struct AppScopeRuleCard: View {
+    @EnvironmentObject private var store: JanusStore
+    var scope: AppScopeRule
+    var isExpanded: Bool
+    var theme: JanusTheme
+    var toggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: toggle) {
+                HStack(spacing: 10) {
+                    AppIcon(bundleIdentifier: scope.bundleIdentifier, fallbackName: displayName, theme: theme)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(displayName)
+                            .font(theme.font(.s, .emphasized))
+                            .lineLimit(1)
+                        Text(scope.bundleIdentifier ?? scope.processNameRegex ?? "Any app")
+                            .font(theme.font(.xs, mono: true))
+                            .foregroundStyle(theme.faint)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 6)
+                    Text(scope.isEnabled ? "Allowed" : "Blocked")
+                        .font(theme.font(.xs, .emphasized))
+                        .foregroundStyle(scope.isEnabled ? theme.ok : theme.bad)
+                        .fixedSize()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isExpanded ? "Hide rule settings" : "Edit rule")
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    scopeField("Bundle identifier", value: scope.bundleIdentifier) { $0.bundleIdentifier = $1 }
+                    scopeField("Process name regex", value: scope.processNameRegex) { $0.processNameRegex = $1 }
+                    scopeField("Window title regex", value: scope.windowTitleRegex) { $0.windowTitleRegex = $1 }
+                    HStack(spacing: 8) {
+                        Text("Allow in matching apps")
+                            .font(theme.font(.xs, .semibold))
+                        Spacer(minLength: 6)
+                        JanusToggle(
+                            isOn: Binding(
+                                get: { scope.isEnabled },
+                                set: { value in store.updateAppScope(scope) { $0.isEnabled = value } }
+                            ),
+                            theme: theme,
+                            size: .small,
+                            accessibilityLabel: "Allow in matching apps"
+                        )
+                        Button(role: .destructive) {
+                            store.deleteAppScope(scope)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(theme.bad)
+                                .frame(width: 28, height: 28)
+                                .background(theme.surface, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Delete app scope")
+                        .accessibilityLabel("Delete app scope")
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .janusSurface(theme.field, cornerRadius: 11, border: theme.line)
+    }
+
+    private var displayName: String {
+        if let bundleIdentifier = scope.bundleIdentifier,
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        }
+        if let process = scope.processNameRegex, !process.isEmpty, process != ".*" {
+            return process
+        }
+        if let bundleIdentifier = scope.bundleIdentifier, let last = bundleIdentifier.split(separator: ".").last {
+            return String(last).capitalized
+        }
+        return "Custom rule"
+    }
+
+    private func scopeField(_ placeholder: String, value: String?, update: @escaping (inout AppScopeRule, String?) -> Void) -> some View {
+        TextField(placeholder, text: Binding(
+            get: { value ?? "" },
+            set: { newValue in
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                store.updateAppScope(scope) { update(&$0, trimmed.isEmpty ? nil : trimmed) }
+            }
+        ))
+        .textFieldStyle(.plain)
+        .font(theme.font(.xs, mono: true))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .janusSurface(theme.surface, cornerRadius: 8, border: theme.line)
+        .accessibilityLabel(placeholder)
+    }
+}
+
+/// A 28pt app icon from the installed app, or a lettered tile when the app isn't installed.
+struct AppIcon: View {
+    var bundleIdentifier: String?
+    var fallbackName: String
+    var theme: JanusTheme
+    var size: CGFloat = 28
+
+    var body: some View {
+        if let bundleIdentifier,
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            Text(String(fallbackName.prefix(1)).uppercased())
+                .font(.system(size: 14, weight: .heavy))
+                .foregroundStyle(theme.onAccent)
+                .frame(width: size, height: size)
+                .background(theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: - Action review
+
+/// Capability review for action snippets: executor, provenance, requested capabilities,
+/// grants, recent runs, and key macro or JavaScript analysis.
+private struct ActionReviewDetails: View {
     @EnvironmentObject private var store: JanusStore
     var snippet: Snippet
     var action: ActionDefinition
@@ -190,136 +574,173 @@ private struct ActionReviewCard: View {
         let summary = ActionExecutionService.reviewSummary(for: snippet, policy: policy)
         let recentLogs = store.recentActionLogs(for: snippet.id)
 
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Label(action.kind.rawValue, systemImage: "bolt.shield")
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                Text(summary.validation.status.rawValue)
-                    .font(.caption.weight(.semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                StatusCapsule(label: action.kind.displayName, color: theme.warn, theme: theme, fillOpacity: 0.16)
+                Spacer(minLength: 6)
+                Text(summary.validation.status.rawValue.capitalized)
+                    .font(theme.font(.xs, .emphasized))
                     .foregroundStyle(statusColor(summary.validation.status))
             }
 
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
-                reviewRow("Timeout", "\(formattedTimeout(action.timeoutSeconds))")
+            VStack(alignment: .leading, spacing: 4) {
+                reviewRow("Timeout", formattedTimeout(action.timeoutSeconds))
                 reviewRow("Executor", executorStatus(for: action.kind))
                 reviewRow("Provenance", provenanceText)
-                reviewRow("Trust", snippet.trust.rawValue)
+                reviewRow("Trust", snippet.trust.badgeLabel)
             }
-            .font(.caption)
 
             if summary.requestedCapabilities.isEmpty {
                 Text("No elevated capabilities requested.")
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
+                    .font(theme.font(.xs))
+                    .foregroundStyle(theme.muted)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 6)], alignment: .leading, spacing: 6) {
+                FlowLayout(spacing: 6, rowSpacing: 6) {
                     ForEach(summary.requestedCapabilities, id: \.self) { capability in
-                        Text(capability.rawValue)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.orange.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.orange)
+                        StatusCapsule(label: capability.rawValue, color: theme.warn, theme: theme, fillOpacity: 0.14)
                     }
                 }
             }
 
             Text(summary.validation.message)
-                .font(.caption)
-                .foregroundStyle(theme.mutedText)
+                .font(theme.font(.xs))
+                .foregroundStyle(theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
 
             if !summary.requestedCapabilities.isEmpty {
-                HStack {
-                    if let grant {
+                if let grant {
+                    HStack(spacing: 8) {
                         Label("Granted \(grant.capabilities.count) capabilities", systemImage: "checkmark.shield")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                        Spacer()
-                        Button(role: .destructive) {
+                            .font(theme.font(.xs, .semibold))
+                            .foregroundStyle(theme.ok)
+                        Spacer(minLength: 6)
+                        Button("Revoke") {
                             store.revokeActionCapabilities(for: snippet.id)
-                        } label: {
-                            Label("Revoke", systemImage: "xmark.shield")
                         }
-                    } else {
-                        Button {
-                            store.grantActionCapabilities(for: snippet)
-                        } label: {
-                            Label(grantButtonTitle(for: summary), systemImage: "checkmark.shield")
-                        }
-                        Spacer()
+                        .buttonStyle(PillButtonStyle(theme: theme, kind: .destructive, textStyle: .xs, weight: .emphasized, horizontalPadding: 12, verticalPadding: 5))
                     }
+                } else {
+                    Button(summary.keyMacroAnalysis?.risk == .reviewRequired ? "Grant Reviewed Macro" : "Grant Capabilities") {
+                        store.grantActionCapabilities(for: snippet)
+                    }
+                    .buttonStyle(PillButtonStyle(theme: theme, kind: .secondary, textStyle: .xs, weight: .emphasized, horizontalPadding: 12, verticalPadding: 6))
                 }
-                .buttonStyle(.bordered)
             }
 
             if summary.validation.status == .succeeded {
                 Text(executionReadinessText(for: action.kind))
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
+                    .font(theme.font(.xs))
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if !recentLogs.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Label("Recent runs", systemImage: "clock.arrow.circlepath")
-                        .font(.caption.weight(.semibold))
+                    SectionLabel(text: "Recent runs", theme: theme)
                     ForEach(recentLogs) { log in
                         HStack(spacing: 6) {
                             Circle()
                                 .fill(statusColor(log.status))
                                 .frame(width: 6, height: 6)
                             Text(log.executedAt, style: .time)
-                                .font(.caption2)
-                                .foregroundStyle(theme.mutedText)
+                                .foregroundStyle(theme.faint)
                             Text(log.status.rawValue)
-                                .font(.caption2.weight(.semibold))
+                                .fontWeight(.semibold)
                             Text(log.message)
-                                .font(.caption2)
+                                .foregroundStyle(theme.muted)
                                 .lineLimit(1)
-                                .foregroundStyle(theme.mutedText)
                         }
+                        .font(theme.font(.xs))
                     }
                 }
             }
 
             if let keyMacro = summary.keyMacroAnalysis {
-                KeyMacroReviewBlock(analysis: keyMacro, theme: theme)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Key Macro")
+                            .font(theme.font(.xs, .emphasized))
+                        Spacer()
+                        Text(keyMacro.risk == .low ? "Low Risk" : "Review")
+                            .font(theme.font(.xs, .emphasized))
+                            .foregroundStyle(keyMacro.risk == .low ? theme.ok : theme.warn)
+                    }
+                    Text(keyMacro.displaySequence.isEmpty ? "No steps" : keyMacro.displaySequence)
+                        .font(theme.font(.xs, mono: true))
+                        .textSelection(.enabled)
+                    ForEach(keyMacro.issues) { issue in
+                        Label(issue.message, systemImage: "exclamationmark.triangle")
+                            .font(theme.font(.xs))
+                            .foregroundStyle(theme.warn)
+                    }
+                }
+                .padding(10)
+                .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
             }
 
             if let javaScript = summary.javaScriptReview {
-                JavaScriptReviewBlock(review: javaScript, theme: theme)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Sandboxed JavaScript")
+                            .font(theme.font(.xs, .emphasized))
+                        Spacer()
+                        Text(javaScript.isAllowed ? "Allowed" : "Denied")
+                            .font(theme.font(.xs, .emphasized))
+                            .foregroundStyle(javaScript.isAllowed ? theme.ok : theme.bad)
+                    }
+                    Text(javaScript.message)
+                        .font(theme.font(.xs))
+                        .foregroundStyle(theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !javaScript.deniedPatterns.isEmpty {
+                        FlowLayout(spacing: 6, rowSpacing: 6) {
+                            ForEach(javaScript.deniedPatterns, id: \.self) { pattern in
+                                StatusCapsule(label: pattern, color: theme.bad, theme: theme, fillOpacity: 0.14)
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+                .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
             }
 
             if summary.isImported {
                 Text("Imported actions stay review-required until explicitly trusted.")
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
+                    .font(theme.font(.xs))
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                SectionLabel(text: "Source", theme: theme)
+                Text(action.source)
+                    .font(theme.font(.xs, mono: true))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
             }
         }
-        .padding(10)
-        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
+    }
+
+    private func reviewRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .foregroundStyle(theme.muted)
+                .frame(width: 78, alignment: .leading)
+            Text(value)
+                .lineLimit(2)
+                .textSelection(.enabled)
         }
+        .font(theme.font(.xs))
     }
 
     private func statusColor(_ status: ActionExecutionStatus) -> Color {
         switch status {
-        case .succeeded:
-            return .green
-        case .denied:
-            return .orange
-        case .failed, .timedOut:
-            return .red
+        case .succeeded: theme.ok
+        case .denied: theme.warn
+        case .failed, .timedOut: theme.bad
         }
-    }
-
-    private func grantButtonTitle(for summary: ActionReviewSummary) -> String {
-        if summary.keyMacroAnalysis?.risk == .reviewRequired {
-            return "Grant Reviewed Macro"
-        }
-        return "Grant Capabilities"
     }
 
     private var provenanceText: String {
@@ -332,15 +753,6 @@ private struct ActionReviewCard: View {
                 return value
             }
             .joined(separator: " - ")
-    }
-
-    private func reviewRow(_ label: String, _ value: String) -> some View {
-        GridRow {
-            Text(label)
-                .foregroundStyle(theme.mutedText)
-            Text(value)
-                .textSelection(.enabled)
-        }
     }
 
     private func executionReadinessText(for kind: ActionKind) -> String {
@@ -356,449 +768,15 @@ private struct ActionReviewCard: View {
 
     private func executorStatus(for kind: ActionKind) -> String {
         switch kind {
-        case .shell:
-            return "Shell enabled"
-        case .script:
-            return "AppleScript enabled"
-        case .javaScript:
-            return "Sandboxed JavaScript enabled"
-        case .keyMacro:
-            return "Key events enabled"
-        case .form, .variable:
-            return "Disabled"
+        case .shell: "Shell enabled"
+        case .script: "AppleScript enabled"
+        case .javaScript: "Sandboxed JavaScript enabled"
+        case .keyMacro: "Key events enabled"
+        case .form, .variable: "Disabled"
         }
     }
 
     private func formattedTimeout(_ timeoutSeconds: TimeInterval) -> String {
-        timeoutSeconds == floor(timeoutSeconds)
-            ? "\(Int(timeoutSeconds))s"
-            : "\(timeoutSeconds)s"
-    }
-}
-
-private struct JavaScriptReviewBlock: View {
-    var review: JavaScriptSandboxReview
-    var theme: JanusTheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label("Sandboxed JavaScript", systemImage: "curlybraces")
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                Text(review.isAllowed ? "Allowed" : "Denied")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(review.isAllowed ? .green : .red)
-            }
-
-            Text(review.message)
-                .font(.caption)
-                .foregroundStyle(theme.mutedText)
-
-            if !review.deniedPatterns.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 6)], alignment: .leading, spacing: 6) {
-                    ForEach(review.deniedPatterns, id: \.self) { pattern in
-                        Text(pattern)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.red.opacity(0.14), in: Capsule())
-                            .foregroundStyle(.red)
-                    }
-                }
-            }
-        }
-        .padding(9)
-        .background(theme.pane, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
-        }
-    }
-}
-
-private struct KeyMacroReviewBlock: View {
-    var analysis: KeyMacroAnalysis
-    var theme: JanusTheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label("Key Macro", systemImage: "keyboard")
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                Text(analysis.risk == .low ? "Low Risk" : "Review")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(analysis.risk == .low ? .green : .orange)
-            }
-
-            Text(analysis.displaySequence.isEmpty ? "No steps" : analysis.displaySequence)
-                .font(.caption.monospaced())
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-
-            ForEach(analysis.issues) { issue in
-                Label(issue.message, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-        }
-        .padding(9)
-        .background(theme.pane, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
-        }
-    }
-}
-
-private struct AppScopeEditorRow: View {
-    @EnvironmentObject private var store: JanusStore
-    var scope: AppScopeRule
-    var theme: JanusTheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(scope.isEnabled ? "Allowed App Rule" : "Blocked App Rule")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.subtleText)
-                Spacer()
-                MiniToggle(isOn: Binding(
-                    get: { scope.isEnabled },
-                    set: { value in
-                        store.updateAppScope(scope) {
-                            $0.isEnabled = value
-                        }
-                    }
-                ), accent: theme.accent)
-                Button(role: .destructive) {
-                    store.deleteAppScope(scope)
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("Delete App Scope")
-            }
-
-            TextField("Bundle identifier", text: Binding(
-                get: { scope.bundleIdentifier ?? "" },
-                set: { value in
-                    store.updateAppScope(scope) {
-                        $0.bundleIdentifier = emptyToNil(value)
-                    }
-                }
-            ))
-            .textFieldStyle(.roundedBorder)
-
-            TextField("Process name regex", text: Binding(
-                get: { scope.processNameRegex ?? "" },
-                set: { value in
-                    store.updateAppScope(scope) {
-                        $0.processNameRegex = emptyToNil(value)
-                    }
-                }
-            ))
-            .textFieldStyle(.roundedBorder)
-
-            TextField("Window title regex", text: Binding(
-                get: { scope.windowTitleRegex ?? "" },
-                set: { value in
-                    store.updateAppScope(scope) {
-                        $0.windowTitleRegex = emptyToNil(value)
-                    }
-                }
-            ))
-            .textFieldStyle(.roundedBorder)
-        }
-        .padding(10)
-        .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(theme.border, lineWidth: 1)
-        }
-    }
-
-    private func emptyToNil(_ value: String) -> String? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-}
-
-private struct InspectorSection<Content: View>: View {
-    var title: String
-    var theme: JanusTheme
-    @ViewBuilder var content: Content
-
-    init(_ title: String, theme: JanusTheme, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.theme = theme
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.callout.weight(.semibold))
-            VStack(alignment: .leading, spacing: 10) {
-                content
-            }
-            .font(.callout)
-            Rectangle().fill(theme.border).frame(height: 1).padding(.top, 12)
-        }
-    }
-}
-
-private struct TagToggleRow: View {
-    @EnvironmentObject private var store: JanusStore
-    var tag: SnippetTag
-    var snippet: Snippet
-    var theme: JanusTheme
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(Color(hex: tag.colorHex))
-                .frame(width: 9, height: 9)
-            Text(tag.name)
-                .font(.callout)
-            Spacer()
-            MiniToggle(isOn: Binding(
-                get: { snippet.tagIDs.contains(tag.id) },
-                set: { isOn in
-                    store.updateSelectedSnippet { editable in
-                        if isOn {
-                            if !editable.tagIDs.contains(tag.id) {
-                                editable.tagIDs.append(tag.id)
-                            }
-                        } else {
-                            editable.tagIDs.removeAll { $0 == tag.id }
-                        }
-                    }
-                }
-            ), accent: theme.accent)
-        }
-    }
-}
-
-private struct TrustInfoRow: View {
-    var label: String
-    var value: String
-    var theme: JanusTheme
-
-    var body: some View {
-        HStack {
-            Text(label)
-                .foregroundStyle(theme.mutedText)
-            Spacer()
-            Text(value)
-        }
-    }
-}
-
-private struct TrustPill: View {
-    var trust: TrustState
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(label)
-        }
-        .font(.caption.weight(.semibold))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.2), in: Capsule())
-        .foregroundStyle(color)
-    }
-
-    private var label: String {
-        switch trust {
-        case .trusted:
-            return "trusted"
-        case .untrusted:
-            return "blocked"
-        case .packageReviewRequired:
-            return "review"
-        case .disabled:
-            return "off"
-        }
-    }
-
-    private var color: Color {
-        switch trust {
-        case .trusted:
-            return .green
-        case .untrusted:
-            return .red
-        case .packageReviewRequired:
-            return .orange
-        case .disabled:
-            return .secondary
-        }
-    }
-}
-
-private struct TriggerEditorRow: View {
-    @EnvironmentObject private var store: JanusStore
-    var snippet: Snippet
-    var trigger: SnippetTrigger
-    var theme: JanusTheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("TRIGGER TYPE")
-                    .font(.caption.weight(.semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(theme.subtleText)
-
-                Picker("Trigger Type", selection: Binding(
-                    get: { trigger.kind },
-                    set: { value in
-                        store.updateTrigger(trigger.id) {
-                            $0.kind = value
-                            $0.usesDefaultPrefix = value == .prefix
-                        }
-                    }
-                )) {
-                    Text("Prefix").tag(TriggerKind.prefix)
-                    Text("Exact").tag(TriggerKind.exact)
-                    Text("Regex").tag(TriggerKind.regex)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .tint(theme.accent)
-
-                Text(triggerHelp)
-                    .font(.caption)
-                    .foregroundStyle(theme.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 10) {
-                Text("Shortcut")
-                    .font(.callout.weight(.medium))
-
-                Spacer()
-
-                TextField("Shortcut", text: Binding(
-                    get: { trigger.value },
-                    set: { value in
-                        store.updateTrigger(trigger.id) {
-                            $0.value = normalizedShortcut(value)
-                        }
-                    }
-                ))
-                .textFieldStyle(.plain)
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 10)
-                .frame(width: 124, height: 30)
-                .background(theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(theme.border, lineWidth: 1)
-                }
-
-                Button(role: .destructive) {
-                    store.deleteTrigger(trigger.id)
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("Delete Trigger")
-            }
-
-            if trigger.kind == .prefix {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Use default prefix (\(store.library.manifest.settings.defaultPrefix))")
-                            .font(.caption.weight(.medium))
-                        Text("Typed shortcut: \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: store.library.manifest.settings.defaultPrefix))")
-                            .font(.caption)
-                            .foregroundStyle(theme.subtleText)
-                    }
-
-                    Spacer()
-
-                    MiniToggle(isOn: Binding(
-                        get: { trigger.usesDefaultPrefix },
-                        set: { value in store.updateTrigger(trigger.id) { $0.usesDefaultPrefix = value } }
-                    ), accent: theme.accent)
-                }
-            } else {
-                Text("Typed shortcut: \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: store.library.manifest.settings.defaultPrefix))")
-                    .font(.caption)
-                    .foregroundStyle(theme.subtleText)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private var triggerHelp: String {
-        switch trigger.kind {
-        case .prefix:
-            "Prefix combines the default prefix with this shortcut. Example: ':' + 'gm' becomes ':gm'."
-        case .exact:
-            "Exact matches the text exactly as typed, without adding the default prefix."
-        case .regex:
-            "Regex matches a pattern. Use this for advanced dynamic shortcuts."
-        }
-    }
-
-    private func normalizedShortcut(_ value: String) -> String {
-        guard trigger.kind == .prefix, trigger.usesDefaultPrefix else {
-            return value
-        }
-
-        let prefix = store.library.manifest.settings.defaultPrefix
-        if value.hasPrefix(prefix) {
-            return String(value.dropFirst(prefix.count))
-        }
-
-        return value
-    }
-}
-
-private struct MiniToggle: View {
-    @Binding var isOn: Bool
-    var accent: Color
-
-    var body: some View {
-        Button {
-            isOn.toggle()
-        } label: {
-            ZStack(alignment: isOn ? .trailing : .leading) {
-                Capsule()
-                    .fill(isOn ? accent : Color.secondary.opacity(0.28))
-                    .frame(width: 34, height: 18)
-
-                Circle()
-                    .fill(.white)
-                    .frame(width: 14, height: 14)
-                    .shadow(color: .black.opacity(0.18), radius: 1, x: 0, y: 1)
-                    .padding(.horizontal, 2)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isOn ? "On" : "Off")
-        .accessibilityValue(isOn ? "On" : "Off")
-    }
-}
-
-private struct InspectorButtonStyle: ButtonStyle {
-    var theme: JanusTheme
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .padding(.vertical, 8)
-            .padding(.horizontal, 10)
-            .background(configuration.isPressed ? theme.selected : theme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(theme.border, lineWidth: 1)
-            }
+        timeoutSeconds == floor(timeoutSeconds) ? "\(Int(timeoutSeconds))s" : "\(timeoutSeconds)s"
     }
 }
