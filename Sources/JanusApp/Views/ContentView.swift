@@ -48,6 +48,8 @@ struct ContentView: View {
     @SceneStorage("janus27.sidebarOverride") private var sidebarOverrideRaw = PaneOverride.auto.rawValue
     @SceneStorage("janus27.inspectorOverride") private var inspectorOverrideRaw = PaneOverride.auto.rawValue
     @State private var isTextSizeOpen = false
+    /// Pane and view choices from before the tour, which shows panes as it goes and puts them back after.
+    @State private var layoutBeforeTour: LayoutChoices?
     @ObservedObject private var importRouter = ImportSheetRouter.shared
 
     var body: some View {
@@ -161,7 +163,20 @@ struct ContentView: View {
         }
         .onAppear {
             store.startExpansionMonitoring()
+            if onboarding.isActive {
+                layoutBeforeTour = currentLayoutChoices
+            }
             prepareOnboardingTarget()
+        }
+        .onChange(of: onboarding.isActive) { _, isActive in
+            if isActive {
+                layoutBeforeTour = currentLayoutChoices
+            } else if let choices = layoutBeforeTour {
+                sidebarOverrideRaw = choices.sidebarOverride
+                inspectorOverrideRaw = choices.inspectorOverride
+                viewModeRaw = choices.viewMode
+                layoutBeforeTour = nil
+            }
         }
         .onChange(of: onboarding.currentStepID) { _, _ in
             prepareOnboardingTarget()
@@ -222,6 +237,16 @@ struct ContentView: View {
 
     private var viewMode: SnippetViewMode {
         SnippetViewMode(rawValue: viewModeRaw) ?? .list
+    }
+
+    private struct LayoutChoices {
+        var sidebarOverride: String
+        var inspectorOverride: String
+        var viewMode: String
+    }
+
+    private var currentLayoutChoices: LayoutChoices {
+        LayoutChoices(sidebarOverride: sidebarOverrideRaw, inspectorOverride: inspectorOverrideRaw, viewMode: viewModeRaw)
     }
 
     private var viewModeBinding: Binding<SnippetViewMode> {
