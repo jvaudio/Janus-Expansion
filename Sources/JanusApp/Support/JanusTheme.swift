@@ -308,6 +308,38 @@ enum JanusFonts {
         Font(nsFont(size: size, weight: weight, mono: mono))
     }
 
+    /// Chrome's `line-height: normal`: the font's ascent and descent, each rounded to a whole point.
+    static func normalLineHeight(size: CGFloat, weight: JanusWeight, mono: Bool) -> CGFloat {
+        if mono {
+            // The prototype asks for SF Mono, which browsers only find when it is installed, so the
+            // reference renders fall back to Menlo. Monospaced lines follow Menlo's metrics
+            // (ascender 1901, descender 483 of 2048 units) to keep the same heights.
+            return (size * 1_901 / 2_048).rounded() + (size * 483 / 2_048).rounded()
+        }
+        let font = nsFont(size: size, weight: weight, mono: false)
+        return font.ascender.rounded() + (-font.descender).rounded() + font.leading.rounded()
+    }
+
+    /// Chrome's line box for a line that falls back to Apple Color Emoji: the larger rounded
+    /// ascent and descent of the two fonts. `textOffset` is how far the text's own line sits below
+    /// the top of that box, because both fonts share one baseline.
+    static func emojiLine(size: CGFloat) -> (height: CGFloat, textOffset: CGFloat) {
+        let text = nsFont(size: size, weight: .regular, mono: false)
+        guard let emoji = NSFont(name: "AppleColorEmoji", size: size) else {
+            return (normalLineHeight(size: size, weight: .regular, mono: false), 0)
+        }
+        let textAscent = text.ascender.rounded()
+        let ascent = max(textAscent, emoji.ascender.rounded())
+        let descent = max((-text.descender).rounded(), (-emoji.descender).rounded())
+        return (ascent + descent, ascent - textAscent)
+    }
+
+    /// Tracking that sets SF Mono's glyphs at Menlo's pitch (1233 instead of 1266 of 2048 units
+    /// per character), so monospaced text is as wide as in the reference renders.
+    static func monoTracking(size: CGFloat) -> CGFloat {
+        size * (1_233 - 1_266) / 2_048
+    }
+
     static func nsFont(size: CGFloat, weight: JanusWeight, mono: Bool) -> NSFont {
         let key = FontCache.Key(size: size, weight: weight, mono: mono)
         if let cached = cache.font(for: key) {
@@ -354,6 +386,40 @@ extension Color {
     }
 }
 
+/// A font with an exact line height, laid out the way CSS does: each line box is `lineHeight`
+/// tall, with the extra space split evenly above and below the font's normal line.
+private struct JanusLineHeightModifier: ViewModifier {
+    var font: Font
+    var normalLineHeight: CGFloat
+    var lineHeight: CGFloat
+    var tracking: CGFloat
+
+    func body(content: Content) -> some View {
+        let halfLeading = (lineHeight - normalLineHeight) / 2
+        if #available(macOS 26.0, *) {
+            // An exact line height keeps the baseline at the top of the line box, so the
+            // half-leading moves the glyphs down to where CSS draws them.
+            tracked(content.font(font))
+                .lineHeight(.exact(points: lineHeight))
+                .offset(y: halfLeading)
+        } else {
+            tracked(content.font(font))
+                .lineSpacing(max(0, lineHeight - normalLineHeight))
+                .padding(.vertical, max(0, halfLeading))
+        }
+    }
+
+    /// Only monospaced text is tracked, so letter-spacing applied around sans text still wins.
+    @ViewBuilder
+    private func tracked<V: View>(_ view: V) -> some View {
+        if tracking != 0 {
+            view.tracking(tracking)
+        } else {
+            view
+        }
+    }
+}
+
 /// The design's standard easing, `cubic-bezier(.2, .8, .25, 1)`.
 extension Animation {
     static func janus(_ duration: Double) -> Animation {
@@ -367,10 +433,46 @@ extension View {
         tracking(em * size)
     }
 
+    /// A design font with the prototype's line height. By default that is Chrome's
+    /// `line-height: normal` (the font's ascent and descent, each rounded); SwiftUI's own
+    /// line height differs by up to a point at some sizes, which adds up down a long form.
+    /// Pass `lineHeight` for CSS multiples such as 1.5. Monospaced text also takes the
+    /// reference pitch unless `designPitch` is false. Text fields ignore line height and
+    /// tracking, so this is for `Text`.
+    func janusFont(
+        _ theme: JanusTheme,
+        _ style: JanusTextStyle,
+        _ weight: JanusWeight = .regular,
+        mono: Bool = false,
+        lineHeight multiple: CGFloat? = nil,
+        designPitch: Bool = true
+    ) -> some View {
+        janusFont(size: theme.size(style), weight, mono: mono, lineHeight: multiple, designPitch: designPitch)
+    }
+
+    /// `janusFont` at an explicit point size.
+    func janusFont(
+        size: CGFloat,
+        _ weight: JanusWeight = .regular,
+        mono: Bool = false,
+        lineHeight multiple: CGFloat? = nil,
+        designPitch: Bool = true
+    ) -> some View {
+        let normal = JanusFonts.normalLineHeight(size: size, weight: weight, mono: mono)
+        return modifier(JanusLineHeightModifier(
+            font: JanusFonts.font(size: size, weight: weight, mono: mono),
+            normalLineHeight: normal,
+            // Chrome lays out in 1/64-point units, so a line height like 1.45 × 15.525 is 22.5.
+            lineHeight: multiple.map { ($0 * size * 64).rounded(.down) / 64 } ?? normal,
+            tracking: mono && designPitch ? JanusFonts.monoTracking(size: size) : 0
+        ))
+    }
+
     /// CSS line-height as a multiple of the font size. SF's natural line height is ~1.2em.
     func janusLineHeight(_ multiple: CGFloat, size: CGFloat) -> some View {
         lineSpacing(max(0, (multiple - 1.2) * size))
     }
+
 }
 
 extension AppearanceMode {

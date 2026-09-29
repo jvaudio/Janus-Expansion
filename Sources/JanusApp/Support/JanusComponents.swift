@@ -139,7 +139,7 @@ struct Keycap: View {
     var body: some View {
         // CSS borders sit outside the padding, so the 1pt keyBorder is added to each inset.
         Text(verbatim: text.isEmpty ? " " : text)
-            .font(theme.font(size.textStyle, weight, mono: true))
+            .janusFont(theme, size.textStyle, weight, mono: true)
             .foregroundStyle(theme.text)
             .lineLimit(1)
             .fixedSize()
@@ -209,7 +209,7 @@ struct CapsuleSegmented<Value: Hashable>: View {
                         }
                         Text(option.label)
                     }
-                    .font(theme.font(.s, .semibold))
+                    .janusFont(theme, .s, .semibold)
                     .foregroundStyle(isOn ? theme.text : theme.muted)
                     .lineLimit(1)
                     .fixedSize()
@@ -363,7 +363,7 @@ private struct PillButtonBody: View {
         // CSS borders sit outside the padding; compensate for the inset stroke.
         let borderInset: CGFloat = kind.hasBorder ? 1 : 0
         configuration.label
-            .font(theme.font(textStyle, weight))
+            .janusFont(theme, textStyle, weight)
             .lineLimit(1)
             .fixedSize(horizontal: !fillsWidth, vertical: false)
             .foregroundStyle(foreground)
@@ -528,7 +528,7 @@ struct StatusCapsule: View {
 
     var body: some View {
         Text(label)
-            .font(theme.font(textStyle, weight))
+            .janusFont(theme, textStyle, weight)
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()
@@ -546,7 +546,7 @@ struct SectionLabel: View {
 
     var body: some View {
         Text(text)
-            .font(theme.font(.xs, weight))
+            .janusFont(theme, .xs, weight)
             .janusTracking(0.04, size: theme.size(.xs))
             .foregroundStyle(theme.faint)
             .lineLimit(1)
@@ -599,7 +599,7 @@ struct InsetGroup<Trailing: View, Content: View>: View {
             if let title {
                 HStack(spacing: 8) {
                     Text(title)
-                        .font(theme.font(.m, .bold))
+                        .janusFont(theme, .m, .bold)
                         .foregroundStyle(theme.text)
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -678,7 +678,7 @@ struct GroupHeading: View {
 
     var body: some View {
         Text(text)
-            .font(theme.font(.s, .emphasized))
+            .janusFont(theme, .s, .emphasized)
             .foregroundStyle(theme.muted)
             .padding(.horizontal, 6)
             .padding(.bottom, 8)
