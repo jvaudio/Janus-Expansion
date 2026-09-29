@@ -39,6 +39,35 @@ struct SnippetSuggestionTests {
         #expect(suggestions.contains { $0.kind == .similarSnippet && $0.relatedSnippetIDs.count == 2 })
     }
 
+    @Test("exact duplicates replace redundant conflict and similar suggestions")
+    func exactDuplicatesSuppressRedundantCards() {
+        let first = Snippet(
+            title: "Greeting",
+            triggers: [SnippetTrigger(kind: .prefix, value: "gm", usesDefaultPrefix: true)],
+            markdown: "Good morning"
+        )
+        var second = first
+        second.id = UUID()
+        second.triggers[0].id = UUID()
+        let suggestions = SnippetSuggestionService.suggestions(for: JanusLibrary(snippets: [first, second]))
+
+        #expect(suggestions.filter { $0.kind == .exactDuplicate }.count == 1)
+        #expect(!suggestions.contains { $0.kind == .conflictWarning })
+        #expect(!suggestions.contains { $0.kind == .similarSnippet })
+    }
+
+    @Test("untitled local text snippets receive a missing metadata suggestion")
+    func suggestsMissingMetadata() {
+        let untitled = Snippet(
+            title: "   ",
+            triggers: [],
+            markdown: "Thanks for following up."
+        )
+        let suggestions = SnippetSuggestionService.suggestions(for: JanusLibrary(snippets: [untitled]))
+
+        #expect(suggestions.contains { $0.kind == .missingMetadata && $0.snippetID == untitled.id })
+    }
+
     @Test("suggests cleanup from local metrics and health")
     func suggestsCleanup() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
