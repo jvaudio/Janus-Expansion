@@ -40,6 +40,7 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
     private var onboarding: OnboardingCoordinator?
     private var updater: JanusUpdateController
     private var scaleObserver: AnyCancellable?
+    private var appearanceObserver: AnyCancellable?
 
     init(store: JanusStore, onboarding: OnboardingCoordinator?, updater: JanusUpdateController) {
         self.store = store
@@ -76,6 +77,25 @@ private final class SettingsWindowController: NSWindowController, NSWindowDelega
                     self?.resize(toScale: scale)
                 }
             }
+
+        // Set the window's appearance directly: SwiftUI's preferredColorScheme(nil) doesn't
+        // return a hosted window to the system appearance once it has forced light or dark.
+        appearanceObserver = store.$library
+            .map(\.manifest.settings.appearanceMode)
+            .removeDuplicates()
+            .sink { [weak window] mode in
+                MainActor.assumeIsolated {
+                    window?.appearance = Self.appearance(for: mode)
+                }
+            }
+    }
+
+    private static func appearance(for mode: AppearanceMode) -> NSAppearance? {
+        switch mode {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
     }
 
     @available(*, unavailable)
@@ -176,7 +196,6 @@ private struct SettingsWindowRoot: View {
         .environmentObject(store)
         .environmentObject(updater)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
         .font(theme.font(.m))
         .controlSize(theme.controlSize)
     }
