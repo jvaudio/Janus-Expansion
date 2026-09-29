@@ -120,12 +120,21 @@ public enum SnippetSuggestionService {
     }
 
     private static func triggerSuggestions(for library: JanusLibrary) -> [SnippetSuggestion] {
-        library.snippets.compactMap { snippet in
+        let occupiedTriggers = Set(library.snippets.flatMap { snippet in
+            snippet.triggers.map {
+                CompiledSnippetMatcher.effectiveTrigger(
+                    $0,
+                    defaultPrefix: library.manifest.settings.defaultPrefix
+                )
+            }
+        })
+        return library.snippets.compactMap { snippet in
             let existingTriggers = snippet.triggers.map {
                 CompiledSnippetMatcher.effectiveTrigger($0, defaultPrefix: library.manifest.settings.defaultPrefix)
             }
             guard let proposed = suggestedTrigger(from: snippet.title, defaultPrefix: library.manifest.settings.defaultPrefix),
-                  !existingTriggers.contains(proposed)
+                  !existingTriggers.contains(proposed),
+                  !occupiedTriggers.contains(proposed)
             else {
                 return nil
             }

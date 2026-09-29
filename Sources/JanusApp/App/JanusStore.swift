@@ -3,6 +3,12 @@ import Foundation
 import JanusCore
 import UniformTypeIdentifiers
 
+struct HealthAIResolutionAvailability {
+    var isEligible: Bool
+    var isEnabled: Bool
+    var message: String
+}
+
 @MainActor
 final class JanusStore: ObservableObject {
     @Published var library: JanusLibrary {
@@ -63,6 +69,10 @@ final class JanusStore: ObservableObject {
     @Published var aiDraftStatus = "AI assistance is off"
     @Published private(set) var isCreatingAIDraft = false
     @Published var aiDraftSourceSnippetID: UUID?
+    @Published private(set) var healthAIResolvingSuggestionID: String?
+    @Published private(set) var healthAIRequest: AIHealthResolutionRequest?
+    @Published private(set) var healthAIProposal: AIHealthResolutionProposal?
+    @Published private(set) var healthAIStatusBySuggestionID: [String: String] = [:]
     @Published var assetStatus = ""
 
     let expansionService = ExpansionService()
@@ -73,6 +83,7 @@ final class JanusStore: ObservableObject {
     private var isRecordingUsageMetric = false
     private var syncStatusPollingTask: Task<Void, Never>?
     private var aiDraftTask: Task<Void, Never>?
+    private var healthAIResolutionTask: Task<Void, Never>?
     private var pendingUpdatePackageID: UUID?
     private var selectionTransformFocusedApplication: FocusedApplication?
     private var selectionAnchorSnippetID: UUID?
@@ -108,6 +119,7 @@ final class JanusStore: ObservableObject {
     deinit {
         syncStatusPollingTask?.cancel()
         aiDraftTask?.cancel()
+        healthAIResolutionTask?.cancel()
     }
 
     func startExpansionMonitoring() {
@@ -1468,6 +1480,129 @@ final class JanusStore: ObservableObject {
         SnippetSuggestionResolutionService.plan(for: suggestion, in: library)
     }
 
+    func aiHealthResolutionAvailability(
+        for suggestion: SnippetSuggestion
+    ) -> HealthAIResolutionAvailability {
+        guard AIHealthResolutionService.request(for: suggestion, in: library) != nil else {
+            return HealthAIResolutionAvailability(isEligible: false, isEnabled: false, message: "")
+        }
+
+        let settings = library.manifest.settings.aiAssistance
+        let modelAvailability = AppleFoundationModelHealthResolutionService.availability()
+        switch AIHealthResolutionService.configurationState(
+            settings: settings,
+            isSystemModelAvailable: modelAvailability.isAvailable
+        ) {
+        case .disabled:
+            return HealthAIResolutionAvailability(
+                isEligible: true,
+                isEnabled: false,
+                message: "Turn on AI-assisted drafting in Settings to use Resolve with AI."
+            )
+        case .appleIntelligenceRequired:
+            return HealthAIResolutionAvailability(
+                isEligible: true,
+                isEnabled: false,
+                message: "Select Apple Intelligence in AI Settings to use Resolve with AI."
+            )
+        case .incomplete:
+            return HealthAIResolutionAvailability(
+                isEligible: true,
+                isEnabled: false,
+                message: "Finish Apple Intelligence setup in AI Settings."
+            )
+        case .modelUnavailable:
+            return HealthAIResolutionAvailability(
+                isEligible: true,
+                isEnabled: false,
+                message: modelAvailability.message
+            )
+        case .ready:
+            return HealthAIResolutionAvailability(
+                isEligible: true,
+                isEnabled: true,
+                message: modelAvailability.message
+            )
+        }
+    }
+
+    func generateAIHealthResolution(for suggestion: SnippetSuggestion) {
+        guard healthAIResolutionTask == nil,
+              let request = AIHealthResolutionService.request(for: suggestion, in: library)
+        else {
+            return
+        }
+        let availability = aiHealthResolutionAvailability(for: suggestion)
+        guard availability.isEnabled else {
+            healthAIStatusBySuggestionID[suggestion.id] = availability.message
+            return
+        }
+
+        healthAIRequest = nil
+        healthAIProposal = nil
+        healthAIStatusBySuggestionID[suggestion.id] = nil
+        healthAIResolvingSuggestionID = suggestion.id
+        healthAIResolutionTask = Task { [weak self, request] in
+            let result = await AppleFoundationModelHealthResolutionService.generate(request: request)
+            guard let self, !Task.isCancelled else { return }
+            self.healthAIResolutionTask = nil
+            self.healthAIResolvingSuggestionID = nil
+
+            switch result {
+            case let .ready(proposal):
+                do {
+                    _ = try AIHealthResolutionService.validate(proposal, for: request, in: self.library)
+                    self.healthAIRequest = request
+                    self.healthAIProposal = proposal
+                } catch {
+                    self.healthAIStatusBySuggestionID[suggestion.id] = self.healthAIValidationMessage(for: error)
+                }
+            case let .blocked(message):
+                self.healthAIStatusBySuggestionID[suggestion.id] = message
+            }
+        }
+    }
+
+    func cancelAIHealthResolution() {
+        healthAIResolutionTask?.cancel()
+        healthAIResolutionTask = nil
+        healthAIResolvingSuggestionID = nil
+        healthAIRequest = nil
+        healthAIProposal = nil
+    }
+
+    func cancelAIHealthProposal(for suggestionID: String) {
+        if healthAIResolvingSuggestionID == suggestionID {
+            cancelAIHealthResolution()
+        } else if healthAIProposal?.suggestionID == suggestionID {
+            healthAIRequest = nil
+            healthAIProposal = nil
+        }
+        healthAIStatusBySuggestionID[suggestionID] = nil
+    }
+
+    func applyAIHealthProposal(for suggestionID: String) {
+        guard let request = healthAIRequest,
+              let proposal = healthAIProposal,
+              request.suggestionID == suggestionID,
+              proposal.suggestionID == suggestionID
+        else {
+            return
+        }
+
+        do {
+            _ = try AIHealthResolutionService.apply(proposal, for: request, to: &library)
+            healthAIRequest = nil
+            healthAIProposal = nil
+            healthAIStatusBySuggestionID[suggestionID] = nil
+            expansionService.reconfigure()
+        } catch {
+            healthAIRequest = nil
+            healthAIProposal = nil
+            healthAIStatusBySuggestionID[suggestionID] = healthAIValidationMessage(for: error)
+        }
+    }
+
     @discardableResult
     func applySuggestionResolution(
         _ plan: SnippetSuggestionResolutionPlan
@@ -1489,6 +1624,18 @@ final class JanusStore: ObservableObject {
             selectedTagID = nil
             selectedPackageID = nil
             isLibraryHealthPresented = false
+        }
+    }
+
+    private func healthAIValidationMessage(for error: Error) -> String {
+        guard let validationError = error as? AIHealthResolutionValidationError else {
+            return "Janus could not validate this AI proposal. Nothing was changed."
+        }
+        switch validationError {
+        case .staleLibrary:
+            return "The affected snippets changed while the proposal was being prepared. Generate a new proposal."
+        case .unknownSnippetID, .incompleteProposal, .invalidTitle, .invalidTrigger, .triggerCollision, .protectedSnippet:
+            return "Apple Intelligence returned a proposal that did not pass Janus safety checks. Nothing was changed."
         }
     }
 
