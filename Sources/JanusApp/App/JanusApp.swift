@@ -125,58 +125,11 @@ struct JanusApp: App {
         }
 
         MenuBarExtra("Janus", systemImage: store.library.manifest.settings.expansionEnabled ? "text.cursor" : "pause.circle") {
-            Button("Open Janus") {
-                NSApp.activate(ignoringOtherApps: true)
-            }
-
-            Button("Settings...") {
-                SettingsOpener.open(store: store, updater: updater)
-            }
-
-            Button("Quick Insert") {
-                store.showQuickInsert()
-                NSApp.activate(ignoringOtherApps: true)
-            }
-
-            Button("Transform Selection") {
-                store.showSelectionTransform()
-                NSApp.activate(ignoringOtherApps: true)
-            }
-
-            Button("AI Drafting") {
-                store.showAIDrafting()
-                NSApp.activate(ignoringOtherApps: true)
-            }
-
-            Button("Rewrite Selection with AI") {
-                store.showAIDraftingFromSelection(kind: .rewriteSelection)
-                NSApp.activate(ignoringOtherApps: true)
-            }
-
-            Button("Summarize Selection with AI") {
-                store.showAIDraftingFromSelection(kind: .summarizeSelection)
-                NSApp.activate(ignoringOtherApps: true)
-            }
-
-            Divider()
-
-            Button(store.library.manifest.settings.expansionEnabled ? "Pause Expansion" : "Resume Expansion") {
-                store.toggleExpansion()
-            }
-
-            Button("Sync Now") {
-                store.startGitHubSync()
-            }
-
-            Divider()
-
-            ForEach(store.recentSnippets.prefix(5)) { snippet in
-                Button(snippet.title) {
-                    store.selectedSnippetID = snippet.id
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            }
+            MenuBarExtraView()
+                .environmentObject(store)
+                .environmentObject(updater)
         }
+        .menuBarExtraStyle(.window)
     }
 }
 

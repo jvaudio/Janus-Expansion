@@ -85,9 +85,7 @@ private struct SettingsWindowRoot: View {
                     .environmentObject(store)
                     .environmentObject(onboarding)
                     .environmentObject(updater)
-                    .onboardingTourOverlay(theme: theme, allowedTargets: [.settings]) {
-                        SettingsOpener.open(store: store, onboarding: onboarding, updater: updater)
-                    }
+                    .onboardingTourOverlay(theme: theme, allowedTargets: [.settings])
             } else {
                 SettingsView()
                     .environmentObject(store)

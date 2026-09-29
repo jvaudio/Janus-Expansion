@@ -176,9 +176,7 @@ struct ContentView: View {
             // Keep keystrokes from reaching the editor behind the sheet.
             NSApp.keyWindow?.makeFirstResponder(nil)
         }
-        .onboardingTourOverlay(theme: theme, allowedTargets: OnboardingTarget.mainWindowTourTargets) {
-            prepareOnboardingTarget(force: true)
-        }
+        .onboardingTourOverlay(theme: theme, allowedTargets: OnboardingTarget.mainWindowTourTargets)
     }
 
     /// One in-window sheet at a time; the fill-in form takes priority because an expansion is waiting on it.
