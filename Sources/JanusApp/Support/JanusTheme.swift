@@ -158,13 +158,20 @@ struct JanusTheme {
     /// Markdown preview headings: H1 is `xxl` 700, H2 is `xl` 650, deeper levels step down.
     func editorPreviewHeadingNSFont(level: Int) -> NSFont {
         let ratio = editorPreviewBodySize / size(.l)
-        let (base, weight): (CGFloat, NSFont.Weight) = switch level {
+        let (base, weight): (CGFloat, JanusWeight) = switch level {
         case 1: (size(.xxl), .bold)
-        case 2: (size(.xl), JanusWeight.emphasized.nsWeight)
+        case 2: (size(.xl), .emphasized)
         case 3: (size(.l) * 1.1, .semibold)
         default: (size(.l), .semibold)
         }
-        return nsFont(family: resolvedPreviewFontFamily, size: base * ratio, weight: weight)
+        switch resolvedPreviewFontFamily {
+        case .automatic, .system:
+            return JanusFonts.nsFont(size: base * ratio, weight: weight, mono: false)
+        case .monospaced:
+            return JanusFonts.nsFont(size: base * ratio, weight: weight, mono: true)
+        case .serif, .rounded:
+            return nsFont(family: resolvedPreviewFontFamily, size: base * ratio, weight: weight.nsWeight)
+        }
     }
 
     func editorPreviewItalicNSFont(size: CGFloat) -> NSFont {
@@ -256,8 +263,8 @@ enum JanusTextStyle: CGFloat {
     case hero = 34
 }
 
-/// CSS-style font weights used by the design, including the in-between 650.
-enum JanusWeight {
+/// CSS font weights used by the design, including the in-between 650.
+enum JanusWeight: Hashable {
     case regular
     case medium
     case semibold
@@ -266,27 +273,78 @@ enum JanusWeight {
     case bold
     case heavy
 
+    /// The CSS weight, applied directly to SF's variable `wght` axis.
+    var cssValue: Double {
+        switch self {
+        case .regular: 400
+        case .medium: 500
+        case .semibold: 600
+        case .emphasized: 650
+        case .bold: 700
+        case .heavy: 800
+        }
+    }
+
+    /// Nearest named weight, for APIs without variable-axis support.
     var nsWeight: NSFont.Weight {
         switch self {
         case .regular: .regular
         case .medium: .medium
         case .semibold: .semibold
-        case .emphasized: NSFont.Weight(rawValue: 0.35)
+        case .emphasized: .semibold
         case .bold: .bold
         case .heavy: .heavy
         }
     }
 }
 
+/// System fonts at exact CSS weights. `NSFont.systemFont(ofSize:weight:)` snaps to named
+/// instances (650 becomes Bold), so weights go through SF's variable `wght` axis instead.
 enum JanusFonts {
+    private static let weightAxis = NSNumber(value: 0x7767_6874) // 'wght'
+    private static let cache = FontCache()
+
     static func font(size: CGFloat, weight: JanusWeight, mono: Bool) -> Font {
         Font(nsFont(size: size, weight: weight, mono: mono))
     }
 
     static func nsFont(size: CGFloat, weight: JanusWeight, mono: Bool) -> NSFont {
-        mono
-            ? .monospacedSystemFont(ofSize: size, weight: weight.nsWeight)
-            : .systemFont(ofSize: size, weight: weight.nsWeight)
+        let key = FontCache.Key(size: size, weight: weight, mono: mono)
+        if let cached = cache.font(for: key) {
+            return cached
+        }
+
+        let base: NSFont = mono
+            ? .monospacedSystemFont(ofSize: size, weight: .regular)
+            : .systemFont(ofSize: size, weight: .regular)
+        let descriptor = base.fontDescriptor.addingAttributes([.variation: [weightAxis: weight.cssValue]])
+        let font = NSFont(descriptor: descriptor, size: size)
+            ?? (mono ? .monospacedSystemFont(ofSize: size, weight: weight.nsWeight) : .systemFont(ofSize: size, weight: weight.nsWeight))
+        cache.store(font, for: key)
+        return font
+    }
+}
+
+private final class FontCache: @unchecked Sendable {
+    struct Key: Hashable {
+        var size: CGFloat
+        var weight: JanusWeight
+        var mono: Bool
+    }
+
+    private let lock = NSLock()
+    private var fonts: [Key: NSFont] = [:]
+
+    func font(for key: Key) -> NSFont? {
+        lock.lock()
+        defer { lock.unlock() }
+        return fonts[key]
+    }
+
+    func store(_ font: NSFont, for key: Key) {
+        lock.lock()
+        defer { lock.unlock() }
+        fonts[key] = font
     }
 }
 
