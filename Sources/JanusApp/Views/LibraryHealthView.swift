@@ -7,6 +7,8 @@ struct LibraryHealthView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var tab: HealthTab = .issues
     @State private var reviewNoteDrafts: [UUID: String] = [:]
+    @State private var pendingResolutionPlan: SnippetSuggestionResolutionPlan?
+    @State private var resolutionErrors: [String: String] = [:]
     @State private var entranceStamp = Date()
 
     var body: some View {
@@ -162,22 +164,33 @@ struct LibraryHealthView: View {
             EmptyHealthCard(text: "No suggestions right now. Janus suggests trigger names, conflict reviews, and cleanup here.", theme: theme)
         } else {
             ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                let resolutionPlan = store.resolutionPlan(for: suggestion)
                 HealthCard(
                     label: suggestion.title,
-                    color: suggestion.kind == .suggestedTrigger ? theme.accent : theme.info,
+                    color: resolutionPlan == nil ? theme.info : theme.accent,
                     snippet: snippetTitle(suggestion.snippetID),
                     message: suggestion.message,
                     hint: suggestion.explanation,
                     theme: theme
                 ) {
                     HealthActionButton(title: "Dismiss", theme: theme) { store.dismissSuggestion(suggestion) }
-                    if suggestion.kind == .suggestedTrigger {
-                        HealthActionButton(title: "Add \(suggestion.proposedTrigger ?? "Trigger")", role: .primary, theme: theme) {
-                            store.applySuggestion(suggestion)
+                    if let resolutionPlan {
+                        if case .removeExactDuplicates = resolutionPlan {
+                            HealthActionButton(title: "Open", theme: theme) { store.applySuggestion(suggestion) }
+                            HealthActionButton(title: "Resolve", role: .primary, theme: theme) {
+                                pendingResolutionPlan = resolutionPlan
+                                resolutionErrors[suggestion.id] = nil
+                            }
+                        } else {
+                            HealthActionButton(title: "Resolve", role: .primary, theme: theme) {
+                                apply(resolutionPlan, for: suggestion)
+                            }
                         }
                     } else {
                         HealthActionButton(title: "Open", theme: theme) { store.applySuggestion(suggestion) }
                     }
+                } extra: {
+                    resolutionDetails(for: suggestion, theme: theme)
                 }
                 .janusEntrance(.healthRow, index: index, stamp: entranceStamp)
             }
@@ -261,6 +274,82 @@ struct LibraryHealthView: View {
         return store.library.manifest.channels.first { $0.id == channelID }?.name
     }
 
+    @ViewBuilder
+    private func resolutionDetails(for suggestion: SnippetSuggestion, theme: JanusTheme) -> some View {
+        if let error = resolutionErrors[suggestion.id] {
+            Text(error)
+                .janusFont(theme, .xs)
+                .foregroundStyle(theme.bad)
+                .padding(.top, 10)
+        }
+
+        if let pendingResolutionPlan,
+           pendingResolutionPlan.suggestionID == suggestion.id,
+           case let .removeExactDuplicates(_, survivorID, duplicateIDs) = pendingResolutionPlan {
+            VStack(alignment: .leading, spacing: 10) {
+                Divider().overlay(theme.line)
+
+                Text("Confirm duplicate cleanup")
+                    .janusFont(theme, .s, .bold)
+
+                ResolutionSnippetRow(
+                    label: "Keep",
+                    title: resolutionSnippetTitle(survivorID),
+                    systemImage: "checkmark.circle.fill",
+                    color: theme.ok,
+                    theme: theme
+                )
+
+                ForEach(duplicateIDs, id: \.self) { snippetID in
+                    ResolutionSnippetRow(
+                        label: "Remove",
+                        title: resolutionSnippetTitle(snippetID),
+                        systemImage: "trash",
+                        color: theme.bad,
+                        theme: theme
+                    )
+                }
+
+                Text("Usage history from all copies will be combined into the retained snippet.")
+                    .janusFont(theme, .xs)
+                    .foregroundStyle(theme.faint)
+
+                HStack(spacing: 8) {
+                    HealthActionButton(title: "Cancel", theme: theme) {
+                        self.pendingResolutionPlan = nil
+                        resolutionErrors[suggestion.id] = nil
+                    }
+                    HealthActionButton(title: "Confirm Resolve", role: .danger, theme: theme) {
+                        apply(pendingResolutionPlan, for: suggestion)
+                    }
+                }
+            }
+            .padding(.top, 12)
+        }
+    }
+
+    private func apply(
+        _ plan: SnippetSuggestionResolutionPlan,
+        for suggestion: SnippetSuggestion
+    ) {
+        do {
+            try store.applySuggestionResolution(plan)
+            pendingResolutionPlan = nil
+            resolutionErrors[suggestion.id] = nil
+        } catch {
+            pendingResolutionPlan = nil
+            resolutionErrors[suggestion.id] = "This suggestion changed before it could be resolved. Review the updated card and try again."
+        }
+    }
+
+    private func resolutionSnippetTitle(_ snippetID: UUID) -> String {
+        guard let snippet = store.library.snippets.first(where: { $0.id == snippetID }) else {
+            return "Unavailable snippet"
+        }
+        let title = snippet.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Untitled snippet" : title
+    }
+
     private func severityColor(_ severity: ExpansionDiagnosticSeverity, theme: JanusTheme) -> Color {
         switch severity {
         case .info: theme.info
@@ -333,6 +422,31 @@ private struct EmptyHealthCard: View {
             .padding(.vertical, 24)
             .padding(.horizontal, 16)
             .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+private struct ResolutionSnippetRow: View {
+    var label: String
+    var title: String
+    var systemImage: String
+    var color: Color
+    var theme: JanusTheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .foregroundStyle(color)
+                .frame(width: 16)
+            Text(label)
+                .janusFont(theme, .xs, .bold)
+                .foregroundStyle(theme.faint)
+                .frame(width: 52, alignment: .leading)
+            Text(title)
+                .janusFont(theme, .s)
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
