@@ -18,6 +18,9 @@ struct EspansoImportSheet: View {
     @State private var conversions: [UUID: String] = [:]
     @State private var aiConvertedItemIDs: Set<UUID> = []
     @State private var suggestingConstructIDs: Set<String> = []
+    /// Bumped whenever the report is replaced, so suggestions still running for an older
+    /// report neither write conversions nor clear the newer report's progress.
+    @State private var reportGeneration = 0
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
@@ -198,6 +201,7 @@ struct EspansoImportSheet: View {
         conversions = [:]
         aiConvertedItemIDs = []
         suggestingConstructIDs = []
+        reportGeneration += 1
     }
 
     private var unsupportedRemaining: Int {
@@ -244,6 +248,8 @@ struct EspansoImportSheet: View {
     private func load(_ url: URL) {
         conversions = [:]
         aiConvertedItemIDs = []
+        suggestingConstructIDs = []
+        reportGeneration += 1
         do {
             report = try store.migrationReport(for: source, at: url)
             loadError = nil
@@ -390,19 +396,19 @@ struct EspansoImportSheet: View {
     }
 
     private func suggestConversion(for construct: MigrationConstruct, items: [MigrationItem], source: MigrationSource) {
+        let generation = reportGeneration
         suggestingConstructIDs.insert(construct.id)
         Task { @MainActor in
             for item in items where conversions[item.id] == nil {
                 let suggestion = await store.suggestMigrationConversion(for: item, source: source)
-                // Another file or source may have replaced the report meanwhile; its own
-                // suggestions own `suggestingConstructIDs` now.
-                guard self.source == source,
-                      report?.items.contains(where: { $0.id == item.id }) == true
-                else { return }
+                // Another file or source replaced the report meanwhile; drop the result.
+                guard reportGeneration == generation else { return }
                 conversions[item.id] = suggestion.template
                 if suggestion.usedAI { aiConvertedItemIDs.insert(item.id) }
             }
-            suggestingConstructIDs.remove(construct.id)
+            if reportGeneration == generation {
+                suggestingConstructIDs.remove(construct.id)
+            }
         }
     }
 
