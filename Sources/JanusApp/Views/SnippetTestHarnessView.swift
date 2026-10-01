@@ -77,7 +77,13 @@ struct SnippetTestHarnessView: View {
                                 context: context,
                                 library: store.library,
                                 triggerInput: triggerInput,
-                                theme: theme
+                                theme: theme,
+                                onShowCase: { values in
+                                    mockedFieldsText = values
+                                        .sorted { $0.key < $1.key }
+                                        .map { "\($0.key)=\($0.value.replacingOccurrences(of: "\n", with: " "))" }
+                                        .joined(separator: "\n")
+                                }
                             )
                             .frame(minWidth: 280, maxWidth: .infinity)
                         }
@@ -100,7 +106,13 @@ struct SnippetTestHarnessView: View {
             if let snippet = store.selectedSnippet {
                 previewTrust = snippet.trust
                 pasteMode = snippet.insertionMode == .richText ? .richText : .plainText
-                triggerInput = SnippetDisplay.primaryTrigger(snippet, defaultPrefix: store.library.manifest.settings.defaultPrefix)
+                // Regex triggers start from an input that matches, like `:ticket(4821)`.
+                if let trigger = snippet.triggers.first, trigger.kind == .regex,
+                   let example = RegexTriggerSyntax.example(for: trigger.value, captures: trigger.captures) {
+                    triggerInput = example
+                } else {
+                    triggerInput = SnippetDisplay.primaryTrigger(snippet, defaultPrefix: store.library.manifest.settings.defaultPrefix)
+                }
             }
         }
     }
@@ -252,6 +264,7 @@ private struct HarnessReport: View {
     var library: JanusLibrary
     var triggerInput: String
     var theme: JanusTheme
+    var onShowCase: ([String: String]) -> Void = { _ in }
 
     var body: some View {
         let parsed = TemplateParser.parse(snippet.markdown)
@@ -372,6 +385,8 @@ private struct HarnessReport: View {
                     }
                 }
             }
+
+            SuggestedCasesGroup(snippet: snippet, context: context, library: library, theme: theme, onShowCase: onShowCase)
         }
     }
 
@@ -484,6 +499,151 @@ extension TrustState {
         case .untrusted: "Untrusted"
         case .packageReviewRequired: "Review Required"
         case .disabled: "Disabled"
+        }
+    }
+}
+
+// MARK: - Suggested test cases
+
+/// "✦ Suggested test cases": inputs derived from the snippet's fields (and, when allowed, the
+/// on-device model), run through the deterministic renderer. A case passes or fails only
+/// against an expectation you approved.
+private struct SuggestedCasesGroup: View {
+    @ObservedObject private var expectations = TestExpectationStore.shared
+    var snippet: Snippet
+    var context: ExpansionContext
+    var library: JanusLibrary
+    var theme: JanusTheme
+    var onShowCase: ([String: String]) -> Void
+    @State private var runStamp = Date()
+
+    var body: some View {
+        let defaultPrefix = library.manifest.settings.defaultPrefix
+        let cases = expectations.cases(for: snippet, library: library, referenceDate: context.currentDate)
+        let results = cases.map { testCase in
+            SuggestedTestCaseService.run(
+                testCase,
+                snippet: snippet,
+                library: library,
+                context: context,
+                approved: expectations.expectation(for: snippet.id, caseID: testCase.id),
+                defaultPrefix: defaultPrefix
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                SectionLabel(text: "✦ Suggested test cases", theme: theme, weight: .emphasized)
+                Spacer(minLength: 0)
+                if expectations.suggestingSnippetIDs.contains(snippet.id) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .help("Apple Intelligence is suggesting more inputs")
+                }
+                Button("Run All") {
+                    runStamp = Date()
+                    expectations.requestAICases(for: snippet, library: library)
+                }
+                .buttonStyle(TintPillButtonStyle(theme: theme, textStyle: .xs, weight: .emphasized, horizontalPadding: 12, verticalPadding: 5))
+                .help("Run every case through the renderer")
+            }
+            .padding(.bottom, 8)
+
+            if results.isEmpty {
+                Text("No suggested cases — this snippet has no fields or clipboard to vary.")
+                    .janusFont(theme, .xs)
+                    .foregroundStyle(theme.muted)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+            } else {
+                ForEach(Array(results.enumerated()), id: \.element.testCase.id) { index, result in
+                    SuggestedCaseRow(
+                        result: result,
+                        theme: theme,
+                        onApprove: { expectations.approve(result, snippetID: snippet.id) },
+                        onClear: { expectations.clearExpectation(snippetID: snippet.id, caseID: result.testCase.id) },
+                        onShow: { onShowCase(result.values) }
+                    )
+                    .janusEntrance(.row, index: index, stamp: runStamp)
+                }
+            }
+
+            Text("AI suggests the inputs. Your approved expectations decide pass or fail.")
+                .janusFont(theme, .xs)
+                .foregroundStyle(theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Suggested test cases")
+    }
+}
+
+private struct SuggestedCaseRow: View {
+    var result: SuggestedTestResult
+    var theme: JanusTheme
+    var onApprove: () -> Void
+    var onClear: () -> Void
+    var onShow: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            StatusCapsule(label: result.status.label, color: statusColor, theme: theme, fillOpacity: 0.15, weight: .bold)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.testCase.name)
+                    .janusFont(theme, .s, .semibold)
+                    .lineLimit(1)
+                Text(result.testCase.input)
+                    .janusFont(theme, .xs, mono: true)
+                    .foregroundStyle(theme.muted)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                Text(result.note)
+                    .janusFont(theme, .xs)
+                    .foregroundStyle(theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onShow)
+            .help("Show this case’s inputs in the harness")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onShow() }
+
+            if result.status == .needsExpectation || (result.status == .fail && result.testCase.expectation == .output) {
+                Button(result.status == .fail ? "Approve New Output" : "Approve", action: onApprove)
+                    .buttonStyle(.plain)
+                    .janusFont(theme, .xs, .emphasized)
+                    .foregroundStyle(theme.accent)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .help(result.testCase.expectation == .rejection
+                        ? "Lock in: validation must reject this input"
+                        : "Lock in the current output as the expected result")
+            }
+        }
+        .padding(.vertical, 9)
+        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+        .contextMenu {
+            Button("Show Inputs in Harness", action: onShow)
+            if result.status != .needsExpectation {
+                Button("Clear Expectation", action: onClear)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(result.status.label): \(result.testCase.name), \(result.testCase.input). \(result.note)")
+    }
+
+    private var statusColor: Color {
+        switch result.status {
+        case .pass: theme.ok
+        case .needsExpectation: theme.warn
+        case .fail: theme.bad
         }
     }
 }

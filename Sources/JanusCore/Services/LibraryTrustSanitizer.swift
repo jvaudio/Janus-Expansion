@@ -12,6 +12,8 @@ public enum LibraryTrustSanitizer {
         merged.manifest.reviewRecords = mergedByID(local.manifest.reviewRecords, remote.manifest.reviewRecords)
         merged.manifest.aiDrafts = mergedByID(local.manifest.aiDrafts, remote.manifest.aiDrafts)
         merged.manifest.packageRollbackSnapshots = mergedByID(local.manifest.packageRollbackSnapshots, remote.manifest.packageRollbackSnapshots)
+        // Profiles shared with "Sync profiles": this Mac's copy wins; private values never arrive.
+        merged.manifest.profiles = mergedByID(local.manifest.profiles, remote.manifest.profiles).map(\.withoutPrivateValues)
 
         let localByID = Dictionary(local.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let remoteByID = Dictionary(remote.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

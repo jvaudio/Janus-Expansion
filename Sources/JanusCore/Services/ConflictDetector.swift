@@ -71,18 +71,36 @@ public enum ConflictDetector {
             }
         }
 
+        // Intentional choice groups (C6) share a trigger on purpose; only snippets outside the
+        // group that also use its trigger are accidental duplicates.
+        let groupMembersByTrigger = Dictionary(
+            library.manifest.choiceGroups.map { ($0.trigger, Set($0.memberIDs)) },
+            uniquingKeysWith: { first, second in first.union(second) }
+        )
+
         let triggerConflicts = triggersByValue.compactMap { trigger, ids -> TriggerConflict? in
             let uniqueIDs = Array(Set(ids))
             guard uniqueIDs.count > 1 else { return nil }
-                return TriggerConflict(
-                    trigger: trigger,
-                    snippetIDs: uniqueIDs.sorted { $0.uuidString < $1.uuidString },
-                    severity: .warning,
-                    provenanceSummary: provenanceSummary(for: uniqueIDs, in: library),
-                    suggestedFixes: suggestedFixes(for: uniqueIDs, in: library),
-                    note: "Multiple snippets share this trigger in overlapping scope."
-                )
+            let groupMembers = groupMembersByTrigger[trigger] ?? []
+            let outsiders = uniqueIDs.filter { !groupMembers.contains($0) }
+            let insiders = uniqueIDs.filter(groupMembers.contains)
+            // The group counts as one claimant of the trigger.
+            guard outsiders.count + (insiders.isEmpty ? 0 : 1) > 1 else { return nil }
+            // Group members are never flagged; only the snippets outside the group are, so fixes
+            // (rename, scope, disable) act on them and leave the group intact.
+            let flagged = outsiders.sorted { $0.uuidString < $1.uuidString }
+            return TriggerConflict(
+                trigger: trigger,
+                snippetIDs: flagged,
+                severity: .warning,
+                provenanceSummary: provenanceSummary(for: flagged, in: library),
+                suggestedFixes: suggestedFixes(for: flagged, in: library),
+                note: insiders.isEmpty
+                    ? "Multiple snippets share this trigger in overlapping scope."
+                    : "A snippet outside this trigger's choice group also uses it. Add it to the group or rename its trigger."
+            )
         }
+        .sorted { $0.trigger < $1.trigger }
 
         let tagIssues = library.manifest.tags.compactMap { tag -> TagColorIssue? in
             TagColorValidator.isValid(tag.colorHex) ? nil : TagColorIssue(tagID: tag.id, colorHex: tag.colorHex)

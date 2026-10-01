@@ -24,6 +24,7 @@ struct JanusApp: App {
                 .preferredColorScheme(JanusTheme.preferredColorScheme(for: store.library.manifest.settings.appearanceMode))
                 .onAppear {
                     TextScaleKeyMonitor.shared.install(store: store)
+                    store.installGlobalShortcuts()
                     onboarding.loadIfNeeded(from: onboardingStateData)
                     onboarding.startIfNeeded()
                     onboardingStateData = onboarding.serializedState
@@ -96,10 +97,43 @@ struct JanusApp: App {
                 }
                 .keyboardShortcut("a", modifiers: [.option])
 
-                Button("Rewrite Selection with AI") {
-                    store.showAIDraftingFromSelection(kind: .rewriteSelection)
+                Button("Save Selection as Snippet") {
+                    store.showCapture()
+                }
+                .keyboardShortcut("c", modifiers: [.option, .shift])
+
+                Button("Rewrite Selection…") {
+                    store.showRewrite()
                 }
                 .keyboardShortcut("r", modifiers: [.option, .shift])
+
+                Button("Undo Last Expansion") {
+                    store.undoLastExpansion()
+                }
+                .keyboardShortcut("z", modifiers: [.option, .command])
+
+                Button("Template Builder") {
+                    store.showTemplateBuilder()
+                }
+                .disabled(store.selectedSnippet == nil)
+
+                Button(store.selectedSnippetID.map(store.isPinned) == true ? "Unpin Snippet" : "Pin Snippet") {
+                    if let snippetID = store.selectedSnippetID {
+                        store.togglePinned(snippetID)
+                    }
+                }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(store.selectedSnippet == nil)
+
+                // No shortcut: ⌘⌫ belongs to text editing. Deleted snippets stay recoverable.
+                Button("Move to Recently Deleted") {
+                    store.deleteSelectedSnippet()
+                }
+                .disabled(store.selectedSnippet == nil)
+
+                Button("History & Recovery") {
+                    store.showHistory()
+                }
 
                 Button("Summarize Selection with AI") {
                     store.showAIDraftingFromSelection(kind: .summarizeSelection)

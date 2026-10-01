@@ -26,6 +26,7 @@ public enum FormFieldKind: String, Codable, CaseIterable, Sendable {
     case multiSelect
     case date
     case optionalSection
+    case checkbox
 }
 
 public struct FormFieldDefinition: Codable, Equatable, Identifiable, Sendable {
@@ -34,13 +35,98 @@ public struct FormFieldDefinition: Codable, Equatable, Identifiable, Sendable {
     public var kind: FormFieldKind
     public var options: [String]
     public var isRequired: Bool
+    /// A literal value, `profile.<key>` for a profile variable, or for dates `today` / `+3d` / `+3bd`.
+    public var defaultValue: String?
+    public var helpText: String?
+    public var placeholder: String?
+    /// Output format for date fields, in `DateFormatter` syntax. Defaults to `MMM d`.
+    public var format: String?
+    /// Maximum length for text fields.
+    public var maxLength: Int?
+    /// A regular expression the whole value must match.
+    public var pattern: String?
+    /// Earliest allowed date: `today`, or a `yyyy-MM-dd` date.
+    public var minimum: String?
+    /// Sensitive values are never remembered between insertions.
+    public var isSensitive: Bool
+    /// Checkbox output when on, and when off.
+    public var checkedText: String?
+    public var uncheckedText: String?
+    /// For fields inside an optional section: the section that must be on for the field to show.
+    public var parentSectionID: String?
 
-    public init(id: String, label: String, kind: FormFieldKind, options: [String] = [], isRequired: Bool = false) {
+    public init(
+        id: String,
+        label: String,
+        kind: FormFieldKind,
+        options: [String] = [],
+        isRequired: Bool = false,
+        defaultValue: String? = nil,
+        helpText: String? = nil,
+        placeholder: String? = nil,
+        format: String? = nil,
+        maxLength: Int? = nil,
+        pattern: String? = nil,
+        minimum: String? = nil,
+        isSensitive: Bool = false,
+        checkedText: String? = nil,
+        uncheckedText: String? = nil,
+        parentSectionID: String? = nil
+    ) {
         self.id = id
         self.label = label
         self.kind = kind
         self.options = options
         self.isRequired = isRequired
+        self.defaultValue = defaultValue
+        self.helpText = helpText
+        self.placeholder = placeholder
+        self.format = format
+        self.maxLength = maxLength
+        self.pattern = pattern
+        self.minimum = minimum
+        self.isSensitive = isSensitive
+        self.checkedText = checkedText
+        self.uncheckedText = uncheckedText
+        self.parentSectionID = parentSectionID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, kind, options, isRequired, defaultValue, helpText, placeholder, format
+        case maxLength, pattern, minimum, isSensitive, checkedText, uncheckedText, parentSectionID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        label = try container.decodeIfPresent(String.self, forKey: .label) ?? id
+        kind = try container.decodeIfPresent(FormFieldKind.self, forKey: .kind) ?? .singleLine
+        options = try container.decodeIfPresent([String].self, forKey: .options) ?? []
+        isRequired = try container.decodeIfPresent(Bool.self, forKey: .isRequired) ?? false
+        defaultValue = try container.decodeIfPresent(String.self, forKey: .defaultValue)
+        helpText = try container.decodeIfPresent(String.self, forKey: .helpText)
+        placeholder = try container.decodeIfPresent(String.self, forKey: .placeholder)
+        format = try container.decodeIfPresent(String.self, forKey: .format)
+        maxLength = try container.decodeIfPresent(Int.self, forKey: .maxLength)
+        pattern = try container.decodeIfPresent(String.self, forKey: .pattern)
+        minimum = try container.decodeIfPresent(String.self, forKey: .minimum)
+        isSensitive = try container.decodeIfPresent(Bool.self, forKey: .isSensitive) ?? false
+        checkedText = try container.decodeIfPresent(String.self, forKey: .checkedText)
+        uncheckedText = try container.decodeIfPresent(String.self, forKey: .uncheckedText)
+        parentSectionID = try container.decodeIfPresent(String.self, forKey: .parentSectionID)
+    }
+
+    /// The profile variable key a `profile.<key>` default refers to.
+    public var profileDefaultKey: String? {
+        guard let defaultValue, defaultValue.hasPrefix("profile.") else { return nil }
+        let key = String(defaultValue.dropFirst("profile.".count))
+        return key.isEmpty ? nil : key
+    }
+
+    /// The date output format, with the design's default.
+    public var resolvedDateFormat: String {
+        let trimmed = format?.trimmingCharacters(in: .whitespaces) ?? ""
+        return trimmed.isEmpty ? "MMM d" : trimmed
     }
 }
 
@@ -48,11 +134,14 @@ public struct OptionalSectionDefinition: Codable, Equatable, Identifiable, Senda
     public var id: String
     public var label: String
     public var tokens: [SnippetToken]
+    /// `on` or `off`, from `{{#optional id|default=on}}`.
+    public var defaultValue: String?
 
-    public init(id: String, label: String, tokens: [SnippetToken]) {
+    public init(id: String, label: String, tokens: [SnippetToken], defaultValue: String? = nil) {
         self.id = id
         self.label = label
         self.tokens = tokens
+        self.defaultValue = defaultValue
     }
 }
 
@@ -116,9 +205,12 @@ public struct TemplateParseResult: Codable, Equatable, Sendable {
 public enum TemplateParser {
     private static let maximumBlockDepth = 64
 
-    public static func parse(_ markdown: String) -> TemplateParseResult {
-        if markdown.contains("{{if:") || markdown.contains("{{repeat:") {
-            return parseBlocks(markdown)
+    /// Parses a template. `knownReferences` names values supplied at render time (for example
+    /// named regex captures); a bare `{{name}}` in that set becomes a value reference, and any
+    /// other bare token stays literal text.
+    public static func parse(_ markdown: String, knownReferences: Set<String> = []) -> TemplateParseResult {
+        if markdown.contains("{{if:") || markdown.contains("{{repeat:") || markdown.contains("{{#optional") {
+            return parseBlocks(markdown, knownReferences: knownReferences)
         }
         var tokens: [SnippetToken] = []
         var issues: [TemplateValidationIssue] = []
@@ -140,7 +232,7 @@ public enum TemplateParser {
 
             let directive = String(markdown[start.upperBound..<end.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let token = token(for: directive) {
+            if let token = token(for: directive, knownReferences: knownReferences) {
                 tokens.append(token)
             } else {
                 appendText(String(markdown[start.lowerBound..<end.upperBound]), to: &tokens)
@@ -153,7 +245,7 @@ public enum TemplateParser {
         return TemplateParseResult(tokens: tokens, issues: issues)
     }
 
-    private static func parseBlocks(_ markdown: String) -> TemplateParseResult {
+    private static func parseBlocks(_ markdown: String, knownReferences: Set<String>) -> TemplateParseResult {
         var issues: [TemplateValidationIssue] = []
         func sequence(
             _ source: Substring,
@@ -198,11 +290,23 @@ public enum TemplateParser {
                     tokens.append(.repeatSection(expression: expression, variable: variable, tokens: repeated.tokens))
                     rest = repeated.remainder; continue
                 }
-                if ["else", "endif", "endrepeat"].contains(directive) {
+                if directive.hasPrefix("#optional") {
+                    let header = String(directive.dropFirst("#optional".count)).trimmingCharacters(in: .whitespaces)
+                    let body = sequence(after, terminators: ["/optional"], depth: depth + 1)
+                    if body.terminator == nil { issues.append(.init(message: "Unclosed optional section.")) }
+                    if let section = optionalBlock(header: header, tokens: body.tokens) {
+                        tokens.append(.optionalSection(section))
+                    } else {
+                        issues.append(.init(message: "Optional section needs a name."))
+                        tokens.append(contentsOf: body.tokens)
+                    }
+                    rest = body.remainder; continue
+                }
+                if ["else", "endif", "endrepeat", "/optional"].contains(directive) {
                     issues.append(.init(message: "Unexpected template terminator: \(directive)."))
                     rest = after; continue
                 }
-                if let token = token(for: directive) { tokens.append(token) }
+                if let token = token(for: directive, knownReferences: knownReferences) { tokens.append(token) }
                 else { appendText(String(rest[start.lowerBound..<end.upperBound]), to: &tokens); issues.append(.init(message: "Unsupported template token: \(directive).")) }
                 rest = after
             }
@@ -234,9 +338,13 @@ public enum TemplateParser {
                     id: section.id,
                     label: section.label,
                     kind: .optionalSection,
-                    isRequired: false
+                    isRequired: false,
+                    defaultValue: section.defaultValue
                 ))
-                for field in formFields(in: section.tokens) {
+                for var field in formFields(in: section.tokens) {
+                    if field.parentSectionID == nil {
+                        field.parentSectionID = section.id
+                    }
                     appendUnique(field)
                 }
             case let .conditional(_, thenTokens, elseTokens):
@@ -264,9 +372,27 @@ public enum TemplateParser {
         }
     }
 
-    private static func token(for directive: String) -> SnippetToken? {
+    private static func token(for directive: String, knownReferences: Set<String> = []) -> SnippetToken? {
         if directive == "clipboard" {
             return .clipboard
+        }
+        if directive.hasPrefix("profile."), isIdentifierPath(String(directive.dropFirst("profile.".count))) {
+            return .variable(directive)
+        }
+        if directive.hasPrefix("choice:") {
+            return propertyField(String(directive.dropFirst("choice:".count)), kind: .dropdown)
+        }
+        if directive.hasPrefix("multi:") {
+            return propertyField(String(directive.dropFirst("multi:".count)), kind: .multiSelect)
+        }
+        if directive.hasPrefix("check:") {
+            return propertyField(String(directive.dropFirst("check:".count)), kind: .checkbox)
+        }
+        if directive.hasPrefix("date:"), directive.contains("|") {
+            return propertyField(String(directive.dropFirst("date:".count)), kind: .date)
+        }
+        if knownReferences.contains(directive), isIdentifierPath(directive) {
+            return .variable(directive)
         }
         if directive == "selection" {
             return .selection
@@ -289,7 +415,10 @@ public enum TemplateParser {
             return name.isEmpty ? nil : .variable(name)
         }
         if directive.hasPrefix("field:") {
-            return formFieldToken(for: String(directive.dropFirst("field:".count)))
+            let raw = String(directive.dropFirst("field:".count))
+            return usesPropertySyntax(raw)
+                ? propertyField(raw, kind: .singleLine)
+                : formFieldToken(for: raw)
         }
         if directive.hasPrefix("optional:") || directive.hasPrefix("section:") {
             let prefix = directive.hasPrefix("optional:") ? "optional:" : "section:"
@@ -407,6 +536,139 @@ public enum TemplateParser {
         ))
     }
 
+    // MARK: Property syntax
+
+    /// `id|flag|key=value|…`: a pipe before any colon marks the property form of a field.
+    private static func usesPropertySyntax(_ raw: String) -> Bool {
+        guard let pipe = raw.firstIndex(of: "|") else { return false }
+        guard let colon = raw.firstIndex(of: ":") else { return true }
+        return pipe < colon
+    }
+
+    /// Parses `id|positional|key=value|flag` into a field of `kind`.
+    private static func propertyField(_ raw: String, kind baseKind: FormFieldKind) -> SnippetToken? {
+        let segments = splitProperties(raw)
+        guard let id = segments.first?.trimmingCharacters(in: .whitespaces), isIdentifierPath(id) else {
+            return nil
+        }
+
+        var field = FormFieldDefinition(
+            id: id,
+            label: TemplateSyntax.humanizedLabel(for: id),
+            kind: baseKind,
+            isRequired: false
+        )
+        var positional: [String] = []
+
+        for segment in segments.dropFirst() {
+            let trimmed = segment.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            if let equals = trimmed.firstIndex(of: "=") {
+                let key = trimmed[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = String(trimmed[trimmed.index(after: equals)...]).trimmingCharacters(in: .whitespaces)
+                switch key {
+                case "label": field.label = value.isEmpty ? field.label : value
+                case "default": field.defaultValue = value
+                case "help": field.helpText = value
+                case "placeholder": field.placeholder = value
+                case "format": field.format = value
+                case "max": field.maxLength = Int(value)
+                case "pattern": field.pattern = value
+                case "min": field.minimum = value
+                case "on": field.checkedText = value
+                case "off": field.uncheckedText = value
+                case "options": field.options = splitOptions(value)
+                default: break
+                }
+                continue
+            }
+            switch trimmed.lowercased() {
+            case "required": field.isRequired = true
+            case "optional": field.isRequired = false
+            case "sensitive": field.isSensitive = true
+            case "multiline", "paragraph":
+                if field.kind == .singleLine { field.kind = .multiLine }
+            default: positional.append(trimmed)
+            }
+        }
+
+        switch field.kind {
+        case .dropdown, .multiSelect:
+            if field.options.isEmpty, let first = positional.first {
+                field.options = splitOptions(first)
+            }
+        case .date:
+            for value in positional {
+                if field.defaultValue == nil, TemplateSyntax.isDateOffset(value) {
+                    field.defaultValue = value
+                } else if field.format == nil {
+                    field.format = value
+                }
+            }
+        default:
+            break
+        }
+
+        return .formField(field)
+    }
+
+    /// `#optional id|label=…|default=on`.
+    private static func optionalBlock(header: String, tokens: [SnippetToken]) -> OptionalSectionDefinition? {
+        let segments = splitProperties(header)
+        guard let id = segments.first?.trimmingCharacters(in: .whitespaces), isIdentifierPath(id) else {
+            return nil
+        }
+        var label = TemplateSyntax.humanizedLabel(for: id)
+        var defaultValue: String?
+        for segment in segments.dropFirst() {
+            let trimmed = segment.trimmingCharacters(in: .whitespaces)
+            guard let equals = trimmed.firstIndex(of: "=") else { continue }
+            let key = trimmed[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = String(trimmed[trimmed.index(after: equals)...]).trimmingCharacters(in: .whitespaces)
+            if key == "label", !value.isEmpty { label = value }
+            if key == "default" { defaultValue = value }
+        }
+        return OptionalSectionDefinition(id: id, label: label, tokens: tokens, defaultValue: defaultValue)
+    }
+
+    /// Splits on unescaped `|`; `\|` stays a literal pipe.
+    private static func splitProperties(_ raw: String) -> [String] {
+        var segments: [String] = []
+        var current = ""
+        var isEscaped = false
+        for character in raw {
+            if isEscaped {
+                current.append(character)
+                isEscaped = false
+            } else if character == "\\" {
+                isEscaped = true
+            } else if character == "|" {
+                segments.append(current)
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        if isEscaped { current.append("\\") }
+        segments.append(current)
+        return segments
+    }
+
+    private static func splitOptions(_ value: String) -> [String] {
+        value
+            .split(separator: ",")
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Letters, digits, `_`, and `-`, with dots between segments, starting with a letter or `_`.
+    static func isIdentifierPath(_ value: String) -> Bool {
+        guard let first = value.first, first.isLetter || first == "_" else { return false }
+        return value.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { segment in
+            !segment.isEmpty && segment.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        }
+    }
+
     private static func fieldKind(for value: String) -> FormFieldKind {
         let normalized = value
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -511,9 +773,12 @@ public enum TemplateRenderer {
                 }
             case let .formField(field):
                 if let value = context.mockedValues[field.id] {
-                    append(value)
+                    append(TemplateSyntax.renderedValue(value, for: field, context: context))
+                    validationErrors += TemplateSyntax.validationErrors(value, for: field, context: context)
                 } else {
-                    if field.isRequired, !requiredFormIDs.contains(field.id) {
+                    // Every unfilled field is collected by the fill-in form; `isRequired` decides
+                    // whether the form may submit it empty.
+                    if !requiredFormIDs.contains(field.id) {
                         requiredFormIDs.append(field.id)
                     }
                     warnings.append("Form field \(field.label) requires a value.")

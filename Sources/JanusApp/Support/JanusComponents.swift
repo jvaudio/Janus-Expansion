@@ -898,9 +898,13 @@ enum SnippetDisplay {
     /// token drawn as ▍ and Markdown block marks shown as their rendered glyphs.
     static func rendered(_ snippet: Snippet, library: JanusLibrary, context: ExpansionContext? = nil) -> String {
         // A fresh context keeps date tokens current; `ExpansionContext.preview` is fixed at first use.
+        // Regex triggers render with an example capture (`:ticket(4821)` → `…/t/4821`), and
+        // fill-in fields show their placeholders, so previews never read "Hi , …".
+        let exampleCaptures = snippet.triggers.first.map(RegexTriggerSyntax.exampleCaptures(for:)) ?? [:]
+        let previewValues = placeholderValues(for: snippet, library: library).merging(exampleCaptures) { _, captured in captured }
         let rendered = ExpansionRenderer.render(
             snippet: snippet,
-            context: context ?? ExpansionContext(),
+            context: context ?? ExpansionContext(mockedValues: previewValues),
             library: library,
             defaultPrefix: library.manifest.settings.defaultPrefix
         )
@@ -934,6 +938,35 @@ enum SnippetDisplay {
             .joined(separator: "\n")
     }
 
+    /// Preview stand-ins for fill-in fields: `‹Label›` for text, the default or first choice for
+    /// dropdowns, today (or the default offset) for dates, and each section's default state.
+    static func placeholderValues(for snippet: Snippet, library: JanusLibrary) -> [String: String] {
+        let fields = ExpansionRenderer.formFields(
+            snippet: snippet,
+            library: library,
+            defaultPrefix: library.manifest.settings.defaultPrefix
+        )
+        var values: [String: String] = [:]
+        for field in fields {
+            switch field.kind {
+            case .singleLine, .multiLine:
+                values[field.id] = "‹\(field.label)›"
+            case .dropdown, .multiSelect:
+                values[field.id] = field.defaultValue.flatMap { field.options.contains($0) ? $0 : nil }
+                    ?? field.options.first
+                    ?? "‹\(field.label)›"
+            case .date:
+                let date = field.defaultValue.flatMap { TemplateSyntax.resolveDate($0, from: Date()) } ?? Date()
+                values[field.id] = field.format == nil ? "‹\(field.label)›" : TemplateSyntax.isoDateString(date)
+            case .optionalSection:
+                values[field.id] = ["on", "true", "yes"].contains(field.defaultValue?.lowercased() ?? "") ? "true" : "false"
+            case .checkbox:
+                values[field.id] = "false"
+            }
+        }
+        return values
+    }
+
     /// Single-line preview: newlines collapsed to spaces.
     static func singleLine(_ text: String) -> String {
         text
@@ -942,8 +975,9 @@ enum SnippetDisplay {
             .joined(separator: " ")
     }
 
+    /// The first trigger as the design shows it; regex triggers use their short form, like `:ticket(…)`.
     static func primaryTrigger(_ snippet: Snippet, defaultPrefix: String) -> String {
         guard let trigger = snippet.triggers.first else { return "" }
-        return CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: defaultPrefix)
+        return CompiledSnippetMatcher.displayTrigger(trigger, defaultPrefix: defaultPrefix)
     }
 }

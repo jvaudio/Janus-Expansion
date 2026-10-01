@@ -14,6 +14,7 @@ final class JanusStore: ObservableObject {
     @Published var library: JanusLibrary {
         didSet {
             guard persistenceEnabled else { return }
+            history.libraryDidChange(from: oldValue, to: library, isSyncedChange: isApplyingSyncedLibrary)
             scheduleLibrarySave()
             spotlightIndexer.update(with: library)
             metricsService.configure(
@@ -74,8 +75,27 @@ final class JanusStore: ObservableObject {
     @Published private(set) var healthAIProposal: AIHealthResolutionProposal?
     @Published private(set) var healthAIStatusBySuggestionID: [String: String] = [:]
     @Published var assetStatus = ""
+    // Janus 28 sheets and navigation.
+    @Published var isCapturePresented = false
+    @Published var isTemplateBuilderPresented = false
+    @Published var isRewritePresented = false
+    @Published var isHistoryPresented = false
+    @Published var historyInitialTab: HistoryTab = .versions
+    /// The snippet the History sheet opens on; nil scopes it to the whole library.
+    @Published var historySnippetID: UUID?
+    @Published var captureRequest: CaptureRequest?
+    @Published var rewriteRequest: RewriteRequest?
+    /// The snippet the Template Builder edits.
+    @Published var templateBuilderSnippetID: UUID?
+    @Published var selectedSmartCollectionID: UUID?
+    /// Set when a choice-group trigger opens Quick Insert as a picker.
+    @Published var quickInsertChoiceGroupID: UUID?
 
     let expansionService = ExpansionService()
+    /// Versions, Recently Deleted, and local backups. Kept on this Mac, outside the synced library.
+    let history = LibraryHistoryStore()
+    /// Profiles live in their own store; private values never sync.
+    let profiles = ProfileStore()
     private let spotlightIndexer = SnippetSpotlightIndexer()
     private let metricsService = JanusMetricsService()
     private var persistenceEnabled = false
@@ -98,8 +118,11 @@ final class JanusStore: ObservableObject {
         BuiltInSnippetCatalog.installIfNeeded(in: &initialLibrary)
         self.library = initialLibrary
         normalizeTriggers()
+        applyAIDraftRetention()
         persistenceEnabled = true
         flushLibraryPersistence()
+        history.attach(to: self)
+        profiles.attach(to: self)
         spotlightIndexer.update(with: self.library)
         metricsService.configure(
             enabled: self.library.manifest.settings.systemDiagnosticsEnabled,
@@ -129,6 +152,12 @@ final class JanusStore: ObservableObject {
         }
         expansionService.onUsageEvent = { [weak self] event in
             self?.recordUsageEvent(event)
+        }
+        expansionService.profileVariablesProvider = { [weak self] application in
+            self?.profiles.initialProfile(for: application?.bundleIdentifier)?.templateVariables ?? [:]
+        }
+        expansionService.onChoiceGroupMatch = { [weak self] match, application in
+            self?.presentChoiceGroupIfNeeded(for: match, focusedApplication: application) ?? false
         }
         expansionService.start { [weak self] in
             self?.library ?? JanusLibrary()
@@ -294,11 +323,14 @@ final class JanusStore: ObservableObject {
             let tagMatches = selectedTagID.map { snippet.tagIDs.contains($0) } ?? true
             let packageMatches = selectedPackageID == nil || snippet.packageProvenance?.packageID == selectedPackageID
             let channelMatches = selectedChannelID == nil || LibraryChannelService.channelID(for: snippet) == selectedChannelID
+            let collectionMatches = selectedSmartCollection.map {
+                SmartCollectionService.matches(snippet, rule: $0.rule, library: library)
+            } ?? true
             let queryMatches = searchText.isEmpty
                 || snippet.title.localizedCaseInsensitiveContains(searchText)
                 || snippet.markdown.localizedCaseInsensitiveContains(searchText)
                 || snippet.triggers.contains { $0.value.localizedCaseInsensitiveContains(searchText) }
-            return folderMatches && tagMatches && packageMatches && channelMatches && queryMatches
+            return folderMatches && tagMatches && packageMatches && channelMatches && collectionMatches && queryMatches
         }
 
         return SnippetOrganizationService.sortedSnippets(filtered, in: library, by: snippetSortOption)
@@ -315,6 +347,11 @@ final class JanusStore: ObservableObject {
     var selectedChannel: LibraryChannel? {
         guard let selectedChannelID else { return nil }
         return library.manifest.channels.first { $0.id == selectedChannelID }
+    }
+
+    var selectedSmartCollection: SmartCollection? {
+        guard let selectedSmartCollectionID else { return nil }
+        return library.manifest.smartCollections.first { $0.id == selectedSmartCollectionID }
     }
 
     var selectedTag: SnippetTag? {
@@ -370,7 +407,7 @@ final class JanusStore: ObservableObject {
     }
 
     var pendingAIDrafts: [AIDraftRecord] {
-        library.manifest.aiDrafts
+        AIDraftRetentionPolicy.retainedDrafts(library.manifest.aiDrafts, settings: library.manifest.settings.onDeviceAI)
             .filter { $0.status == .reviewRequired }
             .sorted { $0.createdAt > $1.createdAt }
     }
@@ -407,6 +444,7 @@ final class JanusStore: ObservableObject {
 
     func selectAllSnippets() {
         selectedFolderID = nil
+        selectedSmartCollectionID = nil
         selectedTagID = nil
         selectedPackageID = nil
         selectedChannelID = nil
@@ -415,6 +453,7 @@ final class JanusStore: ObservableObject {
 
     func selectFolder(_ folderID: UUID) {
         selectedFolderID = folderID
+        selectedSmartCollectionID = nil
         selectedTagID = nil
         selectedPackageID = nil
         selectedChannelID = nil
@@ -423,6 +462,7 @@ final class JanusStore: ObservableObject {
 
     func selectTag(_ tagID: UUID) {
         selectedTagID = tagID
+        selectedSmartCollectionID = nil
         selectedFolderID = nil
         selectedPackageID = nil
         selectedChannelID = nil
@@ -431,6 +471,7 @@ final class JanusStore: ObservableObject {
 
     func selectPackage(_ packageID: UUID) {
         selectedPackageID = packageID
+        selectedSmartCollectionID = nil
         selectedFolderID = nil
         selectedTagID = nil
         selectedChannelID = nil
@@ -439,9 +480,19 @@ final class JanusStore: ObservableObject {
 
     func selectChannel(_ channelID: UUID) {
         selectedChannelID = channelID
+        selectedSmartCollectionID = nil
         selectedPackageID = nil
         selectedFolderID = nil
         selectedTagID = nil
+        pruneSelectionToVisibleSnippets()
+    }
+
+    func selectSmartCollection(_ collectionID: UUID) {
+        selectedSmartCollectionID = collectionID
+        selectedFolderID = nil
+        selectedTagID = nil
+        selectedPackageID = nil
+        selectedChannelID = nil
         pruneSelectionToVisibleSnippets()
     }
 
@@ -1373,7 +1424,7 @@ final class JanusStore: ObservableObject {
     private func applyAIDraftGenerationResult(_ result: AIDraftGenerationStatus) {
         switch result {
         case let .ready(draft):
-            library.manifest.aiDrafts.insert(draft, at: 0)
+            library.manifest.aiDrafts.insert(retainedAIDraft(draft), at: 0)
             aiDraftStatus = "Draft ready for review"
         case let .blocked(message):
             aiDraftStatus = message
@@ -1818,6 +1869,8 @@ final class JanusStore: ObservableObject {
     }
 
     func deleteSnippetIDs(_ snippetIDs: Set<UUID>) {
+        // Deleted snippets go to Recently Deleted first, so they can be restored.
+        history.moveToTrash(library.snippets.filter { snippetIDs.contains($0.id) }, library: library)
         let changed = SnippetOrganizationService.deleteSnippets(snippetIDs, in: &library)
         guard changed > 0 else { return }
         pruneSelectionToExistingSnippets()

@@ -10,6 +10,8 @@ struct LibraryHealthView: View {
     @State private var pendingResolutionPlan: SnippetSuggestionResolutionPlan?
     @State private var resolutionErrors: [String: String] = [:]
     @State private var entranceStamp = Date()
+    @State private var comparingPairID: String?
+    @State private var isReviewingTagSuggestions = false
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
@@ -68,6 +70,8 @@ struct LibraryHealthView: View {
                         switch tab {
                         case .issues:
                             issues(theme: theme)
+                        case .similar:
+                            similar(theme: theme)
                         case .suggestions:
                             suggestions(theme: theme)
                         case .reviews:
@@ -133,6 +137,121 @@ struct LibraryHealthView: View {
                     }
                     .janusEntrance(.healthRow, index: index, stamp: entranceStamp)
                 }
+            }
+        }
+    }
+
+    // MARK: Similar
+
+    @ViewBuilder
+    private func similar(theme: JanusTheme) -> some View {
+        let pairs = store.similarSnippetPairs
+        let ordered = pairs.filter { $0.kind == .meaningMatch } + pairs.filter { $0.kind == .inconsistent }
+        let tagSuggestions = store.tagFolderSuggestions
+        let showsBulk = !tagSuggestions.isEmpty && !store.isBulkTagSuggestionDismissed
+
+        if ordered.isEmpty && !showsBulk {
+            EmptyHealthCard(text: "No similar snippets. Janus compares wording across your library and lists snippets that say the same thing, or promise different things, here.", theme: theme)
+        } else {
+            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, pair in
+                similarPairCard(pair, theme: theme)
+                    .janusEntrance(.healthRow, index: index, stamp: entranceStamp)
+            }
+            if showsBulk {
+                bulkSuggestionCard(tagSuggestions, theme: theme)
+                    .janusEntrance(.healthRow, index: ordered.count, stamp: entranceStamp)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func similarPairCard(_ pair: SimilarSnippetPair, theme: JanusTheme) -> some View {
+        let isComparing = comparingPairID == pair.id
+        switch pair.kind {
+        case .meaningMatch:
+            HealthCard(
+                label: "Meaning match",
+                color: theme.info,
+                snippet: store.similarPairTitle(pair),
+                message: "These say the same thing in different words — \(pair.percent)% similar.",
+                hint: store.similarPairHint(pair),
+                theme: theme,
+                extraBelowActions: true
+            ) {
+                HealthActionButton(title: "Compare", theme: theme) { toggleCompare(pair) }
+                HealthActionButton(title: "Keep Both", theme: theme) { store.keepBothSimilar(pair) }
+                HealthActionButton(title: "Mark as Variants", role: .primary, theme: theme) { store.markSimilarAsVariants(pair) }
+            } extra: {
+                if isComparing {
+                    SimilarCompareView(pair: pair, theme: theme)
+                }
+            }
+        case .inconsistent:
+            let mismatch = pair.mismatches.first
+            HealthCard(
+                label: "Inconsistent",
+                color: theme.warn,
+                snippet: store.similarPairTitle(pair),
+                message: mismatch.map { "Similar wording, different promise: “\($0.first.phrase)” vs “\($0.second.phrase)”." }
+                    ?? "Similar wording, different promise.",
+                hint: "Flagged for you to decide — Janus never merges policies automatically",
+                theme: theme,
+                extraBelowActions: true
+            ) {
+                HealthActionButton(title: "Compare", theme: theme) { toggleCompare(pair) }
+                HealthActionButton(title: "Open Owner", theme: theme) { store.openSimilarOwner(pair) }
+            } extra: {
+                if isComparing {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SimilarCompareView(pair: pair, theme: theme)
+                        HStack(spacing: 6) {
+                            HealthActionButton(title: "Open \(store.maintenanceSnippetLabel(pair.firstID))", theme: theme) {
+                                store.openMaintenanceSnippet(pair.firstID)
+                            }
+                            HealthActionButton(title: "Keep Both", theme: theme) { store.keepBothSimilar(pair) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func toggleCompare(_ pair: SimilarSnippetPair) {
+        withAnimation(.janus(0.2)) {
+            comparingPairID = comparingPairID == pair.id ? nil : pair.id
+        }
+    }
+
+    private func bulkSuggestionCard(_ suggestions: [TagFolderSuggestion], theme: JanusTheme) -> some View {
+        let untagged = store.untaggedSnippetCount
+        return HealthCard(
+            label: "Bulk suggestion",
+            color: theme.accent,
+            snippet: untagged == 1 ? "1 untagged snippet" : "\(untagged) untagged snippets",
+            message: "Suggested tags and folders based on what each snippet says.",
+            hint: nil,
+            theme: theme,
+            extraBelowActions: true
+        ) {
+            HealthActionButton(title: "Dismiss", theme: theme) {
+                isReviewingTagSuggestions = false
+                store.dismissBulkTagSuggestions()
+            }
+            HealthActionButton(
+                title: suggestions.count == 1 ? "Review 1 Suggestion" : "Review \(suggestions.count) Suggestions",
+                role: .primary,
+                theme: theme
+            ) {
+                withAnimation(.janus(0.2)) { isReviewingTagSuggestions.toggle() }
+            }
+        } extra: {
+            if isReviewingTagSuggestions {
+                VStack(spacing: 0) {
+                    ForEach(suggestions) { suggestion in
+                        TagSuggestionRow(suggestion: suggestion, theme: theme)
+                    }
+                }
+                .padding(.top, 12)
             }
         }
     }
@@ -491,12 +610,14 @@ struct LibraryHealthView: View {
 
 private enum HealthTab: String, CaseIterable {
     case issues
+    case similar
     case suggestions
     case reviews
 
     var label: String {
         switch self {
         case .issues: "Issues"
+        case .similar: "Similar"
         case .suggestions: "Suggestions"
         case .reviews: "Reviews"
         }
@@ -638,6 +759,8 @@ private struct HealthCard<Actions: View, Extra: View>: View {
     var message: String
     var hint: String?
     var theme: JanusTheme
+    /// Expanded detail (Compare, review lists) goes under the actions instead of above them.
+    var extraBelowActions = false
     @ViewBuilder var actions: Actions
     @ViewBuilder var extra: Extra
 
@@ -666,12 +789,18 @@ private struct HealthCard<Actions: View, Extra: View>: View {
                     .padding(.top, 5)
             }
 
-            extra
+            if !extraBelowActions {
+                extra
+            }
 
             FlowLayout(spacing: 6, rowSpacing: 6) {
                 actions
             }
             .padding(.top, 12)
+
+            if extraBelowActions {
+                extra
+            }
         }
         .padding(.vertical, 14)
         .padding(.horizontal, 16)
@@ -744,5 +873,130 @@ extension LibraryHealthIssueKind {
         case .staleSnippet: "Stale"
         case .pendingReview: "Pending"
         }
+    }
+}
+
+// MARK: - Similar
+
+/// Both snippets side by side, with the words only one of them uses highlighted.
+private struct SimilarCompareView: View {
+    @EnvironmentObject private var store: JanusStore
+    var pair: SimilarSnippetPair
+    var theme: JanusTheme
+
+    var body: some View {
+        let first = store.library.snippets.first { $0.id == pair.firstID }?.markdown ?? ""
+        let second = store.library.snippets.first { $0.id == pair.secondID }?.markdown ?? ""
+        let segments = LibrarySimilarityService.wordDiff(first, second)
+
+        VStack(alignment: .leading, spacing: 10) {
+            Divider().overlay(theme.line)
+            HStack(alignment: .top, spacing: 10) {
+                column(
+                    title: store.maintenanceSnippetLabel(pair.firstID),
+                    runs: segments.compactMap { segment in
+                        switch segment.operation {
+                        case .equal: InlineRun.plain(segment.text)
+                        case .removed: highlighted(segment.text, color: theme.warn)
+                        case .added: nil
+                        }
+                    }
+                )
+                column(
+                    title: store.maintenanceSnippetLabel(pair.secondID),
+                    runs: segments.compactMap { segment in
+                        switch segment.operation {
+                        case .equal: InlineRun.plain(segment.text)
+                        case .added: highlighted(segment.text, color: theme.info)
+                        case .removed: nil
+                        }
+                    }
+                )
+            }
+            Text("Highlighted words appear in only one of the snippets. Janus never merges them for you.")
+                .janusFont(theme, .xs)
+                .foregroundStyle(theme.faint)
+        }
+        .padding(.top, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Comparison")
+    }
+
+    private func column(title: String, runs: [InlineRun]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .janusFont(theme, .xs, .bold)
+                .foregroundStyle(theme.muted)
+                .lineLimit(1)
+            InlineRunsText(runs: runs.isEmpty ? [.plain(" ")] : runs, baseSize: theme.size(.s), baseColor: theme.text, lineHeight: 1.5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+                .janusSurface(theme.field, cornerRadius: 10, border: theme.line)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func highlighted(_ text: String, color: Color) -> InlineRun {
+        // Keep trailing whitespace outside the highlight.
+        let trimmed = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        return InlineRun(text: trimmed, color: theme.text, fill: color.opacity(0.22), horizontalPadding: 2, cornerRadius: 4)
+    }
+}
+
+/// One proposed set of tags and folder for an untagged snippet, accepted or skipped on its own.
+private struct TagSuggestionRow: View {
+    @EnvironmentObject private var store: JanusStore
+    var suggestion: TagFolderSuggestion
+    var theme: JanusTheme
+
+    var body: some View {
+        let library = store.library
+        let title = store.maintenanceSnippetLabel(suggestion.snippetID)
+        let tags = suggestion.tagIDs.compactMap { id in library.manifest.tags.first { $0.id == id } }
+        let folder = suggestion.folderID.flatMap { id in library.manifest.folders.first { $0.id == id } }
+
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .janusFont(theme, .s, .semibold)
+                    .lineLimit(1)
+                FlowLayout(spacing: 6, rowSpacing: 6) {
+                    ForEach(tags) { tag in
+                        StatusCapsule(label: "# \(tag.name)", color: Color(hex: tag.colorHex), theme: theme)
+                    }
+                    ForEach(suggestion.newTagNames, id: \.self) { name in
+                        StatusCapsule(label: "+ # \(name)", color: theme.accent, theme: theme, fill: theme.tint)
+                    }
+                    if let folder {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder")
+                                .font(.system(size: theme.size(.xs) - 1, weight: .semibold))
+                            Text(folder.name)
+                                .janusFont(theme, .xs, .emphasized)
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(theme.muted)
+                        .fixedSize()
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 2)
+                        .background(theme.surface, in: Capsule(style: .continuous))
+                    }
+                }
+                if !suggestion.reason.isEmpty {
+                    Text(suggestion.reason)
+                        .janusFont(theme, .xs)
+                        .foregroundStyle(theme.faint)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HealthActionButton(title: "Skip", theme: theme) { store.skipTagFolderSuggestion(suggestion) }
+            HealthActionButton(title: "Accept", role: .primary, theme: theme) { store.acceptTagFolderSuggestion(suggestion) }
+        }
+        .padding(.vertical, 9)
+        .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
+        .accessibilityElement(children: .contain)
     }
 }

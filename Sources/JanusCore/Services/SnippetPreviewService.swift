@@ -39,15 +39,30 @@ public enum SnippetPreviewService {
         library: JanusLibrary? = nil,
         defaultPrefix: String = ":",
         triggerInput: String = "",
-        actionPolicy: ActionExecutionPolicy = ActionExecutionPolicy()
+        actionPolicy: ActionExecutionPolicy = ActionExecutionPolicy(),
+        insertion: InsertionSettings? = nil
     ) -> SnippetPreviewReport {
         let effectiveTrust = context.trustState ?? snippet.trust
+        let insertionDefaults = insertion ?? library?.manifest.settings.insertion ?? .default
+        // Match first, so regex captures feed the template and a propagated case reaches the output.
+        let triggerMatch = triggerInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? nil
+            : matchedTrigger(
+                for: snippet,
+                triggerInput: triggerInput,
+                defaultPrefix: defaultPrefix,
+                insertion: insertionDefaults
+            )
+        var renderContext = context
+        if let triggerMatch {
+            renderContext.mockedValues = triggerMatch.captures.merging(context.mockedValues) { _, supplied in supplied }
+        }
         let rendered = ExpansionRenderer.render(
             snippet: snippet,
-            context: context,
+            context: renderContext,
             library: library,
             defaultPrefix: defaultPrefix
-        )
+        ).applying(triggerMatch?.caseStyle ?? .unchanged)
         let appScopeEvaluation = AppScopeEvaluationService.evaluate(
             snippet: snippet,
             focusedApplication: context.focusedApplication
@@ -55,13 +70,7 @@ public enum SnippetPreviewService {
         let effectiveTriggers = snippet.triggers.map {
             CompiledSnippetMatcher.effectiveTrigger($0, defaultPrefix: defaultPrefix)
         }
-        let matchedTrigger = triggerInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? nil
-            : matchedTriggerText(
-                for: snippet,
-                triggerInput: triggerInput,
-                defaultPrefix: defaultPrefix
-            )
+        let matchedTrigger = triggerMatch?.matchedText
 
         let actionReview = actionReview(
             for: snippet,
@@ -146,39 +155,26 @@ public enum SnippetPreviewService {
         return ActionExecutionService.reviewSummary(for: previewSnippet, policy: policy)
     }
 
-    private static func matchedTriggerText(
+    /// The first trigger of `snippet` that `triggerInput` completes, with the trigger behavior
+    /// (letter case, delimiters, captures) the expansion service uses. Trust and app scope are
+    /// reported separately, so they don't affect matching here.
+    private static func matchedTrigger(
         for snippet: Snippet,
         triggerInput: String,
-        defaultPrefix: String
-    ) -> String? {
+        defaultPrefix: String,
+        insertion: InsertionSettings
+    ) -> MatchResult? {
         for trigger in snippet.triggers {
-            let effectiveTrigger = CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: defaultPrefix)
-            switch trigger.kind {
-            case .prefix, .exact:
-                guard triggerInput.hasSuffix(effectiveTrigger) else { continue }
-                if trigger.wordBoundary, !hasWordBoundary(before: effectiveTrigger, in: triggerInput) {
-                    continue
-                }
-                return effectiveTrigger
-            case .regex:
-                guard let regex = try? NSRegularExpression(pattern: effectiveTrigger) else { continue }
-                let range = NSRange(triggerInput.startIndex..<triggerInput.endIndex, in: triggerInput)
-                guard let match = regex.matches(in: triggerInput, range: range).last,
-                      match.range.location + match.range.length == range.length,
-                      let swiftRange = Range(match.range, in: triggerInput)
-                else {
-                    continue
-                }
-                return String(triggerInput[swiftRange])
+            if let match = CompiledSnippetMatcher.matchTrigger(
+                trigger,
+                of: snippet,
+                input: triggerInput,
+                defaultPrefix: defaultPrefix,
+                insertion: insertion
+            ) {
+                return match
             }
         }
-
         return nil
-    }
-
-    private static func hasWordBoundary(before trigger: String, in buffer: String) -> Bool {
-        guard buffer.count > trigger.count else { return true }
-        let index = buffer.index(buffer.endIndex, offsetBy: -trigger.count - 1)
-        return !buffer[index].isLetter && !buffer[index].isNumber
     }
 }

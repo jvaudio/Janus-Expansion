@@ -34,6 +34,20 @@ final class JanusAppIntentBridge {
         NSApp.activate(ignoringOtherApps: true)
         return "Quick Insert is open."
     }
+
+    /// Opens Capture for the current selection, or for `text` when Shortcuts passes some.
+    /// Capture saves nothing until the user reviews it and chooses Save.
+    func showCapture(text: String?) -> String {
+        guard let store else {
+            return "Open Janus before saving a selection as a snippet."
+        }
+        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            store.showCapture(text: text, application: nil)
+        } else {
+            store.showCapture()
+        }
+        return "Review the snippet in Janus, then choose Save Snippet."
+    }
 }
 
 struct OpenJanusIntent: AppIntent {
@@ -56,6 +70,21 @@ struct OpenQuickInsertIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         .result(dialog: IntentDialog(stringLiteral: JanusAppIntentBridge.shared.showQuickInsert()))
+    }
+}
+
+struct SaveSelectionAsSnippetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Save Selection as Snippet"
+    static let description = IntentDescription("Capture the selected text, or text you pass in, and review it as a new Janus snippet. Nothing is saved until you choose Save.")
+    // Capture reads the selection from the app in front, so Janus comes forward afterwards.
+    static let openAppWhenRun = false
+
+    @Parameter(title: "Text", description: "Text to capture instead of the current selection.")
+    var text: String?
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: IntentDialog(stringLiteral: JanusAppIntentBridge.shared.showCapture(text: text)))
     }
 }
 
@@ -92,6 +121,12 @@ struct JanusAppShortcuts: AppShortcutsProvider {
             phrases: ["Quick Insert with \(.applicationName)"],
             shortTitle: "Quick Insert",
             systemImageName: "text.magnifyingglass"
+        )
+        AppShortcut(
+            intent: SaveSelectionAsSnippetIntent(),
+            phrases: ["Save selection as a snippet in \(.applicationName)"],
+            shortTitle: "Save Selection",
+            systemImageName: "text.badge.plus"
         )
         AppShortcut(
             intent: PauseJanusExpansionIntent(),

@@ -263,6 +263,19 @@ struct SnippetOrganizationContextMenu: View {
 
     var body: some View {
         let targetIDs = store.activeSnippetIDs(for: snippetID)
+        let allPinned = targetIDs.allSatisfy(store.isPinned)
+
+        Button {
+            store.setPinned(targetIDs, pinned: !allPinned)
+        } label: {
+            if targetIDs.count == 1 {
+                Text(allPinned ? "Unpin" : "Pin")
+            } else {
+                Text(allPinned ? "Unpin \(targetIDs.count) Snippets" : "Pin \(targetIDs.count) Snippets")
+            }
+        }
+
+        Divider()
 
         Menu("Move to Folder") {
             Button("Unfiled") {

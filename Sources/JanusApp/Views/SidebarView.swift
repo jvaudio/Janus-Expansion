@@ -48,6 +48,8 @@ struct SidebarView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     librarySection(theme: theme)
+                    PinnedSidebarSection(theme: theme)
+                    SmartCollectionsSidebarSection(theme: theme)
                     foldersSection(theme: theme)
                     tagsSection(theme: theme)
                     channelsSection(theme: theme)
@@ -73,6 +75,7 @@ struct SidebarView: View {
             && store.selectedTagID == nil
             && store.selectedPackageID == nil
             && store.selectedChannelID == nil
+            && store.selectedSmartCollectionID == nil
     }
 
     private func librarySection(theme: JanusTheme) -> some View {
@@ -105,6 +108,8 @@ struct SidebarView: View {
             }
             .onboardingAnchor(.libraryHealth)
             .accessibilityLabel("Library Health, \(issueCount) issues")
+
+            RecentlyDeletedSidebarRow(theme: theme)
         }
     }
 
@@ -224,7 +229,7 @@ private struct SidebarIconButton: View {
 }
 
 /// Section label with an optional trailing "+" (Folders, Tags).
-private struct SidebarSectionHeader: View {
+struct SidebarSectionHeader: View {
     var title: String
     var theme: JanusTheme
     var addHelp: String?
@@ -261,7 +266,7 @@ private struct SidebarSectionHeader: View {
 }
 
 /// A sidebar row: padding 7–8 × 10, radius 10; selected rows use `tint`, hover uses `hover`.
-private struct SidebarRow<Content: View>: View {
+struct SidebarRow<Content: View>: View {
     var isSelected: Bool
     var theme: JanusTheme
     var verticalPadding: CGFloat = 7
@@ -293,7 +298,7 @@ private struct SidebarRow<Content: View>: View {
     }
 }
 
-private struct CountBadge: View {
+struct CountBadge: View {
     var count: Int
     var isWarning: Bool
     var theme: JanusTheme

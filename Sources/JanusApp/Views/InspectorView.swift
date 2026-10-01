@@ -17,14 +17,18 @@ struct InspectorView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // Triggers → Trigger Behavior → Choice Group → Tags → App Scope → Package Trust → History → Review
                 triggersGroup(theme: theme)
                     .onboardingAnchor(.triggers)
+                TriggerBehaviorInspectorGroup(snippet: snippet, theme: theme)
+                ChoiceGroupInspectorGroup(snippet: snippet, theme: theme)
                 tagsGroup(theme: theme)
                     .onboardingAnchor(.tags)
                 appScopeGroup(theme: theme)
                     .onboardingAnchor(.appScope)
                 packageTrustGroup(theme: theme)
                     .onboardingAnchor(.packageTrust)
+                HistoryInspectorGroup(snippet: snippet, theme: theme)
                 reviewGroup(theme: theme)
                 if let action = snippet.action {
                     InsetGroup(title: "Action Review", theme: theme) {
@@ -289,7 +293,7 @@ private struct TriggerRow: View {
             Button(action: toggle) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
-                        Keycap(text: CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: prefix), size: .m, theme: theme)
+                        Keycap(text: CompiledSnippetMatcher.displayTrigger(trigger, defaultPrefix: prefix), size: .m, theme: theme)
                         Spacer(minLength: 8)
                         Text(kindLabel)
                             .janusFont(theme, .xs, .emphasized)
@@ -302,14 +306,15 @@ private struct TriggerRow: View {
                     Text(note(prefix: prefix))
                         .janusFont(theme, .xs)
                         .foregroundStyle(theme.faint)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 7)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(isExpanded ? "Hide trigger settings" : "Edit trigger")
-            .accessibilityLabel("Trigger \(CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: prefix)), \(kindLabel)")
+            .accessibilityLabel("Trigger \(CompiledSnippetMatcher.displayTrigger(trigger, defaultPrefix: prefix)), \(kindLabel)")
 
             if isExpanded {
                 editor(prefix: prefix)
@@ -416,7 +421,8 @@ private struct TriggerRow: View {
         case .exact:
             return "Matches exactly as typed"
         case .regex:
-            return "Regular expression"
+            // "Captures (?<id>\d+) → {{id}} · type :ticket(4821)"
+            return RegexTriggerSyntax.note(for: trigger)
         }
     }
 

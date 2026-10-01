@@ -32,6 +32,49 @@ public enum SnippetSearchService {
         .map(\.snippet)
     }
 
+    /// Quick Insert's "Exact matches": snippets whose title, trigger, tag, folder, package, or
+    /// channel name contains `query`, best first. Bodies are left to meaning search.
+    public static func exactMatches(library: JanusLibrary, query: String) -> [Snippet] {
+        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedQuery.isEmpty else { return [] }
+        let index = SearchIndex(library: library)
+        let defaultPrefix = library.manifest.settings.defaultPrefix
+
+        let scored = library.snippets.compactMap { snippet -> ScoredSnippet? in
+            var score = fieldScore(snippet.title, query: normalizedQuery, exact: 80, prefix: 60, contains: 40)
+            for trigger in snippet.triggers {
+                let effectiveTrigger = CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: defaultPrefix)
+                score += fieldScore(effectiveTrigger, query: normalizedQuery, exact: 75, prefix: 55, contains: 35)
+                score += fieldScore(trigger.value, query: normalizedQuery, exact: 70, prefix: 50, contains: 30)
+            }
+            if let folderID = snippet.folderID, let folder = index.foldersByID[folderID] {
+                score += fieldScore(folder.name, query: normalizedQuery, exact: 45, prefix: 32, contains: 20)
+            }
+            for tagID in snippet.tagIDs {
+                if let tag = index.tagsByID[tagID] {
+                    score += fieldScore(tag.name, query: normalizedQuery, exact: 45, prefix: 32, contains: 20)
+                }
+            }
+            if let provenance = snippet.packageProvenance {
+                score += fieldScore(provenance.packageName, query: normalizedQuery, exact: 44, prefix: 32, contains: 18)
+            }
+            if let channelID = snippet.channelID ?? snippet.packageProvenance?.channelID,
+               let channel = index.channelsByID[channelID] {
+                score += fieldScore(channel.name, query: normalizedQuery, exact: 34, prefix: 24, contains: 14)
+            }
+            guard score > 0 else { return nil }
+            return ScoredSnippet(snippet: snippet, score: safetyScore(for: snippet) + score)
+        }
+
+        return scored.sorted { lhs, rhs in
+            if lhs.score != rhs.score {
+                return lhs.score > rhs.score
+            }
+            return lhs.snippet.updatedAt > rhs.snippet.updatedAt
+        }
+        .map(\.snippet)
+    }
+
     private static func safetyScore(for snippet: Snippet) -> Int {
         var score = snippet.trust == .trusted ? 4 : 0
         if snippet.insertionMode != .action {
