@@ -27,10 +27,7 @@ enum SettingsOpener {
     }
 
     static func showMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.windows
-            .first { $0.canBecomeMain && $0.title == "Janus" }?
-            .makeKeyAndOrderFront(nil)
+        MainWindow.show()
     }
 }
 

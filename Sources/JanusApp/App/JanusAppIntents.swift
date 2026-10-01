@@ -31,7 +31,7 @@ final class JanusAppIntentBridge {
             return "Open Janus before using Quick Insert."
         }
         store.showQuickInsert()
-        NSApp.activate(ignoringOtherApps: true)
+        MainWindow.show()
         return "Quick Insert is open."
     }
 
@@ -57,7 +57,7 @@ struct OpenJanusIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        NSApp.activate(ignoringOtherApps: true)
+        MainWindow.show()
         return .result(dialog: "Janus is open.")
     }
 }
