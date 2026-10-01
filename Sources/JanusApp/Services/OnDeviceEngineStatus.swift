@@ -34,8 +34,10 @@ final class OnDeviceEngineStatus: ObservableObject {
         let availability = LanguageAvailability()
         let languages = await availability.supportedLanguages
         let english = Locale.Language(identifier: "en")
+        // English counts once any pair is installed: macOS downloads it too and lists it among
+        // the Translation languages.
         var installed = Set<String>()
-        for language in languages.prefix(40) where language.minimalIdentifier != english.minimalIdentifier {
+        for language in languages where language.minimalIdentifier != english.minimalIdentifier {
             if await availability.status(from: language, to: english) == .installed {
                 installed.insert(language.minimalIdentifier)
                 installed.insert(english.minimalIdentifier)

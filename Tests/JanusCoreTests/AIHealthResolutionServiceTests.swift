@@ -243,6 +243,40 @@ struct AIHealthResolutionServiceTests {
         }
     }
 
+    @Test("validation checks the library as it is when the model answers")
+    func validatesAgainstCurrentLibrary() throws {
+        let snippet = Snippet(title: "", triggers: [], markdown: "Reusable content")
+        var library = JanusLibrary(snippets: [snippet])
+        let suggestion = try #require(
+            SnippetSuggestionService.suggestions(for: library).first { $0.kind == .missingMetadata }
+        )
+        let request = try #require(AIHealthResolutionService.request(for: suggestion, in: library))
+        let proposal = proposal(
+            request: request,
+            change: .setMetadata(snippetID: snippet.id, proposedTitle: "Useful title", proposedTrigger: ":fresh")
+        )
+        #expect(throws: Never.self) {
+            try AIHealthResolutionService.validate(proposal, for: request, in: library)
+        }
+
+        // Another snippet takes the trigger while the model runs.
+        library.snippets.append(Snippet(
+            title: "Newer",
+            triggers: [SnippetTrigger(kind: .prefix, value: "fresh", usesDefaultPrefix: true)],
+            markdown: "Newer"
+        ))
+        #expect(throws: AIHealthResolutionValidationError.triggerCollision) {
+            try AIHealthResolutionService.validate(proposal, for: request, in: library)
+        }
+
+        // A changed default prefix changes every effective trigger.
+        library.snippets.removeLast()
+        library.manifest.settings.defaultPrefix = ";"
+        #expect(throws: AIHealthResolutionValidationError.staleLibrary) {
+            try AIHealthResolutionService.validate(proposal, for: request, in: library)
+        }
+    }
+
     @Test("AI requests are limited to eligible conflicts and untitled snippets")
     func eligibilityIsNarrow() throws {
         let old = Snippet(

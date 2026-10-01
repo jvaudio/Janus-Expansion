@@ -308,9 +308,9 @@ public enum LibrarySimilarityService {
         }
         guard !candidates.isEmpty else { return [] }
 
-        let allFeatures = Dictionary(uniqueKeysWithValues: library.snippets.map {
+        let allFeatures = Dictionary(library.snippets.map {
             ($0.id, SnippetFeatures(text: $0.title + "\n" + $0.markdown))
-        })
+        }, uniquingKeysWith: { first, _ in first })
         // Unigram vectors: tags group snippets by topic words, not by phrasing.
         let unigrams = allFeatures.mapValues { features in features.terms.filter { !$0.key.contains(" ") } }
         let corpus = Corpus(documents: library.snippets.compactMap { unigrams[$0.id] })

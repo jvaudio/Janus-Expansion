@@ -79,6 +79,12 @@ struct CaptureDetectionTests {
         let values = CaptureDetectionService.detect(in: sample, referenceDate: thursday, usesLanguageTagger: false)
         let due = values.first { $0.original == "EOD Thursday" }
         #expect(due?.resolvedDate.map { calendar.isDate($0, inSameDayAs: thursday) } == true)
+
+        // "last Friday" is the Friday before, never the next one.
+        let past = CaptureDetectionService.detect(in: "We met last Friday to review the deck.", referenceDate: thursday, usesLanguageTagger: false)
+        let lastFriday = past.first { $0.original.contains("Friday") }
+        let september25 = calendar.date(from: DateComponents(year: 2026, month: 9, day: 25))!
+        #expect(lastFriday?.resolvedDate.map { calendar.isDate($0, inSameDayAs: september25) } == true)
     }
 
     @Test("disabled values stay fixed text")
@@ -184,7 +190,11 @@ struct TemplateBuilderModelTests {
         let textID = model.orderedItems.first { $0.kind == .text }!.id
         model.update(textID) { $0.field.label = "Customer name" }
         #expect(model.items[textID]?.key == "customer_name")
-        #expect(model.source().contains("{{field:customer_name}}"))
+        #expect(model.source().contains("{{field:customer_name|optional}}"))
+        // An optional field without other properties reads back optional, with its label.
+        let parsed = TemplateParser.formFields(in: model.source()).first { $0.id == "customer_name" }
+        #expect(parsed?.isRequired == false)
+        #expect(parsed?.label == "Customer name")
 
         let nested = model.append(.nestedSnippet)
         #expect(model.validate().issues.first == "Choose the snippet to nest.")
@@ -285,6 +295,8 @@ struct TemplateBuilderModelTests {
         let fields = TemplateParser.formFields(in: source)
         #expect(fields.map(\.id) == ["name", "project", "reminder"])
         #expect(fields[1].kind == .singleLine)
+        #expect(fields[1].isRequired == false)
+        #expect(fields[1].label == "Project")
         #expect(fields[2].kind == .optionalSection)
         #expect(fields[2].label == "Attachment reminder")
 

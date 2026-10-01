@@ -74,6 +74,11 @@ public enum TemplateSyntax {
         if field.isSensitive {
             parts.append("sensitive")
         }
+        // A bare `field:id` or `date:id` reads back as legacy syntax (a required field labeled
+        // with its id, or a date format), so keep at least one property.
+        if parts.count == 1, prefix == "field" || prefix == "date" {
+            parts.append("optional")
+        }
         return "{{\(prefix):\(parts.joined(separator: "|"))}}"
     }
 

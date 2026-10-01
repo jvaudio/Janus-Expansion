@@ -394,6 +394,11 @@ struct EspansoImportSheet: View {
         Task { @MainActor in
             for item in items where conversions[item.id] == nil {
                 let suggestion = await store.suggestMigrationConversion(for: item, source: source)
+                // Another file or source may have replaced the report meanwhile; its own
+                // suggestions own `suggestingConstructIDs` now.
+                guard self.source == source,
+                      report?.items.contains(where: { $0.id == item.id }) == true
+                else { return }
                 conversions[item.id] = suggestion.template
                 if suggestion.usedAI { aiConvertedItemIDs.insert(item.id) }
             }
