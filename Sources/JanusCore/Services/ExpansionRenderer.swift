@@ -154,7 +154,12 @@ public enum ExpansionRenderer {
             )
         }
 
-        let parsed = TemplateParser.parse(snippet.markdown)
+        // Values supplied at render time (named regex captures, shared session values) unlock
+        // bare `{{name}}` references; anything else stays literal.
+        let parsed = TemplateParser.parse(
+            snippet.markdown,
+            knownReferences: Set(context.mockedValues.keys).union(context.userVariables.keys)
+        )
         var rendered = TemplateRenderer.render(tokens: parsed.tokens, context: context, assets: snippet.assets) { reference in
             guard let library else {
                 return RenderedInsertion(

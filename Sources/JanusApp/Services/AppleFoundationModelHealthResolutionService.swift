@@ -168,8 +168,7 @@ private struct ConflictTriggerOutput {
     var snippetID: String
 
     @Guide(
-        description: "A short unique shortcut beginning with the configured prefix and containing no spaces",
-        .pattern(/\S{1,64}/)
+        description: "A short unique shortcut beginning with the configured prefix and containing no spaces"
     )
     var proposedTrigger: String
 }
@@ -178,14 +177,12 @@ private struct ConflictTriggerOutput {
 @Generable(description: "A title and shortcut proposal for one untitled snippet")
 private struct MetadataResolutionOutput {
     @Guide(
-        description: "A concise descriptive title, at most 120 characters and one line",
-        .pattern(/[^\r\n]{1,120}/)
+        description: "A concise descriptive title, at most 120 characters and one line"
     )
     var proposedTitle: String
 
     @Guide(
-        description: "A short unique shortcut beginning with the configured prefix and containing no spaces",
-        .pattern(/\S{1,64}/)
+        description: "A short unique shortcut beginning with the configured prefix and containing no spaces"
     )
     var proposedTrigger: String
 

@@ -63,13 +63,16 @@ struct MenuBarExtraView: View {
                 store.showAIDrafting()
                 openMainWindow()
             }
-            MenuItem(label: "Rewrite Selection with AI", shortcut: "⌥⇧R", theme: theme) {
-                store.showAIDraftingFromSelection(kind: .rewriteSelection)
+            MenuItem(label: "Save Selection as Snippet", shortcut: "⌥⇧C", theme: theme) {
+                store.showCapture()
                 openMainWindow()
             }
-            MenuItem(label: "Summarize Selection with AI", shortcut: "⌥⇧S", theme: theme) {
-                store.showAIDraftingFromSelection(kind: .summarizeSelection)
+            MenuItem(label: "Rewrite Selection…", shortcut: "⌥⇧R", theme: theme) {
+                store.showRewrite()
                 openMainWindow()
+            }
+            MenuItem(label: "Undo Last Expansion", shortcut: "⌥⌘Z", theme: theme) {
+                store.undoLastExpansion()
             }
 
             MenuDivider(theme: theme)

@@ -6,7 +6,10 @@ import SwiftUI
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general
     case permissions
+    case insertion
+    case profiles
     case sync
+    case backups
     case appearance
     case channels
     case ai
@@ -18,7 +21,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .permissions: "Permissions"
+        case .insertion: "Insertion"
+        case .profiles: "Profiles"
         case .sync: "Sync"
+        case .backups: "Backups"
         case .appearance: "Appearance"
         case .channels: "Channels"
         case .ai: "AI"
@@ -30,10 +36,13 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "Expansion, prefix, pasting, and built-in snippets."
         case .permissions: "macOS access Janus needs to watch triggers and paste."
+        case .insertion: "Trigger defaults, per-app paste behavior, and undo."
+        case .profiles: "Reusable details for clients, projects, and people."
         case .sync: "Keep your library in a private GitHub repository."
+        case .backups: "Automatic backups, version history, and recently deleted."
         case .appearance: "Theme, accent, text size, and editor fonts."
         case .channels: "Personal, team, and package channels you subscribe to."
-        case .ai: "Optional drafting with a provider you choose."
+        case .ai: "On-device engines, providers, and what Janus keeps."
         case .packages: "Installed Espanso packages, trust, and updates."
         }
     }
@@ -42,7 +51,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape.fill"
         case .permissions: "hand.raised.fill"
+        case .insertion: "keyboard.fill"
+        case .profiles: "person.crop.circle.fill"
         case .sync: "arrow.up.arrow.down"
+        case .backups: "clock.arrow.circlepath"
         case .appearance: "circle.lefthalf.filled"
         case .channels: "rectangle.grid.1x2.fill"
         case .ai: "sparkle"
@@ -54,7 +66,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: Color(hex: "#8E8E93")
         case .permissions: Color(hex: "#0A84FF")
+        case .insertion: Color(hex: "#FF375F")
+        case .profiles: Color(hex: "#AC8E68")
         case .sync: Color(hex: "#30B0C7")
+        case .backups: Color(hex: "#636366")
         case .appearance: Color(hex: "#5E5CE6")
         case .channels: Color(hex: "#34C759")
         case .ai: Color(hex: "#BF5AF2")
@@ -69,14 +84,20 @@ enum SettingsPage: String, CaseIterable, Identifiable {
             ["expansion", "prefix", "trigger", "paste", "login", "startup", "built-in", "date", "time", "quick insert", "clipboard", "spotlight", "diagnostics", "update", "version"]
         case .permissions:
             ["accessibility", "input monitoring", "post events", "privacy", "security", "monitor", "test"]
+        case .insertion:
+            ["trigger", "delimiter", "case", "propagate", "bypass", "paste", "type characters", "delay", "undo", "indentation", "app profile"]
+        case .profiles:
+            ["profile", "client", "project", "person", "variable", "session", "private", "precedence"]
         case .sync:
             ["github", "git", "remote", "branch", "repository", "preview", "conflict", "timeline"]
+        case .backups:
+            ["backup", "restore", "history", "version", "trash", "recently deleted", "finder"]
         case .appearance:
             ["theme", "dark", "light", "auto", "accent", "color", "text size", "scale", "font", "editor"]
         case .channels:
             ["team", "personal", "subscribe", "unsubscribe", "review", "read-only"]
         case .ai:
-            ["drafting", "provider", "model", "endpoint", "credential", "openai", "anthropic", "google", "ollama", "apple intelligence"]
+            ["drafting", "provider", "model", "endpoint", "credential", "openai", "anthropic", "google", "ollama", "apple intelligence", "semantic search", "translation", "retention", "engine"]
         case .packages:
             ["espanso", "import", "trust", "update", "pin", "uninstall", "snapshot", "restore"]
         }
@@ -368,7 +389,10 @@ private struct SettingsContent: View {
         switch page {
         case .general: GeneralSettingsPage(theme: theme)
         case .permissions: PermissionsSettingsPage(expansionService: store.expansionService, theme: theme)
+        case .insertion: InsertionSettingsPage(theme: theme)
+        case .profiles: ProfilesSettingsPage(theme: theme)
         case .sync: SyncSettingsPage(theme: theme)
+        case .backups: BackupsSettingsPage(theme: theme)
         case .appearance: AppearanceSettingsPage(theme: theme)
         case .channels: ChannelsSettingsPage(theme: theme)
         case .ai: AISettingsPage(theme: theme)

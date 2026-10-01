@@ -204,6 +204,10 @@ struct ContentView: View {
     private var activeSheet: JanusSheetID? {
         if store.isExpansionFormPresented { return .fillIn }
         if store.isQuickInsertPresented { return .quickInsert }
+        if store.isCapturePresented { return .capture }
+        if store.isRewritePresented { return .rewrite }
+        if store.isTemplateBuilderPresented { return .templateBuilder }
+        if store.isHistoryPresented { return .history }
         if store.isSelectionTransformPresented { return .transform }
         if store.isAIDraftingPresented { return .aiDrafting }
         if store.isImportSheetPresented, !importRouter.isHostedInSettings { return .importEspanso }
@@ -223,6 +227,10 @@ struct ContentView: View {
         case .testHarness: store.isSnippetTestPresented = false
         case .libraryHealth: store.isLibraryHealthPresented = false
         case .diagnostics: store.isDiagnosticsPresented = false
+        case .capture: store.isCapturePresented = false
+        case .templateBuilder: store.isTemplateBuilderPresented = false
+        case .rewrite: store.isRewritePresented = false
+        case .history: store.isHistoryPresented = false
         }
     }
 
@@ -237,6 +245,10 @@ struct ContentView: View {
         case .testHarness: SnippetTestHarnessView()
         case .libraryHealth: LibraryHealthView()
         case .diagnostics: ExpansionDiagnosticsView()
+        case .capture: CaptureSheet()
+        case .templateBuilder: TemplateBuilderSheet()
+        case .rewrite: RewriteSheet()
+        case .history: HistorySheet()
         }
     }
 
@@ -353,6 +365,10 @@ struct ContentView: View {
     }
 
     private func dismissOnboardingSheets() {
+        store.isCapturePresented = false
+        store.isRewritePresented = false
+        store.isTemplateBuilderPresented = false
+        store.isHistoryPresented = false
         store.isImportSheetPresented = false
         store.isDiagnosticsPresented = false
         store.isLibraryHealthPresented = false
@@ -545,6 +561,12 @@ private struct MainToolbar: View {
 
             if layout.showsTools {
                 GlassCapsuleGroup(theme: theme) {
+                    GlassGlyphButton(glyph: .capture, help: "Save Selection as Snippet  ⌥⇧C", theme: theme) {
+                        store.showCapture()
+                    }
+                    GlassGlyphButton(glyph: .rewrite, help: "Rewrite Selection  ⌥⇧R", theme: theme) {
+                        store.showRewrite()
+                    }
                     GlassIconButton(systemImage: "text.magnifyingglass", help: "Quick Insert  ⌥Space", theme: theme) {
                         store.showQuickInsert()
                     }
@@ -678,6 +700,9 @@ private struct MainToolbar: View {
     }
 
     private var scopeTitle: String {
+        if let collection = store.selectedSmartCollection {
+            return collection.name
+        }
         if let packageID = store.selectedPackageID,
            let package = store.library.manifest.packages.first(where: { $0.id == packageID }) {
             return package.title

@@ -55,6 +55,11 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
     public var aiDrafts: [AIDraftRecord]
     public var packageRollbackSnapshots: [PackageRollbackSnapshot]
     public var actionPermissionGrants: [ActionPermissionGrant]
+    public var smartCollections: [SmartCollection]
+    public var choiceGroups: [ChoiceGroup]
+    /// Profiles mirrored for sync when Settings → Profiles → Sync profiles is on. Never holds
+    /// private values; the local profile store stays the source of truth.
+    public var profiles: [JanusProfile]
 
     public init(
         schemaVersion: Int = 3,
@@ -67,7 +72,10 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         reviewRecords: [SnippetReviewRecord] = [],
         aiDrafts: [AIDraftRecord] = [],
         packageRollbackSnapshots: [PackageRollbackSnapshot] = [],
-        actionPermissionGrants: [ActionPermissionGrant] = []
+        actionPermissionGrants: [ActionPermissionGrant] = [],
+        smartCollections: [SmartCollection] = [],
+        choiceGroups: [ChoiceGroup] = [],
+        profiles: [JanusProfile] = []
     ) {
         self.schemaVersion = schemaVersion
         self.settings = settings
@@ -80,6 +88,9 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.aiDrafts = aiDrafts
         self.packageRollbackSnapshots = packageRollbackSnapshots
         self.actionPermissionGrants = actionPermissionGrants
+        self.smartCollections = smartCollections
+        self.choiceGroups = choiceGroups
+        self.profiles = profiles
     }
 
     public static let `default` = LibraryManifest()
@@ -96,6 +107,9 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         case aiDrafts
         case packageRollbackSnapshots
         case actionPermissionGrants
+        case smartCollections
+        case choiceGroups
+        case profiles
     }
 
     public init(from decoder: Decoder) throws {
@@ -111,6 +125,11 @@ public struct LibraryManifest: Codable, Equatable, Sendable {
         self.aiDrafts = stableUnique(try container.decodeIfPresent([AIDraftRecord].self, forKey: .aiDrafts) ?? [], keyedBy: \.id)
         self.packageRollbackSnapshots = stableUnique(try container.decodeIfPresent([PackageRollbackSnapshot].self, forKey: .packageRollbackSnapshots) ?? [], keyedBy: \.id)
         self.actionPermissionGrants = stableUnique(try container.decodeIfPresent([ActionPermissionGrant].self, forKey: .actionPermissionGrants) ?? [], keyedBy: \.snippetID)
+        self.smartCollections = stableUnique(try container.decodeIfPresent([SmartCollection].self, forKey: .smartCollections) ?? [], keyedBy: \.id)
+        self.choiceGroups = stableUnique(try container.decodeIfPresent([ChoiceGroup].self, forKey: .choiceGroups) ?? [], keyedBy: \.id)
+        // Synced profiles never carry private values, even if another client wrote them.
+        self.profiles = stableUnique(try container.decodeIfPresent([JanusProfile].self, forKey: .profiles) ?? [], keyedBy: \.id)
+            .map(\.withoutPrivateValues)
     }
 }
 
@@ -141,6 +160,14 @@ public struct JanusSettings: Codable, Equatable, Sendable {
     public var builtInDateFormat: String
     public var builtInTimeFormat: String
     public var installedBuiltInSnippetCatalogVersion: Int
+    public var insertion: InsertionSettings
+    /// Ordered; ⌃1…⌃9 insert them in this order.
+    public var pinnedSnippetIDs: [UUID]
+    public var profiles: ProfileSettings
+    public var backup: BackupSettings
+    public var writingCommands: [WritingCommand]
+    public var styleProfiles: [StyleProfile]
+    public var onDeviceAI: OnDeviceAISettings
 
     public init(
         defaultPrefix: String = ":",
@@ -168,7 +195,14 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         aiAssistance: AIAssistanceSettings = .disabled,
         builtInDateFormat: String = BuiltInSnippetCatalog.defaultDateFormat,
         builtInTimeFormat: String = BuiltInSnippetCatalog.defaultTimeFormat,
-        installedBuiltInSnippetCatalogVersion: Int = 0
+        installedBuiltInSnippetCatalogVersion: Int = 0,
+        insertion: InsertionSettings = .default,
+        pinnedSnippetIDs: [UUID] = [],
+        profiles: ProfileSettings = .default,
+        backup: BackupSettings = .default,
+        writingCommands: [WritingCommand] = WritingCommand.defaults,
+        styleProfiles: [StyleProfile] = [],
+        onDeviceAI: OnDeviceAISettings = .default
     ) {
         self.defaultPrefix = defaultPrefix
         self.expansionEnabled = expansionEnabled
@@ -196,6 +230,13 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.builtInDateFormat = builtInDateFormat
         self.builtInTimeFormat = builtInTimeFormat
         self.installedBuiltInSnippetCatalogVersion = installedBuiltInSnippetCatalogVersion
+        self.insertion = insertion
+        self.pinnedSnippetIDs = pinnedSnippetIDs
+        self.profiles = profiles
+        self.backup = backup
+        self.writingCommands = writingCommands
+        self.styleProfiles = styleProfiles
+        self.onDeviceAI = onDeviceAI
     }
 
     public static let `default` = JanusSettings()
@@ -227,6 +268,13 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         case builtInDateFormat
         case builtInTimeFormat
         case installedBuiltInSnippetCatalogVersion
+        case insertion
+        case pinnedSnippetIDs
+        case profiles
+        case backup
+        case writingCommands
+        case styleProfiles
+        case onDeviceAI
     }
 
     public init(from decoder: Decoder) throws {
@@ -264,6 +312,13 @@ public struct JanusSettings: Codable, Equatable, Sendable {
         self.builtInDateFormat = try container.decodeIfPresent(String.self, forKey: .builtInDateFormat) ?? BuiltInSnippetCatalog.defaultDateFormat
         self.builtInTimeFormat = try container.decodeIfPresent(String.self, forKey: .builtInTimeFormat) ?? BuiltInSnippetCatalog.defaultTimeFormat
         self.installedBuiltInSnippetCatalogVersion = try container.decodeIfPresent(Int.self, forKey: .installedBuiltInSnippetCatalogVersion) ?? 0
+        self.insertion = try container.decodeIfPresent(InsertionSettings.self, forKey: .insertion) ?? .default
+        self.pinnedSnippetIDs = stableUnique(try container.decodeIfPresent([UUID].self, forKey: .pinnedSnippetIDs) ?? [], keyedBy: \.self)
+        self.profiles = try container.decodeIfPresent(ProfileSettings.self, forKey: .profiles) ?? .default
+        self.backup = try container.decodeIfPresent(BackupSettings.self, forKey: .backup) ?? .default
+        self.writingCommands = stableUnique(try container.decodeIfPresent([WritingCommand].self, forKey: .writingCommands) ?? WritingCommand.defaults, keyedBy: \.id)
+        self.styleProfiles = stableUnique(try container.decodeIfPresent([StyleProfile].self, forKey: .styleProfiles) ?? [], keyedBy: \.id)
+        self.onDeviceAI = try container.decodeIfPresent(OnDeviceAISettings.self, forKey: .onDeviceAI) ?? .default
     }
 }
 
@@ -440,7 +495,14 @@ public struct SnippetTrigger: Codable, Equatable, Hashable, Identifiable, Sendab
     public var value: String
     public var usesDefaultPrefix: Bool
     public var wordBoundary: Bool
-    public var propagateCase: Bool
+    /// Per-trigger overrides of the Settings → Insertion defaults; nil inherits the default.
+    public var expandMode: TriggerExpandMode?
+    public var caseMode: TriggerCaseMode?
+    public var keepDelimiter: Bool?
+    /// Typing the literal bypass character before this trigger types it without expanding.
+    public var allowsLiteralBypass: Bool
+    /// Named regex captures that feed template values, for example `(?<id>\d+)` → `{{id}}`.
+    public var captures: [TriggerCapture]
 
     public init(
         id: UUID = UUID(),
@@ -448,14 +510,76 @@ public struct SnippetTrigger: Codable, Equatable, Hashable, Identifiable, Sendab
         value: String,
         usesDefaultPrefix: Bool = false,
         wordBoundary: Bool = false,
-        propagateCase: Bool = false
+        propagateCase: Bool = false,
+        expandMode: TriggerExpandMode? = nil,
+        caseMode: TriggerCaseMode? = nil,
+        keepDelimiter: Bool? = nil,
+        allowsLiteralBypass: Bool = true,
+        captures: [TriggerCapture] = []
     ) {
         self.id = id
         self.kind = kind
         self.value = value
         self.usesDefaultPrefix = usesDefaultPrefix
         self.wordBoundary = wordBoundary
-        self.propagateCase = propagateCase
+        self.expandMode = expandMode
+        self.caseMode = caseMode ?? (propagateCase ? .propagate : nil)
+        self.keepDelimiter = keepDelimiter
+        self.allowsLiteralBypass = allowsLiteralBypass
+        self.captures = captures
+    }
+
+    /// Legacy flag, kept for imports and older libraries: `caseMode == .propagate`.
+    public var propagateCase: Bool {
+        get { caseMode == .propagate }
+        set {
+            if newValue {
+                caseMode = .propagate
+            } else if caseMode == .propagate {
+                caseMode = nil
+            }
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, value, usesDefaultPrefix, wordBoundary, propagateCase
+        case expandMode, caseMode, keepDelimiter, allowsLiteralBypass, captures
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        kind = try container.decode(TriggerKind.self, forKey: .kind)
+        value = try container.decode(String.self, forKey: .value)
+        usesDefaultPrefix = try container.decodeIfPresent(Bool.self, forKey: .usesDefaultPrefix) ?? false
+        wordBoundary = try container.decodeIfPresent(Bool.self, forKey: .wordBoundary) ?? false
+        expandMode = try container.decodeIfPresent(TriggerExpandMode.self, forKey: .expandMode)
+        let legacyPropagate = try container.decodeIfPresent(Bool.self, forKey: .propagateCase) ?? false
+        caseMode = try container.decodeIfPresent(TriggerCaseMode.self, forKey: .caseMode)
+            ?? (legacyPropagate ? .propagate : nil)
+        keepDelimiter = try container.decodeIfPresent(Bool.self, forKey: .keepDelimiter)
+        allowsLiteralBypass = try container.decodeIfPresent(Bool.self, forKey: .allowsLiteralBypass) ?? true
+        captures = try container.decodeIfPresent([TriggerCapture].self, forKey: .captures) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(value, forKey: .value)
+        try container.encode(usesDefaultPrefix, forKey: .usesDefaultPrefix)
+        try container.encode(wordBoundary, forKey: .wordBoundary)
+        // Older builds read this flag, so it is written alongside `caseMode`.
+        try container.encode(propagateCase, forKey: .propagateCase)
+        try container.encodeIfPresent(expandMode, forKey: .expandMode)
+        try container.encodeIfPresent(caseMode, forKey: .caseMode)
+        try container.encodeIfPresent(keepDelimiter, forKey: .keepDelimiter)
+        if !allowsLiteralBypass {
+            try container.encode(allowsLiteralBypass, forKey: .allowsLiteralBypass)
+        }
+        if !captures.isEmpty {
+            try container.encode(captures, forKey: .captures)
+        }
     }
 }
 

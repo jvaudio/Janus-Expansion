@@ -12,6 +12,10 @@ enum JanusSheetID: String, CaseIterable, Identifiable {
     case testHarness
     case importEspanso
     case fillIn
+    case capture
+    case templateBuilder
+    case rewrite
+    case history
 
     var id: String { rawValue }
 
@@ -25,7 +29,11 @@ enum JanusSheetID: String, CaseIterable, Identifiable {
         case .libraryHealth: 820
         case .testHarness: 960
         case .importEspanso: 760
-        case .fillIn: 820
+        case .fillIn: 920
+        case .capture: 860
+        case .templateBuilder: 1120
+        case .rewrite: 1000
+        case .history: 960
         }
     }
 

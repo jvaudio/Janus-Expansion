@@ -115,14 +115,32 @@ struct SnippetEditorView: View {
             .padding(.top, 8)
             .accessibilityLabel("Snippet title")
 
+            // The design's row wraps like CSS flex-wrap, with a flex spacer after the mode picker.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     modePicker(for: snippet, theme: theme)
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 0)
+                    builderButton(theme: theme)
+                    testButton(theme: theme)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        modePicker(for: snippet, theme: theme)
+                        Spacer(minLength: 0)
+                        builderButton(theme: theme)
+                    }
                     testButton(theme: theme)
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     modePicker(for: snippet, theme: theme)
+                    HStack(spacing: 12) {
+                        builderButton(theme: theme)
+                        testButton(theme: theme)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    modePicker(for: snippet, theme: theme)
+                    builderButton(theme: theme)
                     testButton(theme: theme)
                 }
             }
@@ -144,6 +162,20 @@ struct SnippetEditorView: View {
             accessibilityLabel: "Snippet insertion mode"
         )
         .onboardingAnchor(.insertionMode)
+    }
+
+    private func builderButton(theme: JanusTheme) -> some View {
+        Button {
+            store.showTemplateBuilder()
+        } label: {
+            HStack(spacing: 7) {
+                JanusGlyphView(glyph: .templateBuilder, size: 14)
+                Text("Template Builder")
+            }
+        }
+        .buttonStyle(TintPillButtonStyle(theme: theme))
+        .help("Build this snippet's fields visually")
+        .accessibilityLabel("Template Builder")
     }
 
     private func testButton(theme: JanusTheme) -> some View {

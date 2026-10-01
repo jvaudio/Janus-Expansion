@@ -21,6 +21,12 @@ struct ExpansionDiagnosticsView: View {
 
             HuggingScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    InsertionDiagnosticsBanners(
+                        service: store.expansionService,
+                        telemetry: store.expansionService.telemetry,
+                        theme: theme
+                    )
+
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: theme.s(170)), spacing: 10)], spacing: 10) {
                         ForEach(tiles(snapshot: snapshot, theme: theme), id: \.label) { tile in
                             VStack(alignment: .leading, spacing: 6) {
@@ -158,6 +164,199 @@ struct ExpansionDiagnosticsView: View {
         case .succeeded: theme.ok
         case .denied: theme.warn
         case .failed, .timedOut: theme.bad
+        }
+    }
+}
+
+// MARK: - Last expansion and suggested fixes (C7)
+
+/// The Last expansion banner (undo or Copy Original) and a Suggested fix banner for each app
+/// whose recorded paste failures have a cause typing characters works around.
+private struct InsertionDiagnosticsBanners: View {
+    @EnvironmentObject private var store: JanusStore
+    @ObservedObject var service: ExpansionService
+    @ObservedObject var telemetry: InsertionTelemetryStore
+    var theme: JanusTheme
+    /// Fixes applied from this sheet stay visible as "Profile Applied ✓".
+    @State private var applied: [InsertionFixSuggestion] = []
+
+    var body: some View {
+        let settings = store.library.manifest.settings
+        let suggestions = telemetry.suggestions(settings: settings)
+        let appliedOnly = applied.filter { fix in !suggestions.contains { $0.id == fix.id } }
+
+        VStack(alignment: .leading, spacing: 0) {
+            if let record = service.lastExpansion {
+                LastExpansionBanner(
+                    service: service,
+                    record: record,
+                    undoEnabled: settings.insertion.undoLastExpansionEnabled,
+                    theme: theme
+                )
+                .padding(.bottom, 10)
+            }
+
+            ForEach(suggestions + appliedOnly) { suggestion in
+                SuggestedFixBanner(
+                    suggestion: suggestion,
+                    isApplied: appliedOnly.contains { $0.id == suggestion.id },
+                    testPhase: service.compatibilityTests[suggestion.id],
+                    theme: theme
+                ) {
+                    store.applyInsertionFix(bundleIdentifier: suggestion.bundleIdentifier, appName: suggestion.appName)
+                    applied.append(suggestion)
+                }
+                .padding(.bottom, 14)
+            }
+        }
+    }
+}
+
+private struct LastExpansionBanner: View {
+    @EnvironmentObject private var store: JanusStore
+    @ObservedObject var service: ExpansionService
+    var record: LastExpansionRecord
+    var undoEnabled: Bool
+    var theme: JanusTheme
+    @State private var copiedRecordID: UUID?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            JanusGlyphView(glyph: .undo, size: 20)
+                .foregroundStyle(theme.accent)
+
+            VStack(alignment: .leading, spacing: 2) {
+                (
+                    Text("Last expansion · ")
+                        + Text(verbatim: record.trigger).font(theme.font(.s, .emphasized, mono: true))
+                        + Text(" in \(record.appName) · \(record.date.formatted(date: .omitted, time: .shortened))")
+                )
+                .janusFont(theme, .s, .emphasized)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                Text(note)
+                    .janusFont(theme, .xs)
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            actionButton
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .task(id: record.id) {
+            // Undo is offered only while the inserted text can be verified in the app.
+            while !Task.isCancelled {
+                service.refreshLastExpansionVerification()
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+        }
+    }
+
+    private var isUndone: Bool {
+        record.state == .undone
+    }
+
+    private var canUndo: Bool {
+        undoEnabled && !isUndone && service.lastExpansionVerified
+    }
+
+    private var note: String {
+        if isUndone {
+            return record.undoneNote
+        }
+        if canUndo {
+            return "Inserted range verified — safe to undo."
+        }
+        if !undoEnabled {
+            return "Undo last expansion is off in Settings → Insertion."
+        }
+        return service.undoRefusal
+            ?? "Janus can’t verify the inserted text right now, so it won’t delete anything."
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        let style = PillButtonStyle(theme: theme, kind: .secondary, textStyle: .s, weight: .semibold, horizontalPadding: 14, verticalPadding: 7)
+        if isUndone {
+            Button("Undone ✓") {}
+                .buttonStyle(style)
+                .allowsHitTesting(false)
+        } else if canUndo {
+            Button("Undo Expansion  ⌥⌘Z") {
+                store.undoLastExpansion()
+            }
+            .buttonStyle(style)
+            .help("Remove the inserted text and restore \(record.trigger)")
+        } else {
+            Button(copiedRecordID == record.id ? "Copied ✓" : "Copy Original") {
+                store.copyOriginalOfLastExpansion()
+                copiedRecordID = record.id
+            }
+            .buttonStyle(style)
+            .help("Copy \(record.trigger) to the clipboard. Nothing is deleted.")
+        }
+    }
+}
+
+private struct SuggestedFixBanner: View {
+    @EnvironmentObject private var store: JanusStore
+    var suggestion: InsertionFixSuggestion
+    var isApplied: Bool
+    var testPhase: CompatibilityTestPhase?
+    var theme: JanusTheme
+    var apply: () -> Void
+
+    var body: some View {
+        TintedBanner(color: theme.warn, theme: theme) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(suggestion.title)
+                    .janusFont(theme, .s, .emphasized)
+                    .foregroundStyle(theme.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(suggestion.detail)
+                    .janusFont(theme, .xs, lineHeight: 1.45)
+                    .foregroundStyle(theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let message = testPhase?.message {
+                    Text(message)
+                        .janusFont(theme, .xs, lineHeight: 1.45)
+                        .foregroundStyle(testColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(testPhase == .running ? "Testing…" : "Test in \(suggestion.appName)") {
+                store.runInsertionCompatibilityTest(
+                    bundleIdentifier: suggestion.bundleIdentifier,
+                    appName: suggestion.appName,
+                    method: suggestion.suggestedMethod
+                )
+            }
+            .buttonStyle(PillButtonStyle(theme: theme, kind: .secondary, textStyle: .s, weight: .semibold, horizontalPadding: 14, verticalPadding: 7))
+            .disabled(testPhase == .running)
+            .help("Type a test line into \(suggestion.appName)’s focused text field, verify it, and remove it")
+
+            Button(isApplied ? "Profile Applied ✓" : "Use Type Characters") {
+                apply()
+            }
+            .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .s, weight: .emphasized, horizontalPadding: 14, verticalPadding: 7))
+            .allowsHitTesting(!isApplied)
+            .help("Save an insertion profile that types characters in \(suggestion.appName)")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var testColor: Color {
+        switch testPhase {
+        case .passed?: theme.ok
+        case .failed?: theme.warn
+        default: theme.muted
         }
     }
 }

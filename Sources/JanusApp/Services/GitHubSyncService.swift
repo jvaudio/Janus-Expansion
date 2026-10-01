@@ -249,7 +249,7 @@ enum GitHubSyncService {
     }
 
     private static func syncableCopy(of library: JanusLibrary) -> JanusLibrary {
-        var copy = library
+        var copy = AIDraftRetentionPolicy.syncableCopy(of: library)
         copy.usageMetrics = []
         return copy
     }

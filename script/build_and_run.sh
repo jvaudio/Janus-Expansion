@@ -24,6 +24,7 @@ INFO_PLIST="$APP_CONTENTS/Info.plist"
 ENTITLEMENTS_PLIST="$ROOT_DIR/.build/Janus.entitlements"
 APP_ICON_SOURCE="$ROOT_DIR/Resources/Janus.icns"
 APP_ICON_NAME="Janus.icns"
+SEMANTIC_SEARCH_SOURCE="$ROOT_DIR/Resources/SemanticSearch"
 SPARKLE_FRAMEWORK_SOURCE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 SPARKLE_GENERATE_APPCAST="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/generate_appcast"
 SPARKLE_SIGN_UPDATE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/sign_update"
@@ -307,6 +308,13 @@ fi
 if [[ -f "$APP_ICON_SOURCE" ]]; then
   cp "$APP_ICON_SOURCE" "$APP_RESOURCES/$APP_ICON_NAME"
 fi
+
+# Semantic search: the compiled MiniLM model, its WordPiece vocabulary, and its license.
+if [[ ! -d "$SEMANTIC_SEARCH_SOURCE/MiniLM.mlmodelc" || ! -f "$SEMANTIC_SEARCH_SOURCE/vocab.txt" ]]; then
+  echo "error: semantic search model missing at $SEMANTIC_SEARCH_SOURCE" >&2
+  exit 9
+fi
+/usr/bin/ditto --norsrc --noextattr "$SEMANTIC_SEARCH_SOURCE" "$APP_RESOURCES/SemanticSearch"
 
 cat >"$INFO_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
