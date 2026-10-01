@@ -12,7 +12,8 @@ extension JanusStore {
             }
             self.rewriteRequest = RewriteRequest(text: value, application: application)
             self.isRewritePresented = true
-            NSApp.activate(ignoringOtherApps: true)
+            // Rewrite is a sheet in the main window, which may be closed or minimized.
+            MainWindow.show()
         }
     }
 

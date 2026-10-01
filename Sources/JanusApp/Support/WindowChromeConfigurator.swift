@@ -4,6 +4,12 @@ import SwiftUI
 /// Makes the window translucent with a full-size content view, and places the real traffic
 /// lights where the design draws them: inside the sidebar's top row, or in the toolbar row
 /// when the sidebar is hidden.
+///
+/// The lights only receive clicks and hover inside their titlebar container, which AppKit sizes
+/// to a standard (about 28pt) title bar. The design's lights sit lower than that, so the
+/// container is stretched down to cover them, as Electron and Tauri do for custom
+/// traffic-light positions. AppKit re-lays the titlebar out on many events, so the frames are
+/// watched and re-applied.
 struct WindowChromeConfigurator: NSViewRepresentable {
     /// Center of the close button, measured in points from the window's top-left corner.
     var trafficLightCenter: CGPoint?
@@ -27,6 +33,7 @@ struct WindowChromeConfigurator: NSViewRepresentable {
             super.viewDidMoveToWindow()
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
+            observedTitlebarViews = []
             guard let window else { return }
 
             let names: [Notification.Name] = [
@@ -60,6 +67,9 @@ struct WindowChromeConfigurator: NSViewRepresentable {
             positionTrafficLights()
         }
 
+        /// Titlebar views whose frame changes are already observed.
+        private var observedTitlebarViews: [ObjectIdentifier] = []
+
         func positionTrafficLights() {
             guard let window,
                   let center = trafficLightCenter,
@@ -70,6 +80,23 @@ struct WindowChromeConfigurator: NSViewRepresentable {
                   let container = close.superview
             else {
                 return
+            }
+
+            // Stretch the titlebar container (and the titlebar view inside it) to a few points
+            // below the lights. The lights only take clicks inside it; anywhere else in it, clicks
+            // still reach the content underneath.
+            if let titlebarContainer = container.superview, let frameView = titlebarContainer.superview {
+                let height = (center.y + close.frame.height / 2 + 4).rounded(.up)
+                var containerFrame = titlebarContainer.frame
+                containerFrame.size.height = height
+                containerFrame.origin.y = frameView.isFlipped ? 0 : frameView.bounds.height - height
+                if titlebarContainer.frame != containerFrame {
+                    titlebarContainer.frame = containerFrame
+                }
+                if container.frame != titlebarContainer.bounds {
+                    container.frame = titlebarContainer.bounds
+                }
+                observeFrameChanges(of: [titlebarContainer, container, close, miniaturize, zoom])
             }
 
             let pitch: CGFloat = 20
@@ -83,6 +110,24 @@ struct WindowChromeConfigurator: NSViewRepresentable {
                 if button.frame.origin != origin {
                     button.setFrameOrigin(origin)
                 }
+            }
+        }
+
+        /// Re-applies the layout whenever AppKit moves or resizes the titlebar or the lights.
+        /// Every write above is guarded by an equality check, so this cannot loop.
+        private func observeFrameChanges(of views: [NSView]) {
+            for view in views where !observedTitlebarViews.contains(ObjectIdentifier(view)) {
+                observedTitlebarViews.append(ObjectIdentifier(view))
+                view.postsFrameChangedNotifications = true
+                observers.append(NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification,
+                    object: view,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.positionTrafficLights()
+                    }
+                })
             }
         }
     }

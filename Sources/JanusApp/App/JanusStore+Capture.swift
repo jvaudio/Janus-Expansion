@@ -82,7 +82,8 @@ extension JanusStore {
             usedClipboard: usedClipboard
         )
         isCapturePresented = true
-        NSApp.activate(ignoringOtherApps: true)
+        // Capture is a sheet in the main window, which may be closed or minimized.
+        MainWindow.show()
     }
 
     private static func normalizedCaptureText(_ text: String) -> String {

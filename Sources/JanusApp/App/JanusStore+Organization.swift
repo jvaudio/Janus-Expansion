@@ -86,17 +86,8 @@ extension JanusStore {
         activateDiscoveryWindow()
     }
 
-    fileprivate var discoveryMainWindow: NSWindow? {
-        NSApp.windows.first { $0.canBecomeMain && $0.title == "Janus" }
-    }
-
     fileprivate func activateDiscoveryWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        guard let window = discoveryMainWindow else { return }
-        if window.isMiniaturized {
-            window.deminiaturize(nil)
-        }
-        window.makeKeyAndOrderFront(nil)
+        MainWindow.show()
     }
 }
 
@@ -161,7 +152,7 @@ extension JanusStore {
         guard let group = ChoiceGroupService.group(forMatched: match.trigger, typed: match.matchedText, in: library),
               ChoiceGroupService.ranked(group, in: library, focusedApplication: focusedApplication).count >= 2,
               // The picker lives in the main window; without one, the snippet expands as usual.
-              discoveryMainWindow != nil
+              MainWindow.current != nil
         else { return false }
 
         let groupID = group.id
