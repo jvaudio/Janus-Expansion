@@ -176,6 +176,11 @@ public struct InsertionSettings: Codable, Equatable, Sendable {
     public var appProfiles: [AppInsertionProfile]
     public var undoLastExpansionEnabled: Bool
     public var matchIndentationInCodeEditors: Bool
+    /// ⌥⇧C (Save Selection) and ⌥⇧R (Rewrite Selection) in every app. Those keys type
+    /// characters such as Ç on some layouts, so they can be turned off.
+    public var systemWideShortcutsEnabled: Bool
+    /// ⌃1…⌃9 insert pinned snippets in every app.
+    public var pinnedShortcutsEnabled: Bool
 
     public init(
         expandMode: TriggerExpandMode = .immediately,
@@ -185,7 +190,9 @@ public struct InsertionSettings: Codable, Equatable, Sendable {
         literalBypassCharacter: String = InsertionSettings.defaultLiteralBypassCharacter,
         appProfiles: [AppInsertionProfile] = [],
         undoLastExpansionEnabled: Bool = true,
-        matchIndentationInCodeEditors: Bool = false
+        matchIndentationInCodeEditors: Bool = false,
+        systemWideShortcutsEnabled: Bool = true,
+        pinnedShortcutsEnabled: Bool = true
     ) {
         self.expandMode = expandMode
         self.delimiters = delimiters
@@ -195,6 +202,8 @@ public struct InsertionSettings: Codable, Equatable, Sendable {
         self.appProfiles = appProfiles
         self.undoLastExpansionEnabled = undoLastExpansionEnabled
         self.matchIndentationInCodeEditors = matchIndentationInCodeEditors
+        self.systemWideShortcutsEnabled = systemWideShortcutsEnabled
+        self.pinnedShortcutsEnabled = pinnedShortcutsEnabled
     }
 
     public static let `default` = InsertionSettings()
@@ -202,6 +211,7 @@ public struct InsertionSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case expandMode, delimiters, keepDelimiter, caseMode, literalBypassCharacter
         case appProfiles, undoLastExpansionEnabled, matchIndentationInCodeEditors
+        case systemWideShortcutsEnabled, pinnedShortcutsEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -215,6 +225,8 @@ public struct InsertionSettings: Codable, Equatable, Sendable {
         appProfiles = try container.decodeIfPresent([AppInsertionProfile].self, forKey: .appProfiles) ?? []
         undoLastExpansionEnabled = try container.decodeIfPresent(Bool.self, forKey: .undoLastExpansionEnabled) ?? fallback.undoLastExpansionEnabled
         matchIndentationInCodeEditors = try container.decodeIfPresent(Bool.self, forKey: .matchIndentationInCodeEditors) ?? fallback.matchIndentationInCodeEditors
+        systemWideShortcutsEnabled = try container.decodeIfPresent(Bool.self, forKey: .systemWideShortcutsEnabled) ?? fallback.systemWideShortcutsEnabled
+        pinnedShortcutsEnabled = try container.decodeIfPresent(Bool.self, forKey: .pinnedShortcutsEnabled) ?? fallback.pinnedShortcutsEnabled
     }
 
     public func appProfile(for bundleIdentifier: String?) -> AppInsertionProfile? {

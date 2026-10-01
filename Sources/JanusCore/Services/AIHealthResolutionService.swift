@@ -239,8 +239,20 @@ public enum AIHealthResolutionService {
             throw AIHealthResolutionValidationError.incompleteProposal
         }
 
+        // Triggers are normalized with the request's prefix, so a changed prefix is stale too.
+        guard library.manifest.settings.defaultPrefix == request.defaultPrefix else {
+            throw AIHealthResolutionValidationError.staleLibrary
+        }
+        // Re-read occupied triggers: another snippet may have taken one while the model ran.
         var proposedTriggers = Set<String>()
-        let occupiedTriggers = Set(request.occupiedTriggers)
+        let occupiedTriggers: Set<String>
+        switch request.kind {
+        case .triggerConflict:
+            let changedIDs = Set(request.snippets.map(\.id)).subtracting(request.preservedSnippetID.map { [$0] } ?? [])
+            occupiedTriggers = Self.occupiedTriggers(in: library, excluding: request.originalConflictTrigger, from: changedIDs)
+        case .missingMetadata:
+            occupiedTriggers = Self.occupiedTriggers(in: library)
+        }
         var validatedChanges: [AIHealthResolutionValidatedChange] = []
 
         switch request.kind {

@@ -5,8 +5,12 @@ import Carbon.HIToolbox
 /// Used for ⌥⇧C (Save Selection as Snippet), ⌥⇧R (Rewrite Selection), ⌥⌘Z (Undo Last
 /// Expansion), and ⌃1…⌃9 (insert pinned snippets).
 @MainActor
-final class GlobalHotKeyService {
+final class GlobalHotKeyService: ObservableObject {
     static let shared = GlobalHotKeyService()
+
+    /// Names whose registration failed because another app owns the shortcut; Settings shows
+    /// these as unavailable.
+    @Published private(set) var unavailable: Set<String> = []
 
     struct Shortcut: Hashable {
         var keyCode: UInt32
@@ -55,13 +59,19 @@ final class GlobalHotKeyService {
             0,
             &reference
         )
-        guard status == noErr, let reference else { return false }
+        guard status == noErr, let reference else {
+            unavailable.insert(name)
+            return false
+        }
         registrations[identifier] = Registration(reference: reference, action: action)
         identifiers[name] = identifier
         return true
     }
 
     func unregister(_ name: String) {
+        if unavailable.contains(name) {
+            unavailable.remove(name)
+        }
         guard let identifier = identifiers.removeValue(forKey: name),
               let registration = registrations.removeValue(forKey: identifier)
         else { return }
@@ -70,7 +80,7 @@ final class GlobalHotKeyService {
 
     /// Removes every registration whose name starts with `prefix`, for example "pinned.".
     func unregisterAll(prefix: String) {
-        for name in identifiers.keys where name.hasPrefix(prefix) {
+        for name in Set(identifiers.keys).union(unavailable) where name.hasPrefix(prefix) {
             unregister(name)
         }
     }

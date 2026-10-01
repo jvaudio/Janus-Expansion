@@ -713,7 +713,8 @@ private struct AIProposalChangeGroup: View {
 
 private struct AIProposalChangeRow: View {
     struct Value: Identifiable {
-        let id = UUID()
+        /// Field names are unique within a change group.
+        var id: String { field }
         var field: String
         var before: String
         var after: String

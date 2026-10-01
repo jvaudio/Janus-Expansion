@@ -53,13 +53,19 @@ extension JanusStore {
         }
         // The hot key fires while ⌃ is still down; a synthesized paste or typed text would pick
         // it up, so wait (briefly) for the modifiers to be released.
+        let snippetID = snippet.id
         Task { @MainActor [weak self] in
             for _ in 0..<40 {
                 let held = NSEvent.modifierFlags.intersection([.control, .option, .command, .shift])
                 if held.isEmpty { break }
                 try? await Task.sleep(for: .milliseconds(25))
             }
-            guard let self else { return }
+            // The snippet may have been edited, distrusted, or deleted during the wait.
+            guard let self,
+                  let snippet = self.library.snippets.first(where: { $0.id == snippetID }),
+                  snippet.trust == .trusted,
+                  snippet.insertionMode != .action
+            else { return }
             self.expansionService.insertSnippet(
                 snippet,
                 prefersRichPaste: self.library.manifest.settings.richPasteEnabled,
@@ -251,8 +257,10 @@ final class DiscoveryServices {
     func start() {
         guard pinObservation == nil, let store else { return }
         pinObservation = store.$library
-            .map { library in
-                PinnedSnippetService.pinnedSnippets(in: library)
+            .map { library -> [UUID] in
+                // Turned off in Settings → Insertion: no pins means no ⌃-number hot keys.
+                guard library.manifest.settings.insertion.pinnedShortcutsEnabled else { return [] }
+                return PinnedSnippetService.pinnedSnippets(in: library)
                     .prefix(PinnedSnippetService.maximumShortcuts)
                     .map(\.id)
             }

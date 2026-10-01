@@ -150,6 +150,17 @@ struct LibrarySimilarityTests {
         #expect(LibrarySimilarityService.untaggedSnippetCount(in: library) == 2)
     }
 
+    @Test("duplicate snippet IDs do not stop tag suggestions")
+    func duplicateIDs() {
+        let id = UUID()
+        let first = Snippet(id: id, title: "Console", triggers: [], markdown: "function log(value) { console.log(value) }")
+        let second = Snippet(id: id, title: "Console copy", triggers: [], markdown: "function log(value) { console.log(value) }")
+        var library = JanusLibrary(snippets: [first, second])
+        library.manifest.tags = []
+        library.manifest.folders = []
+        #expect(!LibrarySimilarityService.tagAndFolderSuggestions(in: library).isEmpty)
+    }
+
     @Test("proposes a new tag from the built-in vocabulary when none fit")
     func newTagFromTaxonomy() {
         let snippet = Snippet(title: "Console", triggers: [], markdown: "function log(value) { console.log(value); return value }")

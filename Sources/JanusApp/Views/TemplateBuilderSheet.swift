@@ -1161,9 +1161,13 @@ private struct SelectablePreviewText: NSViewRepresentable {
         let built = attributedString()
         context.coordinator.map = built.map
         if textView.textStorage?.isEqual(to: built.string) != true {
+            // Decorations are new objects on every build, so storage can differ only in
+            // attributes; keep the selection then, and reset it only when the text changed.
+            let keepsSelection = textView.string == built.string.string
+            let previousSelection = textView.selectedRange()
             context.coordinator.isUpdating = true
             textView.textStorage?.setAttributedString(built.string)
-            textView.setSelectedRange(NSRange(location: 0, length: 0))
+            textView.setSelectedRange(keepsSelection ? previousSelection : NSRange(location: 0, length: 0))
             context.coordinator.isUpdating = false
         }
         textView.setAccessibilityLabel(built.string.string)

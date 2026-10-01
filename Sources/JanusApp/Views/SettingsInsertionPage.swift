@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings → Insertion: trigger defaults, per-app insertion profiles, and recovery.
 struct InsertionSettingsPage: View {
     @EnvironmentObject private var store: JanusStore
+    @ObservedObject private var hotKeys = GlobalHotKeyService.shared
     var theme: JanusTheme
     @State private var bypassDraft: String?
     @FocusState private var isBypassFocused: Bool
@@ -75,10 +76,35 @@ struct InsertionSettingsPage: View {
                 theme: theme
             )
 
+            SettingsGroup(title: "Shortcuts", theme: theme) {
+                SettingsToggleRow(
+                    title: "Save Selection  ⌥⇧C  ·  Rewrite  ⌥⇧R",
+                    subtitle: shortcutSubtitle(
+                        ["capture": "⌥⇧C", "rewrite": "⌥⇧R"],
+                        otherwise: "Work in every app. Turn off to type the characters these keys make on your keyboard layout, such as Ç."
+                    ),
+                    isOn: insertionBinding(\.systemWideShortcutsEnabled),
+                    theme: theme
+                )
+                GroupedDivider(theme: theme)
+                SettingsToggleRow(
+                    title: "Insert pinned snippets  ⌃1–9",
+                    subtitle: shortcutSubtitle(
+                        Dictionary(uniqueKeysWithValues: (1...9).map { ("pinned.\($0)", "⌃\($0)") }),
+                        otherwise: "Turn off if you use ⌃-number to switch desktops."
+                    ),
+                    isOn: insertionBinding(\.pinnedShortcutsEnabled),
+                    theme: theme
+                )
+            }
+
             SettingsGroup(title: "Recovery", theme: theme) {
                 SettingsToggleRow(
                     title: "Undo last expansion  ⌥⌘Z",
-                    subtitle: "Only when Janus can verify the app and the inserted text. Otherwise it offers Copy Original — it never deletes text it can’t verify.",
+                    subtitle: shortcutSubtitle(
+                        ["undoExpansion": "⌥⌘Z"],
+                        otherwise: "Only when Janus can verify the app and the inserted text. Otherwise it offers Copy Original — it never deletes text it can’t verify."
+                    ),
                     isOn: insertionBinding(\.undoLastExpansionEnabled),
                     theme: theme
                 )
@@ -95,6 +121,17 @@ struct InsertionSettingsPage: View {
 
     private var insertion: InsertionSettings {
         store.library.manifest.settings.insertion
+    }
+
+    /// Names the shortcuts (registration name → keys) another app already owns, or `otherwise`.
+    private func shortcutSubtitle(_ shortcuts: [String: String], otherwise: String) -> String {
+        let taken = shortcuts
+            .filter { hotKeys.unavailable.contains($0.key) }
+            .sorted { $0.key < $1.key }
+            .map(\.value)
+        guard !taken.isEmpty else { return otherwise }
+        let list = ListFormatter.localizedString(byJoining: taken)
+        return "\(list) \(taken.count == 1 ? "is" : "are") in use by another app, so Janus can’t respond to \(taken.count == 1 ? "it" : "them") outside Janus."
     }
 
     private func insertionBinding<Value>(_ keyPath: WritableKeyPath<InsertionSettings, Value>) -> Binding<Value> {

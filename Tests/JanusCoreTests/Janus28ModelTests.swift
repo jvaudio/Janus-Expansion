@@ -43,6 +43,16 @@ struct Janus28ModelTests {
         #expect(settings.writingCommands == WritingCommand.defaults)
         #expect(settings.backup.versionsPerSnippet == 50)
         #expect(settings.pinnedSnippetIDs.isEmpty)
+
+        // Insertion settings saved before the shortcut switches keep every shortcut on.
+        let insertion = try JSONDecoder().decode(InsertionSettings.self, from: Data(#"{"undoLastExpansionEnabled":false}"#.utf8))
+        #expect(!insertion.undoLastExpansionEnabled)
+        #expect(insertion.systemWideShortcutsEnabled)
+        #expect(insertion.pinnedShortcutsEnabled)
+        var off = InsertionSettings()
+        off.systemWideShortcutsEnabled = false
+        off.pinnedShortcutsEnabled = false
+        #expect(try JSONDecoder().decode(InsertionSettings.self, from: JSONEncoder().encode(off)) == off)
     }
 
     @Test("unlimited backup limits survive a round trip")

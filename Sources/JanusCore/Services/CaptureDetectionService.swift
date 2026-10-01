@@ -474,8 +474,9 @@ public enum CaptureDetectionService {
         return results
     }
 
-    /// The date a bare relative phrase means on `referenceDate`: "today", "tomorrow", or the next
-    /// occurrence of a weekday ("Thursday" on a Thursday is that day; "next Thursday" then is a week later).
+    /// The date a bare relative phrase means on `referenceDate`: "today", "tomorrow", the next
+    /// occurrence of a weekday ("Thursday" on a Thursday is that day; "next Thursday" then is a
+    /// week later), or the previous one for "last Thursday".
     private static func relativeDate(for words: Set<String>, from referenceDate: Date, calendar: Calendar) -> Date? {
         let start = calendar.startOfDay(for: referenceDate)
         if words.contains("today") || words.contains("tonight") { return start }
@@ -488,6 +489,13 @@ public enum CaptureDetectionService {
         ]
         guard let target = words.compactMap({ weekdayNumbers[$0] }).first else { return nil }
         let current = calendar.component(.weekday, from: start)
+        if words.contains("last") {
+            var back = (current - target + 7) % 7
+            if back == 0 {
+                back = 7
+            }
+            return calendar.date(byAdding: .day, value: -back, to: start)
+        }
         var days = (target - current + 7) % 7
         if days == 0, words.contains("next") {
             days = 7
