@@ -44,6 +44,9 @@ struct LiveTextEditor: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.isRichText = false
         textView.importsGraphics = false
+        // Source text takes its fonts from the theme, never from the Fonts panel. With the panel
+        // hooked up, setting `typingAttributes` also reads the storage over the current selection.
+        textView.usesFontPanel = false
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
@@ -83,6 +86,8 @@ struct LiveTextEditor: NSViewRepresentable {
             coordinator.isUpdating = true
             textView.string = text
             coordinator.isUpdating = false
+            // The storage was restyled during the edit; the view-side state follows it here.
+            coordinator.refreshEditorChrome()
         }
 
         if coordinator.styleSignature != previousSignature {
@@ -124,8 +129,14 @@ struct LiveTextEditor: NSViewRepresentable {
             "\(parent.style)-\(parent.showsMarkup)-\(parent.theme.editorFontSignature)-\(parent.theme.isDark)"
         }
 
+        private var styler: LiveMarkdownStyler {
+            LiveMarkdownStyler(theme: parent.theme, style: parent.style, showsMarkup: parent.showsMarkup)
+        }
+
         func textDidChange(_ notification: Notification) {
             guard !isUpdating, let textView = notification.object as? NSTextView else { return }
+            // The edit is complete here, so the text view and layout manager are safe to touch.
+            refreshEditorChrome()
             parent.text = textView.string
         }
 
@@ -147,20 +158,45 @@ struct LiveTextEditor: NSViewRepresentable {
             // Text storage delegate callbacks arrive on the main thread with the text view.
             nonisolated(unsafe) let storage = textStorage
             MainActor.assumeIsolated {
-                restyle(storage)
+                // Only the storage may change here. The text view's selection still describes
+                // the text before this edit and the layout manager has not processed it yet, so
+                // anything that reads either one works on stale ranges. Setting typing
+                // attributes from here threw an NSRangeException whenever a selection was
+                // replaced by shorter text, which left the layout manager out of sync with the
+                // storage and crashed the next redraw.
+                restyleStorage(storage)
             }
         }
 
-        func restyle(_ storage: NSTextStorage? = nil) {
-            guard let storage = storage ?? textView?.textStorage else { return }
-            let styler = LiveMarkdownStyler(theme: parent.theme, style: parent.style, showsMarkup: parent.showsMarkup)
+        /// Restyles the source and brings the text view in line with it. Call this outside of an
+        /// edit: on setup, when the style changes, or after a programmatic text change.
+        func restyle() {
+            guard let storage = textView?.textStorage else { return }
+            restyleStorage(storage)
+            refreshEditorChrome()
+        }
+
+        /// Applies the styler to the text storage only, which is all `didProcessEditing` allows.
+        private func restyleStorage(_ storage: NSTextStorage) {
             cursorRanges = styler.apply(to: storage)
+        }
+
+        /// Typing attributes, caret color, checkbox colors, and the caret token blink. This reads
+        /// the selection and writes temporary attributes, so it must run outside of an edit.
+        func refreshEditorChrome() {
             if let textView {
                 textView.typingAttributes = styler.bodyAttributes
                 textView.insertionPointColor = NSColor(parent.theme.accent)
             }
-            layoutManager?.boxStrokeColor = NSColor(parent.theme.muted)
-            layoutManager?.boxCheckedColor = NSColor(parent.theme.accent)
+            if let layoutManager {
+                layoutManager.boxStrokeColor = NSColor(parent.theme.muted)
+                layoutManager.boxCheckedColor = NSColor(parent.theme.accent)
+                // Drop blink colors left on characters that are no longer part of a caret token,
+                // for example the bar of a `$|$` the user has just typed into.
+                if let length = layoutManager.textStorage?.length, length > 0 {
+                    layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: length))
+                }
+            }
             applyCaretVisibility()
         }
 
