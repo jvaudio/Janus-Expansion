@@ -52,6 +52,8 @@ struct ContentView: View {
     /// Pane and view choices from before the tour, which shows panes as it goes and puts them back after.
     @State private var layoutBeforeTour: LayoutChoices?
     @ObservedObject private var importRouter = ImportSheetRouter.shared
+    @ObservedObject private var triggerEditorRouter = TriggerEditorRouter.shared
+    @State private var isInspectorVisible = false
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
@@ -118,6 +120,9 @@ struct ContentView: View {
             }
             // The design's 10pt window padding sits inside a 1pt window border.
             .padding(11)
+            .onChange(of: layout.showsInspector, initial: true) { _, isShown in
+                isInspectorVisible = isShown
+            }
             .accessibilityHidden(activeSheet != nil)
             .overlay {
                 WindowChromeConfigurator(
@@ -181,6 +186,12 @@ struct ContentView: View {
                 inspectorOverrideRaw = choices.inspectorOverride
                 viewModeRaw = choices.viewMode
                 layoutBeforeTour = nil
+            }
+        }
+        .onChange(of: triggerEditorRouter.request) { _, request in
+            // Show a hidden inspector so the requested trigger editor can open in it.
+            if request != nil, !isInspectorVisible {
+                inspectorOverrideRaw = PaneOverride.shown.rawValue
             }
         }
         .onChange(of: onboarding.currentStepID) { _, _ in

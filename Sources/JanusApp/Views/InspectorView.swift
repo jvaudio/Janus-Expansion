@@ -2,6 +2,26 @@ import AppKit
 import JanusCore
 import SwiftUI
 
+/// Lets other views open the inspector at a trigger's editor, like the editor's "You type" keycap.
+@MainActor
+final class TriggerEditorRouter: ObservableObject {
+    struct Request: Equatable {
+        /// The trigger to expand, or nil to just show the Triggers group.
+        var triggerID: UUID?
+        var token = UUID()
+    }
+
+    static let shared = TriggerEditorRouter()
+
+    @Published var request: Request?
+
+    private init() {}
+
+    func openEditor(for triggerID: UUID?) {
+        request = Request(triggerID: triggerID)
+    }
+}
+
 /// The floating glass inspector: triggers, tags, app scope, package trust, review,
 /// and (for actions) the capability review.
 struct InspectorView: View {
@@ -11,14 +31,17 @@ struct InspectorView: View {
     var snippet: Snippet
     @State private var expandedTriggerID: UUID?
     @State private var expandedScopeIndex: Int?
+    @ObservedObject private var triggerEditorRouter = TriggerEditorRouter.shared
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
 
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // Triggers → Trigger Behavior → Choice Group → Tags → App Scope → Package Trust → History → Review
                 triggersGroup(theme: theme)
+                    .id(Self.triggersGroupID)
                     .onboardingAnchor(.triggers)
                 TriggerBehaviorInspectorGroup(snippet: snippet, theme: theme)
                 ChoiceGroupInspectorGroup(snippet: snippet, theme: theme)
@@ -40,6 +63,14 @@ struct InspectorView: View {
             .padding(.horizontal, 16)
         }
         .scrollIndicators(.automatic)
+        // The inspector may appear because of the request, so handle one already waiting.
+        .onAppear {
+            openRequestedTrigger(scroller: scroller)
+        }
+        .onChange(of: triggerEditorRouter.request) { _, _ in
+            openRequestedTrigger(scroller: scroller)
+        }
+        }
         .foregroundStyle(theme.text)
         .onChange(of: snippet.id) { _, _ in
             expandedTriggerID = nil
@@ -50,6 +81,19 @@ struct InspectorView: View {
     }
 
     // MARK: Triggers
+
+    private static let triggersGroupID = "inspector.triggers"
+
+    private func openRequestedTrigger(scroller: ScrollViewProxy) {
+        guard let request = triggerEditorRouter.request else { return }
+        triggerEditorRouter.request = nil
+        withAnimation(reduceMotion ? nil : .janus(0.2)) {
+            if let triggerID = request.triggerID, snippet.triggers.contains(where: { $0.id == triggerID }) {
+                expandedTriggerID = triggerID
+            }
+            scroller.scrollTo(Self.triggersGroupID, anchor: .top)
+        }
+    }
 
     private func triggersGroup(theme: JanusTheme) -> some View {
         InsetGroup(title: "Triggers", theme: theme) {

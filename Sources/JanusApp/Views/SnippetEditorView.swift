@@ -228,12 +228,24 @@ private struct TwinStrip: View {
     @EnvironmentObject private var store: JanusStore
     var snippet: Snippet
     var theme: JanusTheme
+    @State private var isKeycapHovered = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
                 SectionLabel(text: "You type", theme: theme)
-                Keycap(text: trigger, size: .l, theme: theme, lip: 2)
+                // The trigger is edited in the inspector; the keycap opens it there.
+                Button {
+                    TriggerEditorRouter.shared.openEditor(for: snippet.triggers.first?.id)
+                } label: {
+                    Keycap(text: trigger, size: .l, theme: theme, lip: 2)
+                        .opacity(isKeycapHovered ? 0.8 : 1)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isKeycapHovered = $0 }
+                .help("Edit trigger")
+                .accessibilityLabel("Edit trigger \(trigger)")
             }
             .fixedSize()
 
@@ -263,7 +275,8 @@ private struct TwinStrip: View {
         .background(theme.surface)
         .overlay(alignment: .top) { Rectangle().fill(theme.line).frame(height: 1) }
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
+        // Contain rather than combine, so the keycap stays a button for VoiceOver.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("You type \(trigger), Janus inserts \(output)")
     }
 
