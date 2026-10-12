@@ -52,7 +52,8 @@ struct ContentView: View {
     /// Pane and view choices from before the tour, which shows panes as it goes and puts them back after.
     @State private var layoutBeforeTour: LayoutChoices?
     @ObservedObject private var importRouter = ImportSheetRouter.shared
-    @ObservedObject private var triggerEditorRouter = TriggerEditorRouter.shared
+    /// Per window, so the "You type" keycap opens the trigger editor in its own window.
+    @StateObject private var triggerEditorRouter = TriggerEditorRouter()
     @State private var isInspectorVisible = false
 
     var body: some View {
@@ -209,6 +210,7 @@ struct ContentView: View {
             NSApp.keyWindow?.makeFirstResponder(nil)
         }
         .onboardingTourOverlay(theme: theme, allowedTargets: OnboardingTarget.mainWindowTourTargets)
+        .environmentObject(triggerEditorRouter)
     }
 
     /// One in-window sheet at a time; the fill-in form takes priority because an expansion is waiting on it.
