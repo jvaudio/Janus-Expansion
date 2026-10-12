@@ -228,6 +228,7 @@ private struct TwinStrip: View {
     @EnvironmentObject private var store: JanusStore
     var snippet: Snippet
     var theme: JanusTheme
+    @EnvironmentObject private var triggerEditorRouter: TriggerEditorRouter
     @State private var isKeycapHovered = false
 
     var body: some View {
@@ -236,7 +237,7 @@ private struct TwinStrip: View {
                 SectionLabel(text: "You type", theme: theme)
                 // The trigger is edited in the inspector; the keycap opens it there.
                 Button {
-                    TriggerEditorRouter.shared.openEditor(for: snippet.triggers.first?.id)
+                    triggerEditorRouter.openEditor(for: snippet.triggers.first?.id)
                 } label: {
                     Keycap(text: trigger, size: .l, theme: theme, lip: 2)
                         .opacity(isKeycapHovered ? 0.8 : 1)

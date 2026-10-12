@@ -3,6 +3,7 @@ import JanusCore
 import SwiftUI
 
 /// Lets other views open the inspector at a trigger's editor, like the editor's "You type" keycap.
+/// Each main window owns one, so a request opens the editor in the window it came from.
 @MainActor
 final class TriggerEditorRouter: ObservableObject {
     struct Request: Equatable {
@@ -11,12 +12,9 @@ final class TriggerEditorRouter: ObservableObject {
         var token = UUID()
     }
 
-    static let shared = TriggerEditorRouter()
-
     @Published var request: Request?
 
-    private init() {}
-
+    /// Asks this window's inspector to show the Triggers group and expand `triggerID`'s editor.
     func openEditor(for triggerID: UUID?) {
         request = Request(triggerID: triggerID)
     }
@@ -31,7 +29,7 @@ struct InspectorView: View {
     var snippet: Snippet
     @State private var expandedTriggerID: UUID?
     @State private var expandedScopeIndex: Int?
-    @ObservedObject private var triggerEditorRouter = TriggerEditorRouter.shared
+    @EnvironmentObject private var triggerEditorRouter: TriggerEditorRouter
 
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
@@ -84,6 +82,7 @@ struct InspectorView: View {
 
     private static let triggersGroupID = "inspector.triggers"
 
+    /// Handles a waiting request once: expands its trigger if it belongs to this snippet and scrolls to Triggers.
     private func openRequestedTrigger(scroller: ScrollViewProxy) {
         guard let request = triggerEditorRouter.request else { return }
         triggerEditorRouter.request = nil
