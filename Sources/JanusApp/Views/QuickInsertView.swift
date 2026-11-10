@@ -58,6 +58,7 @@ struct QuickInsertView: View {
         .onReceive(store.semanticIndex.$cards.dropFirst()) { _ in scheduleRecompute() }
         .onReceive(store.semanticIndex.$dismissals.dropFirst()) { _ in scheduleRecompute() }
         .onReceive(store.semanticIndex.$isEmbeddingModelReady.dropFirst()) { _ in scheduleRecompute() }
+        .onReceive(store.semanticIndex.$queryEmbeddingRevision.dropFirst()) { _ in scheduleRecompute() }
         .onChange(of: store.quickInsertSearch) { _, query in
             if let groupID = store.quickInsertChoiceGroupID, query != pickerQuery(for: groupID) {
                 store.quickInsertChoiceGroupID = nil

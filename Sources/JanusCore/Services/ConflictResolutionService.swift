@@ -69,8 +69,8 @@ public enum ConflictResolutionService {
 
         let scope = AppScopeRule(
             bundleIdentifier: focusedApplication.bundleIdentifier,
-            processNameRegex: NSRegularExpression.escapedPattern(for: focusedApplication.processName),
-            windowTitleRegex: focusedApplication.windowTitle.map(NSRegularExpression.escapedPattern(for:)),
+            processNameRegex: focusedApplication.bundleIdentifier == nil ? NSRegularExpression.escapedPattern(for: focusedApplication.processName) : nil,
+            windowTitleRegex: nil,
             isEnabled: true
         )
         guard !library.snippets[index].appScopes.contains(scope) else {
@@ -110,7 +110,7 @@ public enum ConflictResolutionService {
         defaultPrefix: String
     ) -> Int? {
         snippet.triggers.firstIndex { trigger in
-            CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: defaultPrefix) == conflictTrigger
+            CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: defaultPrefix).compare(conflictTrigger, options: .caseInsensitive) == .orderedSame
         }
     }
 

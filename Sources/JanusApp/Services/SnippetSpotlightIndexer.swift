@@ -7,7 +7,10 @@ final class SnippetSpotlightIndexer {
     nonisolated private static let domainIdentifier = "com.janusapp.snippets"
 
     private let index: CSSearchableIndex
-    private var pendingLibrary: JanusLibrary?
+    private var pendingMetadata: [SnippetSearchMetadata]?
+    private var appliedMetadata: [SnippetSearchMetadata]?
+    private var requestedMetadata: [SnippetSearchMetadata]?
+    private var debounceTask: Task<Void, Never>?
     private var isUpdating = false
 
     init(index: CSSearchableIndex = .default()) {
@@ -15,35 +18,44 @@ final class SnippetSpotlightIndexer {
     }
 
     func update(with library: JanusLibrary) {
-        pendingLibrary = library
-        startNextUpdateIfNeeded()
-    }
-
-    private func startNextUpdateIfNeeded() {
-        guard !isUpdating, let library = pendingLibrary else { return }
-        pendingLibrary = nil
-        isUpdating = true
-
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.index.deleteSearchableItems(withDomainIdentifiers: [Self.domainIdentifier])
-                if library.manifest.settings.spotlightIndexingEnabled {
-                    let items = SystemSearchMetadataService.searchableSnippets(in: library).map(Self.searchableItem)
-                    if !items.isEmpty {
-                        try await self.index.indexSearchableItems(items)
-                    }
-                }
-            } catch {
-                NSLog("Janus could not update Spotlight metadata: \(error.localizedDescription)")
-            }
-            self.finishUpdate()
+        let metadata = library.manifest.settings.spotlightIndexingEnabled
+            ? SystemSearchMetadataService.searchableSnippets(in: library) : []
+        guard requestedMetadata != metadata else { return }
+        requestedMetadata = metadata
+        pendingMetadata = metadata
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.startNextUpdateIfNeeded()
         }
     }
 
-    private func finishUpdate() {
-        isUpdating = false
-        startNextUpdateIfNeeded()
+    private func startNextUpdateIfNeeded() {
+        guard !isUpdating, let metadata = pendingMetadata else { return }
+        pendingMetadata = nil
+        isUpdating = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                // Reconcile unknown leftovers once on launch. All later updates are incremental.
+                if appliedMetadata == nil {
+                    try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domainIdentifier])
+                }
+                let delta = SearchMetadataDelta(previous: appliedMetadata ?? [], current: metadata)
+                if !delta.removedIDs.isEmpty {
+                    try await index.deleteSearchableItems(withIdentifiers: delta.removedIDs.map { "snippet:\($0.uuidString)" })
+                }
+                if !delta.changed.isEmpty {
+                    try await index.indexSearchableItems(delta.changed.map(Self.searchableItem))
+                }
+                appliedMetadata = metadata
+            } catch {
+                requestedMetadata = nil // A later update may retry the failed delta.
+                NSLog("Janus could not update Spotlight metadata: \(error.localizedDescription)")
+            }
+            isUpdating = false
+            startNextUpdateIfNeeded()
+        }
     }
 
     nonisolated private static func searchableItem(for metadata: SnippetSearchMetadata) -> CSSearchableItem {

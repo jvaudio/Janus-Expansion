@@ -14,7 +14,7 @@ final class JanusAppIntentBridge {
             return isEnabled ? "Janus expansion is on." : "Janus expansion is paused."
         }
 
-        guard var library = LibraryPersistence.load() else {
+        guard var library = try? LibraryPersistence.load() else {
             return "Open Janus once before changing expansion from Shortcuts."
         }
         library.manifest.settings.expansionEnabled = isEnabled

@@ -59,6 +59,18 @@ struct ContentView: View {
     var body: some View {
         let theme = JanusTheme(settings: store.library.manifest.settings, colorScheme: colorScheme)
 
+        if let error = store.libraryLoadError {
+            VStack(spacing: 16) {
+                Text("Your library could not be opened").font(.title2)
+                Text("The original file has been preserved. Restore a working library.json from a backup, then retry.")
+                Text(error).foregroundStyle(.secondary)
+                HStack {
+                    Button("Show Library File") { LibraryPersistence.revealLibrary() }
+                    Button("Retry") { store.retryLibraryLoad() }
+                }
+            }
+            .padding(32)
+        } else {
         GeometryReader { proxy in
             let layout = WorkspaceLayout(
                 width: proxy.size.width,
@@ -211,6 +223,7 @@ struct ContentView: View {
         }
         .onboardingTourOverlay(theme: theme, allowedTargets: OnboardingTarget.mainWindowTourTargets)
         .environmentObject(triggerEditorRouter)
+        }
     }
 
     /// One in-window sheet at a time; the fill-in form takes priority because an expansion is waiting on it.

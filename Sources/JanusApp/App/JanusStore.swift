@@ -13,14 +13,30 @@ struct HealthAIResolutionAvailability {
 final class JanusStore: ObservableObject {
     @Published var library: JanusLibrary {
         didSet {
+            guard !isRecordingDeletion else { return }
+            expansionService.libraryDidChange()
+            cachedConflictReport = nil
+            cachedConflictsBySnippet = [:]
+            cachedHealthIssues = nil
             guard persistenceEnabled else { return }
-            history.libraryDidChange(from: oldValue, to: library, isSyncedChange: isApplyingSyncedLibrary)
+            if !isApplyingSyncedLibrary {
+                var revised = library
+                SnippetDeletionService.recordChanges(from: oldValue, in: &revised)
+                if revised != library {
+                    isRecordingDeletion = true
+                    library = revised
+                    isRecordingDeletion = false
+                }
+            }
+            if startServices { history.libraryDidChange(from: oldValue, to: library, isSyncedChange: isApplyingSyncedLibrary) }
             scheduleLibrarySave()
-            spotlightIndexer.update(with: library)
-            metricsService.configure(
-                enabled: library.manifest.settings.systemDiagnosticsEnabled,
-                expansionEnabled: library.manifest.settings.expansionEnabled
-            )
+            if startServices { spotlightIndexer.update(with: library) }
+            if startServices {
+                metricsService.configure(
+                    enabled: library.manifest.settings.systemDiagnosticsEnabled,
+                    expansionEnabled: library.manifest.settings.expansionEnabled
+                )
+            }
             if isApplyingSyncedLibrary || isRecordingUsageMetric {
                 return
             }
@@ -101,6 +117,7 @@ final class JanusStore: ObservableObject {
     private var persistenceEnabled = false
     private var isApplyingSyncedLibrary = false
     private var isRecordingUsageMetric = false
+    private var isRecordingDeletion = false
     private var syncStatusPollingTask: Task<Void, Never>?
     private var aiDraftTask: Task<Void, Never>?
     private var healthAIResolutionTask: Task<Void, Never>?
@@ -110,10 +127,35 @@ final class JanusStore: ObservableObject {
     private var isSynchronizingSelection = false
     private let persistenceQueue = DispatchQueue(label: "com.janusapp.library-persistence", qos: .utility)
     private var pendingLibrarySave: DispatchWorkItem?
+    private var cachedConflictReport: ConflictReport?
+    private var cachedConflictsBySnippet: [UUID: TriggerConflict] = [:]
+    private var cachedHealthIssues: (minute: Int, issues: [LibraryHealthIssue])?
     private var persistenceGeneration = 0
+    @Published private(set) var libraryLoadError: String?
+    private var syncOperationInFlight = false
+    private var syncOperationTask: Task<Void, Never>?
+    var syncExecutor = GitHubSyncService.syncWithTimeline
 
-    init(library: JanusLibrary? = nil) {
-        var initialLibrary = LibraryChannelService.normalizedLibrary(library ?? LibraryPersistence.load() ?? SampleLibrary.make())
+    func waitForSyncOperation() async { await syncOperationTask?.value }
+
+    private let libraryFileURL: URL
+    private let startServices: Bool
+
+    init(library: JanusLibrary? = nil, libraryFileURL: URL = LibraryPersistence.libraryURL, startServices: Bool = true) {
+        self.libraryFileURL = libraryFileURL
+        self.startServices = startServices
+        let loaded: JanusLibrary
+        do {
+            loaded = try library ?? LibraryPersistence.load(at: libraryFileURL) ?? SampleLibrary.make()
+        } catch {
+            var unavailable = JanusLibrary()
+            unavailable.manifest.settings.expansionEnabled = false
+            self.library = unavailable
+            self.libraryLoadError = error.localizedDescription
+            self.syncStatus = "Library recovery required"
+            return
+        }
+        var initialLibrary = LibraryChannelService.normalizedLibrary(loaded)
         initialLibrary.manifest.schemaVersion = max(initialLibrary.manifest.schemaVersion, 3)
         BuiltInSnippetCatalog.installIfNeeded(in: &initialLibrary)
         self.library = initialLibrary
@@ -121,13 +163,15 @@ final class JanusStore: ObservableObject {
         applyAIDraftRetention()
         persistenceEnabled = true
         flushLibraryPersistence()
-        history.attach(to: self)
-        profiles.attach(to: self)
-        spotlightIndexer.update(with: self.library)
-        metricsService.configure(
-            enabled: self.library.manifest.settings.systemDiagnosticsEnabled,
-            expansionEnabled: self.library.manifest.settings.expansionEnabled
-        )
+        if startServices {
+            history.attach(to: self)
+            profiles.attach(to: self)
+            spotlightIndexer.update(with: self.library)
+            metricsService.configure(
+                enabled: self.library.manifest.settings.systemDiagnosticsEnabled,
+                expansionEnabled: self.library.manifest.settings.expansionEnabled
+            )
+        }
         self.selectedFolderID = nil
         self.selectedTagID = nil
         self.selectedSnippetID = self.library.snippets.first?.id
@@ -135,17 +179,45 @@ final class JanusStore: ObservableObject {
             self.selectedSnippetIDs = [selectedSnippetID]
             self.selectionAnchorSnippetID = selectedSnippetID
         }
-        JanusAppIntentBridge.shared.store = self
-        startSyncStatusPolling()
+        if startServices {
+            JanusAppIntentBridge.shared.store = self
+            startSyncStatusPolling()
+        }
+    }
+
+    func retryLibraryLoad() {
+        do {
+            guard let recovered = try LibraryPersistence.load(at: libraryFileURL) else {
+                libraryLoadError = "The library file is missing. Restore it from a backup, then retry."
+                return
+            }
+            library = LibraryChannelService.normalizedLibrary(recovered)
+            libraryLoadError = nil
+            persistenceEnabled = true
+            selectedSnippetID = library.snippets.first?.id
+            if startServices {
+                history.attach(to: self)
+                profiles.attach(to: self)
+                spotlightIndexer.update(with: library)
+                JanusAppIntentBridge.shared.store = self
+                startSyncStatusPolling()
+                expansionService.reconfigure()
+            }
+            syncStatus = "Library recovered"
+        } catch {
+            libraryLoadError = error.localizedDescription
+        }
     }
 
     deinit {
+        syncOperationTask?.cancel()
         syncStatusPollingTask?.cancel()
         aiDraftTask?.cancel()
         healthAIResolutionTask?.cancel()
     }
 
     func startExpansionMonitoring() {
+        guard libraryLoadError == nil else { return }
         normalizeTriggers()
         expansionService.onPendingFormRequestChanged = { [weak self] in
             self?.isExpansionFormPresented = self?.expansionService.pendingFormRequest != nil
@@ -383,7 +455,15 @@ final class JanusStore: ObservableObject {
     }
 
     var conflictReport: ConflictReport {
-        ConflictDetector.report(for: library)
+        if let cachedConflictReport { return cachedConflictReport }
+        let report = ConflictDetector.report(for: library)
+        cachedConflictReport = report
+        for conflict in report.triggerConflicts {
+            for id in conflict.snippetIDs where cachedConflictsBySnippet[id] == nil {
+                cachedConflictsBySnippet[id] = conflict
+            }
+        }
+        return report
     }
 
     var expansionHealthSnapshot: ExpansionHealthSnapshot {
@@ -395,7 +475,11 @@ final class JanusStore: ObservableObject {
     }
 
     var libraryHealthIssues: [LibraryHealthIssue] {
-        LibraryHealthService.issues(for: library)
+        let minute = Int(Date().timeIntervalSince1970 / 60)
+        if let cachedHealthIssues, cachedHealthIssues.minute == minute { return cachedHealthIssues.issues }
+        let issues = LibraryHealthService.issues(for: library, conflictReport: conflictReport)
+        cachedHealthIssues = (minute, issues)
+        return issues
     }
 
     var snippetSuggestions: [SnippetSuggestion] {
@@ -600,6 +684,8 @@ final class JanusStore: ObservableObject {
     }
 
     func startGitHubSync() {
+        guard libraryLoadError == nil, !syncOperationInFlight else { return }
+        syncOperationInFlight = true
         let remoteURL = library.manifest.settings.githubRemote ?? ""
         let branch = library.manifest.settings.githubBranch
         let localLibrary = library
@@ -607,13 +693,14 @@ final class JanusStore: ObservableObject {
         syncStatus = "Syncing..."
         syncState = .syncing
 
-        Task { [weak self, localLibrary, remoteURL, branch] in
+        let execute = syncExecutor
+        syncOperationTask = Task { [weak self, localLibrary, remoteURL, branch] in
+            defer { self?.syncOperationInFlight = false }
             do {
-                let result = try await GitHubSyncService.syncWithTimeline(
-                    library: localLibrary,
-                    remoteURL: remoteURL,
-                    branch: branch,
-                    onEvent: { [weak self] event in
+                let result = try await execute(
+                    localLibrary,
+                    remoteURL,
+                    branch, { [weak self] event in
                         Task { @MainActor [weak self] in
                             self?.recordGitHubSyncEvent(event)
                         }
@@ -622,12 +709,13 @@ final class JanusStore: ObservableObject {
                 await MainActor.run {
                     guard let self else { return }
                     self.isApplyingSyncedLibrary = true
-                    self.library = result.library
+                    let changedDuringSync = self.library != localLibrary
+                    self.library = SyncCompletionReconciler.reconcile(base: localLibrary, current: self.library, result: result.library)
                     self.isApplyingSyncedLibrary = false
                     self.pendingGitHubSyncPreview = nil
                     self.gitHubSyncTimeline = result.timeline
-                    self.syncStatus = "Synced with GitHub"
-                    self.syncState = .synced
+                    self.syncStatus = changedDuringSync ? "Sync completed; newer local changes still need syncing" : "Synced with GitHub"
+                    self.syncState = changedDuringSync ? .unsynced : .synced
                 }
             } catch {
                 await MainActor.run {
@@ -644,6 +732,8 @@ final class JanusStore: ObservableObject {
     }
 
     func previewGitHubSync() {
+        guard libraryLoadError == nil, !syncOperationInFlight else { return }
+        syncOperationInFlight = true
         let remoteURL = library.manifest.settings.githubRemote ?? ""
         let branch = library.manifest.settings.githubBranch
         let localLibrary = library
@@ -652,7 +742,8 @@ final class JanusStore: ObservableObject {
         syncStatus = "Building sync preview..."
         syncState = .checking
 
-        Task { [weak self, localLibrary, remoteURL, branch] in
+        syncOperationTask = Task { [weak self, localLibrary, remoteURL, branch] in
+            defer { self?.syncOperationInFlight = false }
             do {
                 let result = try await GitHubSyncService.previewWithTimeline(
                     library: localLibrary,
@@ -1700,7 +1791,8 @@ final class JanusStore: ObservableObject {
     }
 
     func conflict(containing snippetID: UUID) -> TriggerConflict? {
-        ConflictResolutionService.conflict(containing: snippetID, in: library)
+        _ = conflictReport
+        return cachedConflictsBySnippet[snippetID]
     }
 
     func renameConflictingTrigger(snippetID: UUID) {
@@ -1723,7 +1815,7 @@ final class JanusStore: ObservableObject {
     }
 
     func scopeConflictSnippetToCurrentApp(snippetID: UUID) {
-        guard let app = currentFocusedApplication(),
+        guard let app = chooseScopeApplication(),
               ConflictResolutionService.scopeSnippetToFocusedApp(
                 snippetID: snippetID,
                 focusedApplication: app,
@@ -1814,20 +1906,21 @@ final class JanusStore: ObservableObject {
         }
     }
 
-    func captureCurrentAppScope() {
-        guard let app = NSWorkspace.shared.frontmostApplication else {
-            addBlankAppScope()
-            return
-        }
+    private func chooseScopeApplication() -> FocusedApplication? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.prompt = "Allow App"
+        panel.message = "Limit this snippet to the selected app. Deny rules take precedence."
+        guard panel.runModal() == .OK, let url = panel.url,
+              let identifier = Bundle(url: url)?.bundleIdentifier else { return nil }
+        return FocusedApplication(bundleIdentifier: identifier, processName: url.deletingPathExtension().lastPathComponent)
+    }
 
-        let scope = AppScopeRule(
-            bundleIdentifier: app.bundleIdentifier,
-            processNameRegex: app.localizedName ?? app.executableURL?.lastPathComponent,
-            isEnabled: true
-        )
-        updateSelectedSnippet { snippet in
-            snippet.appScopes.append(scope)
-        }
+    func captureCurrentAppScope() {
+        guard let snippetID = selectedSnippetID, let app = chooseScopeApplication() else { return }
+        _ = ConflictResolutionService.scopeSnippetToFocusedApp(snippetID: snippetID, focusedApplication: app, in: &library)
     }
 
     func updateAppScope(_ scope: AppScopeRule, update: (inout AppScopeRule) -> Void) {
@@ -2043,8 +2136,9 @@ final class JanusStore: ObservableObject {
         persistenceGeneration &+= 1
         let generation = persistenceGeneration
         let snapshot = library
+        let fileURL = libraryFileURL
         let workItem = DispatchWorkItem { [weak self] in
-            let errorMessage = LibraryPersistence.saveErrorDescription(snapshot)
+            let errorMessage = LibraryPersistence.saveErrorDescription(snapshot, to: fileURL)
             Task { @MainActor [weak self] in
                 guard let self, generation == self.persistenceGeneration else { return }
                 self.pendingLibrarySave = nil
@@ -2068,7 +2162,7 @@ final class JanusStore: ObservableObject {
         persistenceGeneration &+= 1
         let snapshot = library
         let errorMessage = persistenceQueue.sync {
-            LibraryPersistence.saveErrorDescription(snapshot)
+            LibraryPersistence.saveErrorDescription(snapshot, to: libraryFileURL)
         }
         if let errorMessage {
             syncStatus = "Local save failed: \(errorMessage)"
@@ -2139,6 +2233,7 @@ final class JanusStore: ObservableObject {
     }
 
     func refreshGitHubSyncState() async {
+        guard libraryLoadError == nil, !syncOperationInFlight else { return }
         guard library.manifest.settings.githubRemote?.isEmpty == false else {
             syncState = .notConfigured
             if syncStatus == "Not connected" || syncStatus == "Synced with GitHub" {
@@ -2151,7 +2246,9 @@ final class JanusStore: ObservableObject {
         syncState = .checking
 
         do {
-            let hasUnsyncedChanges = try await GitHubSyncService.hasUnsyncedChanges(library: library)
+            let snapshot = library
+            let hasUnsyncedChanges = try await GitHubSyncService.hasUnsyncedChanges(library: snapshot)
+            guard !syncOperationInFlight, library == snapshot else { return }
             syncState = hasUnsyncedChanges ? .unsynced : .synced
             syncStatus = hasUnsyncedChanges ? "Unsynced local changes" : "Synced with GitHub"
         } catch {

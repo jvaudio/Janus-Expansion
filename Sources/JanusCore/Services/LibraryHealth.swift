@@ -70,6 +70,12 @@ public struct LibraryHealthIssue: Codable, Equatable, Identifiable, Sendable {
     public var message: String
     public var severity: ExpansionDiagnosticSeverity
 
+    /// Health reports are recomputed during view updates. Preserve row identity across reports
+    /// so buttons and entrance animations aren't recreated on every store notification.
+    public var presentationID: String {
+        "\(kind.rawValue)|\(snippetID?.uuidString ?? "library")|\(message)"
+    }
+
     public init(
         id: UUID = UUID(),
         kind: LibraryHealthIssueKind,
@@ -151,10 +157,12 @@ public enum LibraryHealthService {
     public static func issues(
         for library: JanusLibrary,
         now: Date = Date(),
-        staleAfterDays: Int = 90
+        staleAfterDays: Int = 90,
+        conflictReport suppliedReport: ConflictReport? = nil
     ) -> [LibraryHealthIssue] {
         var issues: [LibraryHealthIssue] = []
-        let conflictReport = ConflictDetector.report(for: library)
+        let conflictReport = suppliedReport ?? ConflictDetector.report(for: library)
+        let metricsByID = Dictionary(library.usageMetrics.map { ($0.snippetID, $0) }, uniquingKeysWith: { a, _ in a })
 
         for conflict in conflictReport.triggerConflicts {
             for snippetID in conflict.snippetIDs {
@@ -177,7 +185,7 @@ public enum LibraryHealthService {
         }
 
         for snippet in library.snippets {
-            let metric = library.usageMetrics.first { $0.snippetID == snippet.id }
+            let metric = metricsByID[snippet.id]
 
             if snippet.trust == .packageReviewRequired {
                 issues.append(LibraryHealthIssue(

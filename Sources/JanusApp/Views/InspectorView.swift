@@ -203,11 +203,11 @@ struct InspectorView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Button("Current App") {
+                    Button("Choose App") {
                         store.captureCurrentAppScope()
                     }
                     .buttonStyle(PillButtonStyle(theme: theme, kind: .outline, textStyle: .xs, weight: .emphasized, horizontalPadding: 7, verticalPadding: 7, fillsWidth: true))
-                    .help("Limit this snippet to the frontmost app")
+                    .help("Choose an allowed app for this snippet")
 
                     Button("Add Rule") {
                         store.addBlankAppScope()
@@ -226,7 +226,7 @@ struct InspectorView: View {
         let needsTrust = snippet.trust == .packageReviewRequired || snippet.trust == .untrusted
 
         return InsetGroup(
-            title: "Package Trust",
+            title: "Snippet Trust",
             theme: theme,
             fill: needsTrust ? theme.warn.opacity(0.09) : nil,
             border: needsTrust ? theme.warn.opacity(0.35) : .clear,
@@ -256,8 +256,13 @@ struct InspectorView: View {
                 }
                 .padding(.vertical, 4)
 
-                if needsTrust {
-                    Button("Trust Action") {
+                if needsTrust || snippet.trust == .disabled {
+                    Text(snippet.trust == .disabled
+                         ? "This snippet is disabled and will not expand."
+                         : "Review this snippet before enabling typed expansion.")
+                        .foregroundStyle(theme.muted)
+                        .padding(.top, 10)
+                    Button(snippet.trust == .disabled ? "Enable Snippet" : "Trust Snippet") {
                         store.trustSelectedAction()
                     }
                     .buttonStyle(PillButtonStyle(theme: theme, kind: .primary, textStyle: .s, weight: .emphasized, horizontalPadding: 8, verticalPadding: 8, fillsWidth: true))

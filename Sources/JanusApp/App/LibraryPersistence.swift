@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import JanusCore
 import os
@@ -8,34 +9,29 @@ enum LibraryPersistence {
         category: "LibraryPersistence"
     )
 
-    static func load() -> JanusLibrary? {
-        let url = libraryURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-
-        do {
-            let data = try Data(contentsOf: url)
-            return try decoder.decode(JanusLibrary.self, from: data)
-        } catch {
-            NSLog("Janus could not load local library: \(error.localizedDescription)")
-            return nil
-        }
+    static func load(at url: URL = libraryURL) throws -> JanusLibrary? {
+        try LibraryFileReader.load(from: url)
     }
 
-    static func save(_ library: JanusLibrary) throws {
+    static func revealLibrary() {
+        NSWorkspace.shared.activateFileViewerSelecting([libraryURL])
+    }
+
+    static func save(_ library: JanusLibrary, to url: URL = libraryURL) throws {
         let interval = signposter.beginInterval("Save Library")
         defer { signposter.endInterval("Save Library", interval) }
-        let directory = applicationSupportURL
+        let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try protectDirectory(directory)
 
         let data = try encodedData(library)
-        try data.write(to: libraryURL, options: protectedWriteOptions)
-        try protectFile(libraryURL)
+        try data.write(to: url, options: protectedWriteOptions)
+        try protectFile(url)
     }
 
-    static func saveErrorDescription(_ library: JanusLibrary) -> String? {
+    static func saveErrorDescription(_ library: JanusLibrary, to url: URL = libraryURL) -> String? {
         do {
-            try save(library)
+            try save(library, to: url)
             return nil
         } catch {
             return error.localizedDescription
@@ -69,7 +65,7 @@ enum LibraryPersistence {
             .appendingPathComponent("Janus", isDirectory: true)
     }
 
-    private static var libraryURL: URL {
+    static var libraryURL: URL {
         applicationSupportURL.appendingPathComponent("library.json")
     }
 

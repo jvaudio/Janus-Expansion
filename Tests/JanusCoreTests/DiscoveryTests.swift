@@ -229,7 +229,7 @@ struct ChoiceGroupTests {
 
         // Manual order keeps the stored order.
         group.ranking = .manualOrder
-        #expect(ChoiceGroupService.ranked(group, in: library, focusedApplication: messages, now: now).map(\.snippet.id) == [work.id, personal.id, client.id])
+        #expect(ChoiceGroupService.ranked(group, in: library, focusedApplication: messages, now: now).map(\.snippet.id) == [work.id, personal.id])
     }
 
     @Test("a typed trigger finds its group, ignoring case only when the trigger does")

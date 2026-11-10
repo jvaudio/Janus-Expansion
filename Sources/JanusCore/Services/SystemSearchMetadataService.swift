@@ -24,3 +24,15 @@ public enum SystemSearchMetadataService {
         }
     }
 }
+
+public struct SearchMetadataDelta: Equatable, Sendable {
+    public var removedIDs: [UUID]
+    public var changed: [SnippetSearchMetadata]
+
+    public init(previous: [SnippetSearchMetadata], current: [SnippetSearchMetadata]) {
+        let old = Dictionary(previous.map { ($0.snippetID, $0) }, uniquingKeysWith: { a, _ in a })
+        let newIDs = Set(current.map(\.snippetID))
+        removedIDs = previous.filter { !newIDs.contains($0.snippetID) }.map(\.snippetID)
+        changed = current.filter { old[$0.snippetID] != $0 }
+    }
+}

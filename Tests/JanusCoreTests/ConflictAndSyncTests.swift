@@ -4,6 +4,52 @@ import Testing
 
 @Suite("Conflicts and sync")
 struct ConflictAndSyncTests {
+    @Test("disabling a duplicate removes its health conflict and leaves the other trigger usable")
+    func disablingDuplicateResolvesHealth() throws {
+        let trigger = SnippetTrigger(kind: .exact, value: ":tsk")
+        let active = Snippet(title: "Task", triggers: [trigger], markdown: "- [ ] $|$")
+        let duplicate = Snippet(title: "Duplicate", triggers: [trigger], markdown: "duplicate")
+        var library = JanusLibrary(snippets: [active, duplicate])
+        #expect(ConflictDetector.report(for: library).triggerConflicts.count == 1)
+        #expect(ConflictResolutionService.disableSnippet(snippetID: duplicate.id, in: &library))
+        #expect(ConflictDetector.report(for: library).triggerConflicts.isEmpty)
+        #expect(!LibraryHealthService.issues(for: library).contains { $0.kind == .conflict })
+        let match = try #require(CompiledSnippetMatcher(library: library).match(buffer: ":tsk", focusedApplication: nil))
+        #expect(match.snippet.id == active.id)
+        // Disabled state and resolved warnings survive saving and reopening the library.
+        let reopened = try JSONDecoder().decode(JanusLibrary.self, from: JSONEncoder().encode(library))
+        #expect(ConflictDetector.report(for: reopened).triggerConflicts.isEmpty)
+    }
+
+    @Test("Obsidian task requires explicit trust and preserves the checklist space and cursor")
+    func obsidianTaskTrustAndRendering() throws {
+        var task = Snippet(
+            title: "Obsidian Task",
+            triggers: [SnippetTrigger(kind: .exact, value: ":tsk")],
+            appScopes: [AppScopeRule(bundleIdentifier: "md.obsidian")],
+            markdown: "- [ ] $|$",
+            insertionMode: .markdown,
+            trust: .packageReviewRequired
+        )
+        let obsidian = FocusedApplication(bundleIdentifier: "md.obsidian", processName: "Obsidian")
+        #expect(CompiledSnippetMatcher(snippets: [task], defaultPrefix: ":").match(buffer: ":tsk", focusedApplication: obsidian) == nil)
+        task.trust = .trusted
+        let matcher = CompiledSnippetMatcher(snippets: [task], defaultPrefix: ":")
+        let match = try #require(matcher.match(buffer: ":tsk", focusedApplication: obsidian))
+        #expect(match.insertion.text == "- [ ] ")
+        #expect(match.insertion.cursorOffset == 6)
+    }
+
+    @Test("health rows keep their presentation identity across repeated reports")
+    func stableHealthRows() {
+        let library = JanusLibrary(snippets: [Snippet(title: "Task", triggers: [], markdown: "task")])
+        let now = Date()
+        let first = LibraryHealthService.issues(for: library, now: now).map(\.presentationID)
+        let second = LibraryHealthService.issues(for: library, now: now).map(\.presentationID)
+        #expect(first == second)
+        #expect(Set(first).count == first.count)
+    }
+
     @Test("detects trigger collisions and invalid tag colors")
     func detectsConflicts() {
         let trigger = SnippetTrigger(kind: .prefix, value: "gm", usesDefaultPrefix: true)

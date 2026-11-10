@@ -6,6 +6,7 @@ public enum AppScopeEvaluationStatus: String, Codable, Sendable {
     case allowedByMatchingRule
     case blockedByMatchingRule
     case allowedByDefaultNoMatch
+    case blockedByNoMatch
 }
 
 public struct AppScopeEvaluation: Codable, Equatable, Sendable {
@@ -21,7 +22,7 @@ public struct AppScopeEvaluation: Codable, Equatable, Sendable {
         switch status {
         case .unrestricted, .allowedByMatchingRule, .allowedByDefaultNoMatch:
             return true
-        case .missingFocusedApplication, .blockedByMatchingRule:
+        case .missingFocusedApplication, .blockedByMatchingRule, .blockedByNoMatch:
             return false
         }
     }
@@ -82,24 +83,28 @@ public enum AppScopeEvaluationService {
             )
         }
 
-        for scope in snippet.appScopes where matches(scope, focusedApplication: focusedApplication) {
-            if scope.isEnabled {
-                return AppScopeEvaluation(
-                    status: .allowedByMatchingRule,
-                    message: "Allowed for \(focusedApplication.processName) by app-scope rule."
-                )
-            }
-
-            return AppScopeEvaluation(
-                status: .blockedByMatchingRule,
-                message: "Snippet is disabled for \(focusedApplication.processName)."
-            )
+        let matching = snippet.appScopes.filter { matches($0, focusedApplication: focusedApplication) }
+        if matching.contains(where: { !$0.isEnabled }) {
+            return AppScopeEvaluation(status: .blockedByMatchingRule, message: "Snippet is disabled for \(focusedApplication.processName).")
         }
+        if !matching.isEmpty {
+            return AppScopeEvaluation(status: .allowedByMatchingRule, message: "Allowed for \(focusedApplication.processName) by app-scope rule.")
+        }
+        if snippet.appScopes.contains(where: \.isEnabled) {
+            return AppScopeEvaluation(status: .blockedByNoMatch, message: "This snippet is limited to its allowed apps; \(focusedApplication.processName) does not match.")
+        }
+        return AppScopeEvaluation(status: .allowedByDefaultNoMatch, message: "No deny rule matches \(focusedApplication.processName).")
+    }
 
-        return AppScopeEvaluation(
-            status: .allowedByDefaultNoMatch,
-            message: "No app-scope rule matches \(focusedApplication.processName); snippet remains available by default."
-        )
+    /// Only prove disjointness for explicit bundle-ID allowlists. Regex or deny-only scopes
+    /// remain conservative; arbitrary regular-expression intersection is not decidable here.
+    public static func mayOverlap(_ lhs: Snippet, _ rhs: Snippet) -> Bool {
+        let a = lhs.appScopes.filter(\.isEnabled)
+        let b = rhs.appScopes.filter(\.isEnabled)
+        guard !a.isEmpty, !b.isEmpty,
+              a.allSatisfy({ $0.bundleIdentifier != nil }),
+              b.allSatisfy({ $0.bundleIdentifier != nil }) else { return true }
+        return !Set(a.compactMap(\.bundleIdentifier)).isDisjoint(with: b.compactMap(\.bundleIdentifier))
     }
 
     public static func matches(_ scope: AppScopeRule, focusedApplication: FocusedApplication) -> Bool {

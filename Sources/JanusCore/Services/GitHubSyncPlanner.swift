@@ -186,13 +186,24 @@ public enum GitHubSyncPlanner {
         branch: String,
         generatedAt: Date = Date()
     ) -> GitHubSyncPreview {
+        var local = local
+        var remote = remote
+        let deletions = SnippetDeletionService.merged(local.snippetDeletions, remote.snippetDeletions)
+        local.snippetDeletions = deletions
+        remote.snippetDeletions = deletions
+        let before = local.snippets + remote.snippets
+        SnippetDeletionService.apply(to: &local)
+        SnippetDeletionService.apply(to: &remote)
+        let removed = Set(before.filter { snippet in
+            deletions[snippet.id.uuidString].map { $0 >= snippet.updatedAt } ?? false
+        }.map(\.title)).sorted()
         let localRevisions = local.snippets.map(SnippetRevision.init(snippet:))
         let remoteRevisions = remote.snippets.map(SnippetRevision.init(snippet:))
         let plan = plan(local: localRevisions, remote: remoteRevisions)
         let localByID = Dictionary(local.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let remoteByID = Dictionary(remote.snippets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        var warnings: [String] = []
+        var warnings: [String] = removed.map { "Sync will preserve deletion of \($0)." }
         let changes = plan.decisions.compactMap { decision -> GitHubSyncSnippetChange? in
             switch decision {
             case let .unchanged(id):

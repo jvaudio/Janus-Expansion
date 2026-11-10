@@ -80,7 +80,7 @@ struct CompiledSnippetMatcherTests {
         #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: nil).status == .missingFocusedApplication)
         #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: notes).status == .allowedByMatchingRule)
         #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: terminal).status == .blockedByMatchingRule)
-        #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: safari).status == .allowedByDefaultNoMatch)
+        #expect(AppScopeEvaluationService.evaluate(snippet: scoped, focusedApplication: safari).status == .blockedByNoMatch)
     }
 
     @Test("global app rules block expansion and deny conflicting rules")

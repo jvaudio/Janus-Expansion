@@ -5,7 +5,7 @@ MODE="${1:-run}"
 APP_NAME="Janus"
 BUNDLE_ID="com.janusapp.Janus"
 MIN_SYSTEM_VERSION="14.0"
-SIGNING_IDENTITY_NAME="Janus Local Development Code Signing"
+SIGNING_IDENTITY_NAME="${JANUS_DEVELOPMENT_SIGNING_IDENTITY:-Janus Local Development Code Signing}"
 SIGNING_IMPORT_PASSWORD="janus-local-dev"
 RELEASE_SIGNING_IDENTITY="${JANUS_RELEASE_SIGNING_IDENTITY:-Developer ID Application}"
 APP_VERSION="${JANUS_APP_VERSION:-0.0.0-dev}"
@@ -13,7 +13,9 @@ APP_BUILD="${JANUS_APP_BUILD:-$(git rev-list --count HEAD)}"
 RELEASE_ARCH="${JANUS_RELEASE_ARCH:-$(uname -m)}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIST_DIR="$ROOT_DIR/dist"
+# File Provider folders can reattach Finder metadata while codesign is running.
+# Allow staging outside a synced workspace without moving the source checkout.
+DIST_DIR="${JANUS_DIST_DIR:-$ROOT_DIR/dist}"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
@@ -140,6 +142,9 @@ verify_signed_app() {
 
 remove_appledouble() {
   find "$1" -name '._*' -type f -delete
+  # Finder/File Provider metadata on staged bundles also makes codesign fail.
+  /usr/bin/xattr -dr com.apple.FinderInfo "$1" 2>/dev/null || true
+  /usr/bin/xattr -dr com.apple.ResourceFork "$1" 2>/dev/null || true
 }
 
 sign_sparkle_component() {
@@ -299,7 +304,7 @@ if [[ ! -d "$SPARKLE_FRAMEWORK_SOURCE" ]]; then
   echo "error: Sparkle framework artifact was not resolved at $SPARKLE_FRAMEWORK_SOURCE" >&2
   exit 7
 fi
-/usr/bin/ditto "$SPARKLE_FRAMEWORK_SOURCE" "$APP_FRAMEWORKS/Sparkle.framework"
+/usr/bin/ditto --norsrc --noextattr "$SPARKLE_FRAMEWORK_SOURCE" "$APP_FRAMEWORKS/Sparkle.framework"
 
 if ! /usr/bin/otool -l "$APP_BINARY" | grep -q '@executable_path/../Frameworks'; then
   /usr/bin/install_name_tool -add_rpath '@executable_path/../Frameworks' "$APP_BINARY"
@@ -378,6 +383,7 @@ remove_appledouble "$APP_BUNDLE"
 
 SIGNING_IDENTITY="$(signing_identity)"
 sign_embedded_sparkle
+remove_appledouble "$APP_BUNDLE"
 
 if is_release_mode; then
   /usr/bin/codesign \

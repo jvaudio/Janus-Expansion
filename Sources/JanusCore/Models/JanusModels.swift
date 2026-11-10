@@ -12,25 +12,30 @@ public struct JanusLibrary: Codable, Equatable, Sendable {
     public var manifest: LibraryManifest
     public var snippets: [Snippet]
     public var usageMetrics: [SnippetUsageMetric]
+    public var snippetDeletions: [String: Date]
 
     public init(
         manifest: LibraryManifest = .default,
         snippets: [Snippet] = [],
-        usageMetrics: [SnippetUsageMetric] = []
+        usageMetrics: [SnippetUsageMetric] = [],
+        snippetDeletions: [String: Date] = [:]
     ) {
         self.manifest = manifest
         self.snippets = snippets
         self.usageMetrics = usageMetrics
+        self.snippetDeletions = snippetDeletions
     }
 
     private enum CodingKeys: String, CodingKey {
         case manifest
         case snippets
         case usageMetrics
+        case snippetDeletions
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.snippetDeletions = try container.decodeIfPresent([String: Date].self, forKey: .snippetDeletions) ?? [:]
         self.manifest = try container.decodeIfPresent(LibraryManifest.self, forKey: .manifest) ?? .default
         self.snippets = stableUnique(
             try container.decodeIfPresent([Snippet].self, forKey: .snippets) ?? [],

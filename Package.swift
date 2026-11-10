@@ -27,6 +27,7 @@ let package = Package(
                 .product(name: "Sparkle", package: "Sparkle")
             ]
         ),
+        .testTarget(name: "JanusAppTests", dependencies: ["JanusApp"]),
         .testTarget(
             name: "JanusCoreTests",
             dependencies: ["JanusCore"]

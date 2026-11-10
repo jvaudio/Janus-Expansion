@@ -103,7 +103,7 @@ struct LibraryHealthView: View {
         if issues.isEmpty {
             EmptyHealthCard(text: "Library looks healthy. Conflicts, review items, failures, and stale snippets will appear here.", theme: theme)
         } else {
-            ForEach(Array(issues.enumerated()), id: \.element.id) { index, issue in
+            ForEach(Array(issues.enumerated()), id: \.element.presentationID) { index, issue in
                 if issue.kind == .conflict, let snippetID = issue.snippetID, let conflict = store.conflict(containing: snippetID) {
                     HealthCard(
                         label: issue.kind.label,

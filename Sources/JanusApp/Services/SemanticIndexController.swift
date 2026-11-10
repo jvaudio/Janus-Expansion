@@ -38,7 +38,14 @@ final class SemanticIndexController: ObservableObject {
     private var embedderLoad: Task<SentenceEmbeddingModel?, Never>?
     private var embedderUnavailable = false
     /// Recent query embeddings; Quick Insert recomputes on every keystroke and card change.
-    private var queryVectors: [String: [Float]] = [:]
+    @Published private(set) var queryEmbeddingRevision = 0
+    private lazy var queryScheduler = QueryEmbeddingScheduler(
+        embed: { [weak self] query in
+            guard let model = await self?.loadEmbedder() else { return nil }
+            return await Task.detached(priority: .userInitiated) { try? model.embed(query) }.value
+        },
+        didChange: { [weak self] in self?.queryEmbeddingRevision &+= 1 }
+    )
     private var refinedSinceSave = 0
 
     private static var controllers: [ObjectIdentifier: SemanticIndexController] = [:]
@@ -188,22 +195,13 @@ final class SemanticIndexController: ObservableObject {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard settings.semanticSearchEnabled,
               query.count >= MeaningEmbeddingSearch.minimumQueryLength
-        else { return nil }
-        if let cached = queryVectors[query] {
-            return MeaningEmbedding(model: SentenceEmbeddingModel.identifier, vector: cached)
-        }
-        guard let embedder else {
-            if !embedderUnavailable {
-                Task { _ = await self.loadEmbedder() }
-            }
+        else {
+            queryScheduler.cancel()
             return nil
         }
-        guard let vector = try? embedder.embed(query) else { return nil }
-        if queryVectors.count >= 64 {
-            queryVectors.removeAll(keepingCapacity: true)
+        return queryScheduler.value(for: query).map {
+            MeaningEmbedding(model: SentenceEmbeddingModel.identifier, vector: $0)
         }
-        queryVectors[query] = vector
-        return MeaningEmbedding(model: SentenceEmbeddingModel.identifier, vector: vector)
     }
 
     /// Loads the bundled model off the main actor, once.
@@ -228,6 +226,7 @@ final class SemanticIndexController: ObservableObject {
     // MARK: Building
 
     private func cancelWork() {
+        queryScheduler.cancel(clearCache: true)
         saveWorkItem?.cancel()
         saveWorkItem = nil
         buildTask?.cancel()

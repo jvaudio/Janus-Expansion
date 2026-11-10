@@ -44,9 +44,14 @@ final class ExpansionService: ObservableObject {
     private var lastBufferedInputAt: Date?
     private var lastGlobalAppRuleDenialKey: String?
     private var isExpanding = false
+    private var inputGeneration: UInt64 = 0
     private var libraryProvider: (() -> JanusLibrary)?
     private var cachedMatcher: CompiledSnippetMatcher?
-    private var cachedMatcherSignature: Int?
+    private var matcherBuiltAt: Date?
+    private var matcherHasTimedCollections = false
+    private var cachedNeedsWindowTitle: Bool?
+    private var blockedTriggerIndex: [String: [Snippet]] = [:]
+    private var blockedTriggerLengths: [Int] = []
     private var diagnostics = ExpansionDiagnosticBuffer(capacity: 120)
     /// The focused element the last expansion went into; undo requires the same element.
     private var lastExpansionElement: AXUIElement?
@@ -181,7 +186,10 @@ final class ExpansionService: ObservableObject {
     func reconfigure() {
         resetInputTracking()
         cachedMatcher = nil
-        cachedMatcherSignature = nil
+        matcherBuiltAt = nil
+        cachedNeedsWindowTitle = nil
+        blockedTriggerIndex = [:]
+        blockedTriggerLengths = []
     }
 
     func clearDiagnostics() {
@@ -752,6 +760,7 @@ final class ExpansionService: ObservableObject {
     }
 
     fileprivate func resetInputTracking() {
+        inputGeneration &+= 1
         buffer = ""
         bufferApplicationKey = nil
         lastBufferedInputAt = nil
@@ -766,6 +775,7 @@ final class ExpansionService: ObservableObject {
     }
 
     private func handle(_ input: KeyboardInput, source: String) {
+        inputGeneration &+= 1
         guard !isExpanding else { return }
 
         guard let library = libraryProvider?(), library.manifest.settings.expansionEnabled else {
@@ -773,7 +783,7 @@ final class ExpansionService: ObservableObject {
             return
         }
 
-        let focusedApplication = FocusedApplication.current()
+        let focusedApplication = FocusedApplication.current(includeWindowTitle: needsWindowTitle(in: library))
         guard allowsGlobalExpansion(in: library, focusedApplication: focusedApplication) else { return }
         let applicationKey = focusedApplication.map {
             ($0.bundleIdentifier ?? $0.processName) + "\u{1f}" + $0.processName
@@ -818,6 +828,7 @@ final class ExpansionService: ObservableObject {
         switch outcome {
         case nil:
             if let blocked = blockedTriggerDiagnostic(buffer: buffer, library: library, focusedApplication: focusedApplication) {
+                lastExpansionStatus = blocked.message
                 emit(blocked)
             } else {
                 emit(kind: .matcherMiss, message: "No trusted snippet matched the current buffer.", focusedApplication: focusedApplication)
@@ -1210,6 +1221,8 @@ final class ExpansionService: ObservableObject {
             let pasteInterval = self.performanceSignposter.beginInterval("Paste Expansion")
             let targetProcessIdentifier = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let fieldBefore = FocusedTextState.current()
+            let cursorElement = FocusedTextState.focusedElement()
+            let cursorGeneration = self.inputGeneration
             let secureInputActive = IsSecureEventInputEnabled()
             pasteboard.clearContents()
             let pasteboardOwner = self.write(rendered, to: pasteboard, prefersRichPaste: pastesRichText)
@@ -1229,6 +1242,9 @@ final class ExpansionService: ObservableObject {
             let moveLeftCount = self.caretMoveLeftCount(for: insertion, retypedDelimiter: retypedDelimiter)
             if moveLeftCount > 0 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    guard self.inputGeneration == cursorGeneration,
+                          NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
+                          self.elementsMatch(FocusedTextState.focusedElement(), cursorElement) else { return }
                     self.postLeftArrows(count: moveLeftCount)
                 }
             }
@@ -1362,6 +1378,8 @@ final class ExpansionService: ObservableObject {
         isExpanding = true
         let targetProcessIdentifier = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let fieldBefore = FocusedTextState.current()
+        let targetElement = FocusedTextState.focusedElement()
+        let generation = inputGeneration
         let text = insertion.text + (retypedDelimiter ?? "")
         emit(
             kind: .pasteStarted,
@@ -1373,10 +1391,17 @@ final class ExpansionService: ObservableObject {
         )
 
         Task { @MainActor in
-            let typedCount = await self.typeText(text, perCharacterDelay: perCharacterDelay, targetProcessIdentifier: targetProcessIdentifier)
+            let targetUnchanged = self.inputGeneration == generation
+                && targetProcessIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier
+                && self.elementsMatch(FocusedTextState.focusedElement(), targetElement)
+            let typedCount = targetUnchanged
+                ? await self.typeText(text, perCharacterDelay: perCharacterDelay, targetProcessIdentifier: targetProcessIdentifier)
+                : 0
             let completed = typedCount == text.count
             let moveLeftCount = completed ? self.caretMoveLeftCount(for: insertion, retypedDelimiter: retypedDelimiter) : 0
-            if moveLeftCount > 0 {
+            if moveLeftCount > 0,
+               targetProcessIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+               self.elementsMatch(FocusedTextState.focusedElement(), fieldBefore?.element) {
                 self.postLeftArrows(count: moveLeftCount)
             }
             if completed, recordsUndo, let targetProcessIdentifier {
@@ -1657,39 +1682,48 @@ final class ExpansionService: ObservableObject {
         settleDelay: TimeInterval = 0.035,
         operation: @escaping @MainActor @Sendable () -> Void
     ) {
-        let removeAndContinue: @MainActor @Sendable () -> Void = {
-            if shouldDelete {
-                guard self.canSafelyRemoveTypedTrigger(
-                    triggerText,
-                    from: focusedApplication
-                ) else {
+        let process = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let element = FocusedTextState.focusedElement()
+        let generation = inputGeneration
+        var expectedPrefixAfterDeletion: String?
+        let targetIsCurrent: @MainActor () -> Bool = {
+            if let expectedPrefixAfterDeletion {
+                guard let state = FocusedTextState.current(), state.selectedLength == 0,
+                      InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret) == expectedPrefixAfterDeletion else { return false }
+            }
+            return self.inputGeneration == generation
+                && process == NSWorkspace.shared.frontmostApplication?.processIdentifier
+                && self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
+                && self.elementsMatch(FocusedTextState.focusedElement(), element)
+        }
+        Task { @MainActor in
+            await VerifiedInsertionTransaction.perform(
+                commitDelay: .seconds(shouldDelete ? self.triggerCommitDelay(for: focusedApplication) : 0),
+                settleDelay: .seconds(settleDelay),
+                isTargetCurrent: targetIsCurrent,
+                verifyAndDelete: {
+                    guard shouldDelete else { return true }
+                    guard !triggerText.isEmpty, let state = FocusedTextState.current(), state.selectedLength == 0 else { return false }
+                    let prefix = InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret)
+                    let trigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
+                    guard prefix.hasSuffix(trigger) else { return false }
+                    expectedPrefixAfterDeletion = String(prefix.dropLast(trigger.count))
+                    self.deleteTypedTrigger(characterCount: triggerText.count)
+                    return true
+                },
+                insert: operation,
+                cancel: {
                     self.resetInputTracking()
                     self.isExpanding = false
-                    self.lastExpansionStatus = "Expansion canceled because the trigger or caret moved."
-                    self.emit(
-                        kind: .actionDenied,
-                        severity: .warning,
-                        message: self.lastExpansionStatus,
-                        trigger: triggerText,
-                        focusedApplication: focusedApplication
-                    )
-                    return
+                    if shouldDelete, FocusedTextState.current() == nil {
+                        self.lastExpansionStatus = "This editor does not expose verifiable text. Use Quick Insert, or try the editor's accessible editing mode."
+                    } else {
+                        self.lastExpansionStatus = "Expansion canceled because focus, caret, or input changed."
+                    }
+                    self.emit(kind: .actionDenied, severity: .warning, message: self.lastExpansionStatus, trigger: triggerText, focusedApplication: focusedApplication)
                 }
-                self.deleteTypedTrigger(characterCount: triggerText.count)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay, execute: operation)
+            )
         }
-
-        let commitDelay = shouldDelete ? triggerCommitDelay(for: focusedApplication) : 0
-        guard commitDelay > 0 else {
-            removeAndContinue()
-            return
-        }
-
-        // Electron-backed editors can report a key event before their renderer has
-        // committed it. Deleting immediately can therefore cross a line boundary
-        // while the trigger is still pending in the renderer's input queue.
-        DispatchQueue.main.asyncAfter(deadline: .now() + commitDelay, execute: removeAndContinue)
     }
 
     private func canSafelyRemoveTypedTrigger(
@@ -1922,8 +1956,12 @@ final class ExpansionService: ObservableObject {
     /// returns how many characters were typed.
     private func typeText(_ text: String, perCharacterDelay: Int, targetProcessIdentifier: pid_t?) async -> Int {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return 0 }
+        let element = FocusedTextState.focusedElement()
+        let generation = inputGeneration
         var typed = 0
         for character in text {
+            guard !Task.isCancelled, generation == inputGeneration,
+                  elementsMatch(FocusedTextState.focusedElement(), element) else { break }
             if let targetProcessIdentifier,
                NSWorkspace.shared.frontmostApplication?.processIdentifier != targetProcessIdentifier {
                 break
@@ -2060,50 +2098,40 @@ final class ExpansionService: ObservableObject {
         return keyCodes[scalar].map(CGKeyCode.init)
     }
 
-    private func matcher(for library: JanusLibrary) -> CompiledSnippetMatcher {
-        let signature = matcherSignature(for: library)
-        if let cachedMatcher, cachedMatcherSignature == signature {
+    func libraryDidChange() {
+        // Invalidated by the store once per library revision, never by hashing content on keys.
+        cachedMatcher = nil
+        matcherBuiltAt = nil
+        cachedNeedsWindowTitle = nil
+    }
+
+    func matcher(for library: JanusLibrary) -> CompiledSnippetMatcher {
+        if let cachedMatcher,
+           !matcherHasTimedCollections || Date().timeIntervalSince(matcherBuiltAt ?? .distantPast) < 60 {
             return cachedMatcher
         }
-
         let matcher = CompiledSnippetMatcher(library: library)
         cachedMatcher = matcher
-        cachedMatcherSignature = signature
+        matcherBuiltAt = Date()
+        matcherHasTimedCollections = library.manifest.smartCollections.contains { !($0.prefix ?? "").isEmpty }
+        blockedTriggerIndex = [:]
+        for snippet in library.snippets {
+            for trigger in snippet.triggers where trigger.kind != .regex {
+                let value = CompiledSnippetMatcher.effectiveTrigger(trigger, defaultPrefix: library.manifest.settings.defaultPrefix)
+                guard !value.isEmpty else { continue }
+                blockedTriggerIndex[value, default: []].append(snippet)
+            }
+        }
+        blockedTriggerLengths = Set(blockedTriggerIndex.keys.map(\.count)).sorted(by: >)
         return matcher
     }
 
-    private func matcherSignature(for library: JanusLibrary) -> Int {
-        var hasher = Hasher()
-        hasher.combine(library.manifest.settings.defaultPrefix)
-        hasher.combine(library.manifest.settings.expansionEnabled)
-        var triggerDefaults = library.manifest.settings.insertion
-        triggerDefaults.appProfiles = []
-        hasher.combine(String(describing: triggerDefaults))
-        let prefixedCollections = library.manifest.smartCollections.filter {
-            !($0.prefix ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        if !prefixedCollections.isEmpty {
-            hasher.combine(String(describing: prefixedCollections))
-            hasher.combine(library.manifest.folders.map(\.id))
-            // Usage and review rules change membership over time; rebuild at most once a minute.
-            hasher.combine(Int(Date().timeIntervalSince1970 / 60))
-            hasher.combine(library.usageMetrics.count)
-            hasher.combine(library.manifest.reviewRecords.count)
-        }
-        for snippet in library.snippets {
-            hasher.combine(snippet.id)
-            hasher.combine(snippet.updatedAt)
-            hasher.combine(snippet.trust)
-            hasher.combine(snippet.markdown)
-            hasher.combine(snippet.triggers)
-            hasher.combine(snippet.appScopes)
-            if !prefixedCollections.isEmpty {
-                hasher.combine(snippet.folderID)
-                hasher.combine(snippet.tagIDs)
-                hasher.combine(snippet.channelID)
-            }
-        }
-        return hasher.finalize()
+    private func needsWindowTitle(in library: JanusLibrary) -> Bool {
+        if let cachedNeedsWindowTitle { return cachedNeedsWindowTitle }
+        let needs = library.manifest.appRules.contains { $0.scope.windowTitleRegex != nil }
+            || library.snippets.contains { $0.appScopes.contains { $0.windowTitleRegex != nil } }
+        cachedNeedsWindowTitle = needs
+        return needs
     }
 
     private func startPermissionRefreshTask() {
@@ -2169,19 +2197,16 @@ final class ExpansionService: ObservableObject {
         library: JanusLibrary,
         focusedApplication: FocusedApplication?
     ) -> ExpansionDiagnosticEvent? {
-        for snippet in library.snippets {
-            for trigger in snippet.triggers {
-                let effective = CompiledSnippetMatcher.effectiveTrigger(
-                    trigger,
-                    defaultPrefix: library.manifest.settings.defaultPrefix
-                )
-                guard buffer.hasSuffix(effective) else { continue }
-
+        for length in blockedTriggerLengths where length <= buffer.count {
+            let effective = String(buffer.suffix(length))
+            for snippet in blockedTriggerIndex[effective] ?? [] {
                 if snippet.trust != .trusted {
                     return ExpansionDiagnosticEvent(
                         kind: .trustDenied,
                         severity: .warning,
-                        message: "\(snippet.title) matched \(effective), but it is \(snippet.trust.rawValue).",
+                        message: snippet.trust == .disabled
+                            ? "\(snippet.title) is disabled. Enable it in the snippet inspector to expand \(effective)."
+                            : "\(snippet.title) requires review. Open its inspector and trust the snippet to expand \(effective).",
                         snippetID: snippet.id,
                         snippetTitle: snippet.title,
                         trigger: effective,
@@ -2433,14 +2458,27 @@ private struct FocusedTextState {
     }
 
     private static func state(of focusedElement: AXUIElement) -> FocusedTextState? {
-        var textValue: CFTypeRef?
+        let text = AccessibleEditorText.read(
+            value: {
+                var value: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(focusedElement, kAXValueAttribute as CFString, &value) == .success else { return nil }
+                return value as? String
+            },
+            characterCount: {
+                var value: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(focusedElement, kAXNumberOfCharactersAttribute as CFString, &value) == .success else { return nil }
+                return (value as? NSNumber)?.intValue
+            },
+            textForRange: { range in
+                var range = CFRange(location: range.location, length: range.length)
+                guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+                var value: CFTypeRef?
+                guard AXUIElementCopyParameterizedAttributeValue(focusedElement, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value) == .success else { return nil }
+                return value as? String
+            }
+        )
         var rangeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            focusedElement,
-            kAXValueAttribute as CFString,
-            &textValue
-        ) == .success,
-        let text = textValue as? String,
+        guard let text,
         AXUIElementCopyAttributeValue(
             focusedElement,
             kAXSelectedTextRangeAttribute as CFString,
@@ -2475,7 +2513,7 @@ private struct FocusedTextState {
         )
     }
 
-    private static func focusedElement() -> AXUIElement? {
+    static func focusedElement() -> AXUIElement? {
         let systemWideElement = AXUIElementCreateSystemWide()
         var focusedValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
@@ -2501,13 +2539,13 @@ extension FocusedApplication {
         application?.activate(options: [])
     }
 
-    static func current() -> FocusedApplication? {
+    static func current(includeWindowTitle: Bool = true) -> FocusedApplication? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let applicationElement = AXUIElementCreateApplication(app.processIdentifier)
         var focusedWindow: CFTypeRef?
         var titleValue: CFTypeRef?
         var windowTitle: String?
-        if AXUIElementCopyAttributeValue(applicationElement, kAXFocusedWindowAttribute as CFString, &focusedWindow) == .success,
+        if includeWindowTitle, AXUIElementCopyAttributeValue(applicationElement, kAXFocusedWindowAttribute as CFString, &focusedWindow) == .success,
            let focusedWindow,
            CFGetTypeID(focusedWindow) == AXUIElementGetTypeID() {
             let windowElement = unsafeDowncast(focusedWindow as AnyObject, to: AXUIElement.self)
