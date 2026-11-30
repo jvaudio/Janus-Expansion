@@ -93,8 +93,8 @@ final class ExpansionService: ObservableObject {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, MacPermission.allCases.contains(where: { !self.isTrusted($0) }) else { return }
-                    self.refreshPermissionStatus(prompt: false)
+                    // Always re-check, so revocations show up too. Nothing here prompts.
+                    self?.refreshPermissionStatus(prompt: false)
                 }
             }
         }
