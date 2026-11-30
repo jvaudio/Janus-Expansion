@@ -44,7 +44,7 @@ struct PermissionsSettingsPage: View {
                 )
                 if grantedCount < 3 {
                     SettingsRowRule(theme: theme)
-                    Text("Grant asks macOS first, then opens System Settings if no prompt can appear. If Janus is already listed there and switched on but still shows Required here, select Janus, remove it with −, and click Grant again. Post Events is switched on in the Accessibility list.")
+                    Text("Grant asks macOS first, then opens System Settings if no prompt can appear. If Janus is already listed and switched on but still shows Required here, remove it with − and click Grant again. On macOS 27.3 and later, Accessibility and Post Events are granted in Privacy & Security › System & App Protection Override: click +, add Janus, choose Override System Protections, confirm, then quit and reopen Janus.")
                         .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
