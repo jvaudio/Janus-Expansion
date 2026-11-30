@@ -186,8 +186,13 @@ generate_release_appcast() {
     exit 8
   fi
 
+  local keychain_key_output
   local keychain_public_key
-  keychain_public_key="$("$SPARKLE_GENERATE_KEYS" --account "$SPARKLE_KEY_ACCOUNT" -p 2>/dev/null | /usr/bin/tail -n 1 | /usr/bin/tr -d '[:space:]')"
+  if ! keychain_key_output="$("$SPARKLE_GENERATE_KEYS" --account "$SPARKLE_KEY_ACCOUNT" -p)"; then
+    echo "error: could not read the Sparkle key for account $SPARKLE_KEY_ACCOUNT from the keychain (see the message above)" >&2
+    exit 8
+  fi
+  keychain_public_key="$(printf '%s\n' "$keychain_key_output" | /usr/bin/tail -n 1 | /usr/bin/tr -d '[:space:]')"
   if [[ "$keychain_public_key" != "$SPARKLE_PUBLIC_KEY" ]]; then
     echo "error: the Sparkle key for account $SPARKLE_KEY_ACCOUNT does not match SPARKLE_PUBLIC_KEY ($SPARKLE_PUBLIC_KEY)" >&2
     echo "error: installed copies would reject this update; restore the matching private key before releasing" >&2
