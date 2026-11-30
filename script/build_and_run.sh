@@ -31,7 +31,7 @@ SPARKLE_FRAMEWORK_SOURCE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcf
 SPARKLE_GENERATE_APPCAST="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/generate_appcast"
 SPARKLE_SIGN_UPDATE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/sign_update"
 SPARKLE_FEED_URL="https://github.com/jvaudio/Janus-Expansion/releases/latest/download/appcast.xml"
-SPARKLE_PUBLIC_KEY="MbLRUFAHl3PBS1R2UmwfQAUw+LA8A1/Gge22yq6jBfk="
+SPARKLE_PUBLIC_KEY="9H2tVW4QonIcVIPJnfx+sUfgv/edDkDB9GCwTymUdZ4="
 SPARKLE_KEY_ACCOUNT="${JANUS_SPARKLE_KEY_ACCOUNT:-com.janusapp.Janus}"
 RELEASE_DOWNLOAD_PREFIX="https://github.com/jvaudio/Janus-Expansion/releases/download/v$APP_VERSION/"
 
