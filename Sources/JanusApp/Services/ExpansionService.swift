@@ -40,6 +40,8 @@ final class ExpansionService: ObservableObject {
     private var eventMonitor: Any?
     private var workspaceActivationObserver: NSObjectProtocol?
     private var appActivationObserver: NSObjectProtocol?
+    /// Apps already asked to build their accessibility tree; see `enableAccessibleTextIfNeeded()`.
+    private var manualAccessibilityProcessIdentifiers: Set<pid_t> = []
     /// Permissions already requested since launch. A second Grant click always opens System Settings,
     /// because macOS shows each request prompt at most once per app identity.
     private var permissionsRequestedThisLaunch: Set<MacPermission> = []
@@ -107,6 +109,7 @@ final class ExpansionService: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor in
                     self?.resetInputTracking()
+                    self?.enableAccessibleTextIfNeeded()
                 }
             }
         }
@@ -877,6 +880,7 @@ final class ExpansionService: ObservableObject {
             return
         }
 
+        enableAccessibleTextIfNeeded()
         let focusedApplication = FocusedApplication.current(includeWindowTitle: needsWindowTitle(in: library))
         guard allowsGlobalExpansion(in: library, focusedApplication: focusedApplication) else { return }
         let applicationKey = focusedApplication.map {
@@ -1818,6 +1822,21 @@ final class ExpansionService: ObservableObject {
                 }
             )
         }
+    }
+
+    /// Chromium and Electron apps (Obsidian, VS Code, Slack, browsers) only build their
+    /// accessibility tree when an assistive client asks with `AXManualAccessibility`. Without it
+    /// the focused editor exposes no text, so Janus can't verify the typed trigger and every
+    /// expansion is canceled. Asked once per process, as early as possible, because the tree is
+    /// built asynchronously. Apps that don't know the attribute ignore it.
+    private func enableAccessibleTextIfNeeded() {
+        guard isAccessibilityTrusted,
+              let application = NSWorkspace.shared.frontmostApplication,
+              application.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              manualAccessibilityProcessIdentifiers.insert(application.processIdentifier).inserted
+        else { return }
+        let element = AXUIElementCreateApplication(application.processIdentifier)
+        _ = AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
     private func canSafelyRemoveTypedTrigger(
