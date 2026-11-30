@@ -42,6 +42,8 @@ final class ExpansionService: ObservableObject {
     private var appActivationObserver: NSObjectProtocol?
     /// Apps already asked to build their accessibility tree; see `enableAccessibleTextIfNeeded()`.
     private var manualAccessibilityProcessIdentifiers: Set<pid_t> = []
+    /// When asking a process last failed, so failures are retried at most every 10 seconds.
+    private var manualAccessibilityLastFailure: [pid_t: Date] = [:]
     /// Permissions already requested since launch. A second Grant click always opens System Settings,
     /// because macOS shows each request prompt at most once per app identity.
     private var permissionsRequestedThisLaunch: Set<MacPermission> = []
@@ -1833,10 +1835,19 @@ final class ExpansionService: ObservableObject {
         guard isAccessibilityTrusted,
               let application = NSWorkspace.shared.frontmostApplication,
               application.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              manualAccessibilityProcessIdentifiers.insert(application.processIdentifier).inserted
+              !manualAccessibilityProcessIdentifiers.contains(application.processIdentifier)
         else { return }
-        let element = AXUIElementCreateApplication(application.processIdentifier)
-        _ = AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        let pid = application.processIdentifier
+        if let lastFailure = manualAccessibilityLastFailure[pid], Date().timeIntervalSince(lastFailure) < 10 { return }
+        let element = AXUIElementCreateApplication(pid)
+        if AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+            manualAccessibilityProcessIdentifiers.insert(pid)
+            manualAccessibilityLastFailure[pid] = nil
+        } else {
+            // Apps without the attribute fail here every time; the backoff keeps that cheap.
+            if manualAccessibilityLastFailure.count > 256 { manualAccessibilityLastFailure.removeAll() }
+            manualAccessibilityLastFailure[pid] = Date()
+        }
     }
 
     private func canSafelyRemoveTypedTrigger(
