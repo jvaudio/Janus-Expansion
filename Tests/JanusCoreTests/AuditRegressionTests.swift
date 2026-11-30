@@ -231,6 +231,14 @@ extension AuditRegressionTests {
 }
 
 extension AuditRegressionTests {
+    @Test("diagnostics show an escaped tail of the text before the caret")
+    func diagnosticTail() {
+        #expect(AccessibleEditorText.diagnosticTail(of: "ob") == "\"ob\"")
+        #expect(AccessibleEditorText.diagnosticTail(of: "line\n\u{FFFC}tab\t", limit: 16) == "\"line\\n\\u{FFFC}tab\\t\"")
+        #expect(AccessibleEditorText.diagnosticTail(of: "0123456789", limit: 4) == "\"…6789\"")
+        #expect(AccessibleEditorText.diagnosticTail(of: "") == "\"\"")
+    }
+
     @Test("editors without AXValue use a complete parameterized UTF-16 text range")
     func alternateAccessibleText() {
         let text = "😀 :tsk"
