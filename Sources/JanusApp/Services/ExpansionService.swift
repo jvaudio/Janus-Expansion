@@ -1802,9 +1802,20 @@ final class ExpansionService: ObservableObject {
             guard process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
                   self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
             else { failureReason = "another app became active"; return false }
-            let sameElement = self.elementsMatch(FocusedTextState.focusedElement(), element)
+            let currentElement = FocusedTextState.focusedElement()
+            let sameElement = self.elementsMatch(currentElement, element)
+            // The keystroke fallback needs a real element captured at match time and the same
+            // element now; a missing read must not stand in for "unchanged".
+            let provablySameElement: Bool = {
+                guard let element, let currentElement else { return false }
+                return CFEqual(element, currentElement)
+            }()
             if trustsKeystrokes {
-                guard sameElement else { failureReason = "focus moved to another field"; return false }
+                guard provablySameElement else { failureReason = "focus moved to another field"; return false }
+                if let state = FocusedTextState.current(), state.selectedLength != 0 {
+                    failureReason = "text is selected"
+                    return false
+                }
                 return true
             }
             // The caret's text is the real safety check. Before deletion it must end with the
@@ -1832,7 +1843,10 @@ final class ExpansionService: ObservableObject {
                 if !textVerified {
                     // Only before deletion: once Janus has deleted using a verified read, a
                     // later mismatch means something else changed the text.
-                    guard asyncEditor, expectedPrefixAfterDeletion == nil, sameElement else { return false }
+                    // Never with a selection: the deletion keys would remove it.
+                    guard asyncEditor, expectedPrefixAfterDeletion == nil, provablySameElement,
+                          state?.selectedLength ?? 0 == 0
+                    else { return false }
                     let now = Date()
                     let since = firstUnverifiedRead ?? now
                     firstUnverifiedRead = since
@@ -1850,7 +1864,8 @@ final class ExpansionService: ObservableObject {
             }
             // An autocomplete popup can hand out a different accessibility element for the same
             // editor. Accept that when the text at the caret still verifies.
-            guard sameElement || textVerified else {
+            // Without a deletion there is no text to verify, so the element must match.
+            guard sameElement || (shouldDelete && textVerified) else {
                 failureReason = "focus moved to another field"
                 return false
             }
@@ -1866,6 +1881,10 @@ final class ExpansionService: ObservableObject {
                     guard shouldDelete else { return true }
                     if trustsKeystrokes {
                         guard !triggerText.isEmpty else { return false }
+                        if let state = FocusedTextState.current(), state.selectedLength != 0 {
+                            failureReason = "text is selected"
+                            return false
+                        }
                         self.deleteTypedTrigger(characterCount: triggerText.count)
                         return true
                     }

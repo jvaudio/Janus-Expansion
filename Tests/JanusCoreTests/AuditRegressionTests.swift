@@ -156,6 +156,10 @@ extension AuditRegressionTests {
     @Test("a late-settling editor gets a bounded re-check window before canceling")
     @MainActor
     func settleTimeoutPolling() async {
+        // A fake clock that only moves when the transaction sleeps.
+        let base = ContinuousClock.now
+        var elapsed: Duration = .zero
+        let now = { base.advanced(by: elapsed) }
         // Target verifies on the third check after deletion: within the window, so it pastes.
         var checks = 0
         var events: [String] = []
@@ -165,7 +169,8 @@ extension AuditRegressionTests {
             verifyAndDelete: { events.append("delete"); return true },
             insert: { events.append("paste") },
             cancel: { events.append("cancel") },
-            sleep: { _ in }
+            sleep: { elapsed += $0 },
+            now: now
         )
         #expect(events == ["delete", "paste"])
 
@@ -179,7 +184,8 @@ extension AuditRegressionTests {
             verifyAndDelete: { events.append("delete"); return true },
             insert: { events.append("paste") },
             cancel: { events.append("cancel") },
-            sleep: { _ in sleeps += 1 }
+            sleep: { sleeps += 1; elapsed += $0 },
+            now: now
         )
         #expect(events == ["delete", "cancel"])
         #expect(sleeps == 4)
@@ -193,9 +199,26 @@ extension AuditRegressionTests {
             verifyAndDelete: { events.append("delete"); return true },
             insert: { events.append("paste") },
             cancel: { events.append("cancel") },
-            sleep: { _ in }
+            sleep: { elapsed += $0 },
+            now: now
         )
         #expect(events == ["delete", "paste"])
+
+        // Slow checks count toward the window: with 50 ms per check, the 100 ms window ends after one sleep.
+        checks = 0
+        events = []
+        sleeps = 0
+        await VerifiedInsertionTransaction.perform(
+            commitDelay: .zero, settleDelay: .zero, settleTimeout: .milliseconds(100), pollInterval: .milliseconds(25),
+            isTargetCurrent: { checks += 1; elapsed += .milliseconds(50); return checks == 1 },
+            verifyAndDelete: { events.append("delete"); return true },
+            insert: { events.append("paste") },
+            cancel: { events.append("cancel") },
+            sleep: { sleeps += 1; elapsed += $0 },
+            now: now
+        )
+        #expect(events == ["delete", "cancel"])
+        #expect(sleeps == 1)
 
         // Without a window the old single check still applies.
         checks = 0
@@ -206,7 +229,8 @@ extension AuditRegressionTests {
             verifyAndDelete: { events.append("delete"); return true },
             insert: { events.append("paste") },
             cancel: { events.append("cancel") },
-            sleep: { _ in }
+            sleep: { elapsed += $0 },
+            now: now
         )
         #expect(events == ["delete", "cancel"])
     }
