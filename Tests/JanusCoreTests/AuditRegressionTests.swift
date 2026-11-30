@@ -184,6 +184,19 @@ extension AuditRegressionTests {
         #expect(events == ["delete", "cancel"])
         #expect(sleeps == 4)
 
+        // The editor reports the typed trigger late: deletion waits for it instead of canceling.
+        checks = 0
+        events = []
+        await VerifiedInsertionTransaction.perform(
+            commitDelay: .zero, settleDelay: .zero, settleTimeout: .milliseconds(100), pollInterval: .milliseconds(25),
+            isTargetCurrent: { checks += 1; return checks >= 3 },
+            verifyAndDelete: { events.append("delete"); return true },
+            insert: { events.append("paste") },
+            cancel: { events.append("cancel") },
+            sleep: { _ in }
+        )
+        #expect(events == ["delete", "paste"])
+
         // Without a window the old single check still applies.
         checks = 0
         events = []

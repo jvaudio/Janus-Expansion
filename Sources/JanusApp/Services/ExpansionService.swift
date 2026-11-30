@@ -1786,26 +1786,42 @@ final class ExpansionService: ObservableObject {
         let element = FocusedTextState.focusedElement()
         let generation = inputGeneration
         var expectedPrefixAfterDeletion: String?
+        var failureReason = "the target changed"
         let normalizedTrigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
         let targetIsCurrent: @MainActor () -> Bool = {
-            // The caret's text is the real safety check. Before deletion it must end with the
-            // typed trigger; after deletion it must be exactly what was in front of it.
-            var textVerified = false
-            if let expectedPrefixAfterDeletion {
-                guard let state = FocusedTextState.current(), state.selectedLength == 0,
-                      InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret) == expectedPrefixAfterDeletion else { return false }
-                textVerified = true
-            } else if shouldDelete, !normalizedTrigger.isEmpty, let state = FocusedTextState.current(), state.selectedLength == 0 {
-                textVerified = InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret).hasSuffix(normalizedTrigger)
-            }
-            guard self.inputGeneration == generation,
-                  process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            guard self.inputGeneration == generation else { failureReason = "new input arrived"; return false }
+            guard process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
                   self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
-            else { return false }
-            // An autocomplete popup (Obsidian's emoji suggester opens on ":") can hand out a
-            // different accessibility element for the same editor. Accept that when the text
-            // at the caret still verifies.
-            return self.elementsMatch(FocusedTextState.focusedElement(), element) || textVerified
+            else { failureReason = "another app became active"; return false }
+            // The caret's text is the real safety check. Before deletion it must end with the
+            // typed trigger; after deletion it must be exactly what was in front of it. Editors
+            // such as Obsidian update their accessible text a moment after a key, so the
+            // transaction re-checks this for a short window instead of failing on the first read.
+            var textVerified = !shouldDelete
+            if shouldDelete {
+                guard let state = FocusedTextState.current() else { failureReason = "the editor's text could not be read"; return false }
+                guard state.selectedLength == 0 else { failureReason = "text is selected"; return false }
+                let before = InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret)
+                if let expectedPrefixAfterDeletion {
+                    guard before == expectedPrefixAfterDeletion else {
+                        failureReason = "the text before the cursor didn't match after deleting the trigger"
+                        return false
+                    }
+                } else {
+                    guard !normalizedTrigger.isEmpty, before.hasSuffix(normalizedTrigger) else {
+                        failureReason = "the text before the cursor didn't end with the trigger"
+                        return false
+                    }
+                }
+                textVerified = true
+            }
+            // An autocomplete popup can hand out a different accessibility element for the same
+            // editor. Accept that when the text at the caret still verifies.
+            guard self.elementsMatch(FocusedTextState.focusedElement(), element) || textVerified else {
+                failureReason = "focus moved to another field"
+                return false
+            }
+            return true
         }
         let asyncEditor = requiresAsyncTextInputSettlement(focusedApplication)
         Task { @MainActor in
@@ -1819,7 +1835,10 @@ final class ExpansionService: ObservableObject {
                     guard !triggerText.isEmpty, let state = FocusedTextState.current(), state.selectedLength == 0 else { return false }
                     let prefix = InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret)
                     let trigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
-                    guard prefix.hasSuffix(trigger) else { return false }
+                    guard prefix.hasSuffix(trigger) else {
+                        failureReason = "the text before the cursor didn't end with the trigger"
+                        return false
+                    }
                     expectedPrefixAfterDeletion = String(prefix.dropLast(trigger.count))
                     self.deleteTypedTrigger(characterCount: triggerText.count)
                     return true
@@ -1831,7 +1850,7 @@ final class ExpansionService: ObservableObject {
                     if shouldDelete, FocusedTextState.current() == nil {
                         self.lastExpansionStatus = "This editor does not expose verifiable text. Use Quick Insert, or try the editor's accessible editing mode."
                     } else {
-                        self.lastExpansionStatus = "Expansion canceled because focus, caret, or input changed."
+                        self.lastExpansionStatus = "Expansion canceled because focus, caret, or input changed (\(failureReason))."
                     }
                     self.emit(kind: .actionDenied, severity: .warning, message: self.lastExpansionStatus, trigger: triggerText, focusedApplication: focusedApplication)
                 }
