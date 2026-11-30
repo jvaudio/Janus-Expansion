@@ -188,13 +188,13 @@ final class ExpansionService: ObservableObject {
             }
         }
 
-        let wasInputMonitoringTrusted = isInputMonitoringTrusted
         isAccessibilityTrusted = AXIsProcessTrusted()
         isInputMonitoringTrusted = CGPreflightListenEventAccess()
         isPostEventTrusted = CGPreflightPostEventAccess()
         pasteboardAccessDescription = PasteboardPrivacy.accessDescription(for: .general)
 
-        if isInputMonitoringTrusted && !wasInputMonitoringTrusted {
+        // Retried on every refresh: macOS sometimes allows the tap only a while after the grant.
+        if isInputMonitoringTrusted {
             upgradeToEventTapIfPossible()
         }
 
