@@ -41,9 +41,10 @@ final class ExpansionService: ObservableObject {
     private var workspaceActivationObserver: NSObjectProtocol?
     private var appActivationObserver: NSObjectProtocol?
     /// Apps already asked to build their accessibility tree; see `enableAccessibleTextIfNeeded()`.
-    private var manualAccessibilityProcessIdentifiers: Set<pid_t> = []
+    /// Keyed by process identifier and launch date, so a reused PID counts as a new process.
+    private var manualAccessibilityProcessIdentifiers: Set<String> = []
     /// When asking a process last failed, so failures are retried at most every 10 seconds.
-    private var manualAccessibilityLastFailure: [pid_t: Date] = [:]
+    private var manualAccessibilityLastFailure: [String: Date] = [:]
     /// Permissions already requested since launch. A second Grant click always opens System Settings,
     /// because macOS shows each request prompt at most once per app identity.
     private var permissionsRequestedThisLaunch: Set<MacPermission> = []
@@ -1797,7 +1798,11 @@ final class ExpansionService: ObservableObject {
         var firstUnverifiedRead: Date?
         var trustsKeystrokes = false
         var lastReadDescription = "nothing"
+        // Once focus is seen in another field (without a verified caret), the transaction stays
+        // canceled even if focus comes back before the re-check window ends.
+        var focusLeft = false
         let targetIsCurrent: @MainActor () -> Bool = {
+            guard !focusLeft else { failureReason = "focus moved to another field"; return false }
             guard self.inputGeneration == generation else { failureReason = "new input arrived"; return false }
             guard process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
                   self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
@@ -1810,8 +1815,16 @@ final class ExpansionService: ObservableObject {
                 guard let element, let currentElement else { return false }
                 return CFEqual(element, currentElement)
             }()
+            let provablyDifferentElement: Bool = {
+                guard let element, let currentElement else { return false }
+                return !CFEqual(element, currentElement)
+            }()
             if trustsKeystrokes {
-                guard provablySameElement else { failureReason = "focus moved to another field"; return false }
+                guard provablySameElement else {
+                    focusLeft = true
+                    failureReason = "focus moved to another field"
+                    return false
+                }
                 if let state = FocusedTextState.current(), state.selectedLength != 0 {
                     failureReason = "text is selected"
                     return false
@@ -1841,6 +1854,11 @@ final class ExpansionService: ObservableObject {
                     failureReason = state == nil ? "the editor's text could not be read" : "text is selected"
                 }
                 if !textVerified {
+                    if provablyDifferentElement {
+                        focusLeft = true
+                        failureReason = "focus moved to another field"
+                        return false
+                    }
                     // Only before deletion: once Janus has deleted using a verified read, a
                     // later mismatch means something else changed the text.
                     // Never with a selection: the deletion keys would remove it.
@@ -1866,6 +1884,7 @@ final class ExpansionService: ObservableObject {
             // editor. Accept that when the text at the caret still verifies.
             // Without a deletion there is no text to verify, so the element must match.
             guard sameElement || (shouldDelete && textVerified) else {
+                focusLeft = true
                 failureReason = "focus moved to another field"
                 return false
             }
@@ -1922,19 +1941,23 @@ final class ExpansionService: ObservableObject {
     private func enableAccessibleTextIfNeeded() {
         guard isAccessibilityTrusted,
               let application = NSWorkspace.shared.frontmostApplication,
-              application.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              !manualAccessibilityProcessIdentifiers.contains(application.processIdentifier)
+              application.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return }
         let pid = application.processIdentifier
-        if let lastFailure = manualAccessibilityLastFailure[pid], Date().timeIntervalSince(lastFailure) < 10 { return }
+        let key = "\(pid):\(application.launchDate?.timeIntervalSinceReferenceDate ?? 0)"
+        guard !manualAccessibilityProcessIdentifiers.contains(key) else { return }
+        if let lastFailure = manualAccessibilityLastFailure[key], Date().timeIntervalSince(lastFailure) < 10 { return }
         let element = AXUIElementCreateApplication(pid)
+        // This runs on the main actor; don't let an unresponsive app stall Janus.
+        AXUIElementSetMessagingTimeout(element, 0.5)
         if AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
-            manualAccessibilityProcessIdentifiers.insert(pid)
-            manualAccessibilityLastFailure[pid] = nil
+            if manualAccessibilityProcessIdentifiers.count > 256 { manualAccessibilityProcessIdentifiers.removeAll() }
+            manualAccessibilityProcessIdentifiers.insert(key)
+            manualAccessibilityLastFailure[key] = nil
         } else {
             // Apps without the attribute fail here every time; the backoff keeps that cheap.
             if manualAccessibilityLastFailure.count > 256 { manualAccessibilityLastFailure.removeAll() }
-            manualAccessibilityLastFailure[pid] = Date()
+            manualAccessibilityLastFailure[key] = Date()
         }
     }
 
