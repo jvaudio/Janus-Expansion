@@ -18,15 +18,17 @@ public enum VerifiedInsertionTransaction {
         verifyAndDelete: () -> Bool,
         insert: () -> Void,
         cancel: () -> Void,
-        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        now: () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) async {
-        /// Re-checks the target until it verifies or `settleTimeout` runs out.
+        /// Re-checks the target until it verifies or `settleTimeout` of elapsed time runs out.
+        /// The deadline counts real time, including time spent in `isTargetCurrent()`.
         func waitForTarget() async throws -> Bool {
-            var waited: Duration = .zero
+            let deadline = now().advanced(by: settleTimeout)
             while !Task.isCancelled, !isTargetCurrent() {
-                guard pollInterval > .zero, waited < settleTimeout else { return false }
-                try await sleep(pollInterval)
-                waited += pollInterval
+                let remaining = now().duration(to: deadline)
+                guard pollInterval > .zero, remaining > .zero else { return false }
+                try await sleep(min(pollInterval, remaining))
             }
             return !Task.isCancelled
         }
