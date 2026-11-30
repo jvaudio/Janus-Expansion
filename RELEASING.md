@@ -13,6 +13,14 @@ Janus releases use Developer ID signing, Apple notarization, and Sparkle EdDSA s
 
 3. Preserve the Sparkle private key stored in the login keychain under account `com.janusapp.Janus`. The matching public key is embedded in the Janus app bundle.
 
+   Back it up somewhere outside the Mac, such as a password manager:
+
+   ```bash
+   .build/artifacts/sparkle/Sparkle/bin/generate_keys --account com.janusapp.Janus -x /path/to/janus-sparkle-private.key
+   ```
+
+   Store that file's contents, then delete the file. Restore it on another Mac with `generate_keys --account com.janusapp.Janus -f <file>`. If this key is lost, installed copies can't verify new updates, and everyone has to install the next release by hand. That happened at 0.3.4, when the key was rotated to the public key `9H2tVW4QonIcVIPJnfx+sUfgv/edDkDB9GCwTymUdZ4=`.
+
 Never commit or print the private Sparkle key or Apple credentials.
 
 ## Build release assets

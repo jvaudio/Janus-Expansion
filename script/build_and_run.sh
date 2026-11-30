@@ -30,8 +30,9 @@ SEMANTIC_SEARCH_SOURCE="$ROOT_DIR/Resources/SemanticSearch"
 SPARKLE_FRAMEWORK_SOURCE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 SPARKLE_GENERATE_APPCAST="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/generate_appcast"
 SPARKLE_SIGN_UPDATE="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/sign_update"
+SPARKLE_GENERATE_KEYS="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin/generate_keys"
 SPARKLE_FEED_URL="https://github.com/jvaudio/Janus-Expansion/releases/latest/download/appcast.xml"
-SPARKLE_PUBLIC_KEY="MbLRUFAHl3PBS1R2UmwfQAUw+LA8A1/Gge22yq6jBfk="
+SPARKLE_PUBLIC_KEY="9H2tVW4QonIcVIPJnfx+sUfgv/edDkDB9GCwTymUdZ4="
 SPARKLE_KEY_ACCOUNT="${JANUS_SPARKLE_KEY_ACCOUNT:-com.janusapp.Janus}"
 RELEASE_DOWNLOAD_PREFIX="https://github.com/jvaudio/Janus-Expansion/releases/download/v$APP_VERSION/"
 
@@ -180,8 +181,21 @@ generate_release_appcast() {
   local dmg_name
   local -a appcast_args
 
-  if [[ ! -x "$SPARKLE_GENERATE_APPCAST" || ! -x "$SPARKLE_SIGN_UPDATE" ]]; then
+  if [[ ! -x "$SPARKLE_GENERATE_APPCAST" || ! -x "$SPARKLE_SIGN_UPDATE" || ! -x "$SPARKLE_GENERATE_KEYS" ]]; then
     echo "error: Sparkle release tools were not resolved under $ROOT_DIR/.build/artifacts" >&2
+    exit 8
+  fi
+
+  local keychain_key_output
+  local keychain_public_key
+  if ! keychain_key_output="$("$SPARKLE_GENERATE_KEYS" --account "$SPARKLE_KEY_ACCOUNT" -p)"; then
+    echo "error: could not read the Sparkle key for account $SPARKLE_KEY_ACCOUNT from the keychain (see the message above)" >&2
+    exit 8
+  fi
+  keychain_public_key="$(printf '%s\n' "$keychain_key_output" | /usr/bin/tail -n 1 | /usr/bin/tr -d '[:space:]')"
+  if [[ "$keychain_public_key" != "$SPARKLE_PUBLIC_KEY" ]]; then
+    echo "error: the Sparkle key for account $SPARKLE_KEY_ACCOUNT does not match SPARKLE_PUBLIC_KEY ($SPARKLE_PUBLIC_KEY)" >&2
+    echo "error: installed copies would reject this update; restore the matching private key before releasing" >&2
     exit 8
   fi
 
