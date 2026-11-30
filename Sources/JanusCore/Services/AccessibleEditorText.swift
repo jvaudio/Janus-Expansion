@@ -15,3 +15,32 @@ public enum AccessibleEditorText {
         return text
     }
 }
+
+extension AccessibleEditorText {
+    /// A short, escaped view of the text just before the caret, for Diagnostics. Shows at most
+    /// `limit` characters, with line breaks, tabs and invisible characters spelled out, so a
+    /// mismatch between what was typed and what the editor reports can be seen at a glance.
+    public static func diagnosticTail(of textBeforeCaret: String, limit: Int = 16) -> String {
+        let tail = textBeforeCaret.suffix(max(0, limit))
+        var escaped = ""
+        for scalar in tail.unicodeScalars {
+            switch scalar {
+            case "\n": escaped += "\\n"
+            case "\r": escaped += "\\r"
+            case "\t": escaped += "\\t"
+            case "\"": escaped += "\\\""
+            case "\\": escaped += "\\\\"
+            default:
+                if scalar.properties.generalCategory == .control
+                    || scalar.properties.generalCategory == .format
+                    || scalar.value == 0xFFFC {
+                    escaped += String(format: "\\u{%04X}", scalar.value)
+                } else {
+                    escaped.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        let prefix = textBeforeCaret.count > tail.count ? "…" : ""
+        return "\"" + prefix + escaped + "\""
+    }
+}
