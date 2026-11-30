@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import IOKit.hid
 import JanusCore
 import os
 
@@ -38,6 +39,10 @@ final class ExpansionService: ObservableObject {
     private var runLoopSource: CFRunLoopSource?
     private var eventMonitor: Any?
     private var workspaceActivationObserver: NSObjectProtocol?
+    private var appActivationObserver: NSObjectProtocol?
+    /// Permissions already requested since launch. A second Grant click always opens System Settings,
+    /// because macOS shows each request prompt at most once per app identity.
+    private var permissionsRequestedThisLaunch: Set<MacPermission> = []
     private var permissionRefreshTask: Task<Void, Never>?
     private var buffer = ""
     private var bufferApplicationKey: String?
@@ -79,6 +84,20 @@ final class ExpansionService: ObservableObject {
     func start(libraryProvider: @escaping () -> JanusLibrary) {
         self.libraryProvider = libraryProvider
         refreshPermissionStatus(prompt: false)
+
+        if appActivationObserver == nil {
+            // Pick up permissions granted in System Settings as soon as the user comes back.
+            appActivationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, MacPermission.allCases.contains(where: { !self.isTrusted($0) }) else { return }
+                    self.refreshPermissionStatus(prompt: false)
+                }
+            }
+        }
 
         if workspaceActivationObserver == nil {
             workspaceActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -142,10 +161,14 @@ final class ExpansionService: ObservableObject {
         if let workspaceActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivationObserver)
         }
+        if let appActivationObserver {
+            NotificationCenter.default.removeObserver(appActivationObserver)
+        }
         runLoopSource = nil
         eventTap = nil
         eventMonitor = nil
         workspaceActivationObserver = nil
+        appActivationObserver = nil
         permissionRefreshTask?.cancel()
         permissionRefreshTask = nil
         isMonitoring = false
@@ -156,21 +179,23 @@ final class ExpansionService: ObservableObject {
     }
 
     func refreshPermissionStatus(prompt: Bool) {
-        let options = prompt
-            ? ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            : nil
-        isAccessibilityTrusted = AXIsProcessTrustedWithOptions(options)
+        if prompt {
+            refreshPermissionStatus(prompt: false)
+            // One at a time: each request may open its own System Settings pane.
+            if let missing = MacPermission.allCases.first(where: { !isTrusted($0) }) {
+                requestPermission(missing)
+                return
+            }
+        }
+
+        let wasInputMonitoringTrusted = isInputMonitoringTrusted
+        isAccessibilityTrusted = AXIsProcessTrusted()
         isInputMonitoringTrusted = CGPreflightListenEventAccess()
         isPostEventTrusted = CGPreflightPostEventAccess()
         pasteboardAccessDescription = PasteboardPrivacy.accessDescription(for: .general)
 
-        if prompt {
-            if !isInputMonitoringTrusted {
-                isInputMonitoringTrusted = CGRequestListenEventAccess()
-            }
-            if !isPostEventTrusted {
-                isPostEventTrusted = CGRequestPostEventAccess()
-            }
+        if isInputMonitoringTrusted && !wasInputMonitoringTrusted {
+            upgradeToEventTapIfPossible()
         }
 
         if !isInputMonitoringTrusted {
@@ -181,6 +206,75 @@ final class ExpansionService: ObservableObject {
             lastExpansionStatus = monitorRunningStatus
         }
         emit(kind: .permissionChanged, severity: permissionSeverity, message: permissionSummary)
+    }
+
+    /// Asks macOS for one permission, then opens its System Settings pane whenever the system
+    /// prompt can't appear: the request was already answered (the app is listed but switched off),
+    /// it was already tried since launch, or the permission is Accessibility, whose prompt only
+    /// points at Settings anyway. Without this, Grant does nothing once macOS has an answer on file.
+    func requestPermission(_ permission: MacPermission) {
+        refreshPermissionStatus(prompt: false)
+        guard !isTrusted(permission) else { return }
+
+        let triedThisLaunch = !permissionsRequestedThisLaunch.insert(permission).inserted
+        let promptCanAppear: Bool
+        switch permission {
+        case .accessibility:
+            // The literal value of kAXTrustedCheckOptionPrompt; the C global isn't concurrency-safe in Swift 6.
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+            promptCanAppear = false
+        case .inputMonitoring:
+            promptCanAppear = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeUnknown
+            _ = CGRequestListenEventAccess()
+        case .postEvent:
+            promptCanAppear = IOHIDCheckAccess(kIOHIDRequestTypePostEvent) == kIOHIDAccessTypeUnknown
+            _ = CGRequestPostEventAccess()
+        }
+
+        if triedThisLaunch || !promptCanAppear {
+            openSystemSettings(for: permission)
+        }
+
+        refreshPermissionStatus(prompt: false)
+        emit(
+            kind: .permissionChanged,
+            severity: permissionSeverity,
+            message: "Requested \(permission.title) permission\(triedThisLaunch || !promptCanAppear ? " and opened System Settings" : "")."
+        )
+    }
+
+    func isTrusted(_ permission: MacPermission) -> Bool {
+        switch permission {
+        case .inputMonitoring: isInputMonitoringTrusted
+        case .accessibility: isAccessibilityTrusted
+        case .postEvent: isPostEventTrusted
+        }
+    }
+
+    func openSystemSettings(for permission: MacPermission) {
+        for value in permission.settingsURLs {
+            guard let url = URL(string: value), NSWorkspace.shared.open(url) else { continue }
+            return
+        }
+    }
+
+    /// Input Monitoring granted after launch: replace the NSEvent fallback with the event tap
+    /// so expansion works without a relaunch, when macOS allows creating the tap right away.
+    private func upgradeToEventTapIfPossible() {
+        guard isMonitoring, eventTap == nil else { return }
+        let previousSource = monitorSource
+        startEventTap()
+        guard eventTap != nil else {
+            monitorSource = previousSource
+            return
+        }
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+        lastExpansionStatus = monitorRunningStatus
+        emit(kind: .monitorStarted, message: "Input Monitoring granted; switched to the event tap")
     }
 
     func reconfigure() {
@@ -2558,5 +2652,39 @@ extension FocusedApplication {
             processName: app.localizedName ?? app.executableURL?.lastPathComponent ?? "Unknown",
             windowTitle: windowTitle
         )
+    }
+}
+
+/// The three macOS privacy permissions Janus needs for text expansion.
+enum MacPermission: String, CaseIterable, Sendable {
+    case inputMonitoring
+    case accessibility
+    case postEvent
+
+    var title: String {
+        switch self {
+        case .inputMonitoring: "Input Monitoring"
+        case .accessibility: "Accessibility"
+        case .postEvent: "Post Events"
+        }
+    }
+
+    /// The System Settings pane where the user switches this permission on, most specific first.
+    /// Post Events has no pane of its own: macOS lists it under Accessibility.
+    var settingsURLs: [String] {
+        switch self {
+        case .inputMonitoring:
+            [
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ListenEvent",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy"
+            ]
+        case .accessibility, .postEvent:
+            [
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                "x-apple.systempreferences:com.apple.preference.security?Privacy"
+            ]
+        }
     }
 }

@@ -20,7 +20,7 @@ struct PermissionsSettingsPage: View {
                     tileColor: Color(hex: "#0A84FF"),
                     isGranted: expansionService.isInputMonitoringTrusted,
                     theme: theme,
-                    grant: requestPermissions
+                    grant: { store.requestExpansionPermission(.inputMonitoring) }
                 )
                 SettingsRowRule(theme: theme)
                 PermissionRow(
@@ -30,7 +30,7 @@ struct PermissionsSettingsPage: View {
                     tileColor: Color(hex: "#5E5CE6"),
                     isGranted: expansionService.isAccessibilityTrusted,
                     theme: theme,
-                    grant: requestPermissions
+                    grant: { store.requestExpansionPermission(.accessibility) }
                 )
                 SettingsRowRule(theme: theme)
                 PermissionRow(
@@ -40,8 +40,17 @@ struct PermissionsSettingsPage: View {
                     tileColor: Color(hex: "#30B0C7"),
                     isGranted: expansionService.isPostEventTrusted,
                     theme: theme,
-                    grant: requestPermissions
+                    grant: { store.requestExpansionPermission(.postEvent) }
                 )
+                if grantedCount < 3 {
+                    SettingsRowRule(theme: theme)
+                    Text("Grant asks macOS first, then opens System Settings if no prompt can appear. If Janus is already listed there and switched on but still shows Required here, select Janus, remove it with −, and click Grant again. Post Events is switched on in the Accessibility list.")
+                        .janusFont(theme, .xs)
+                        .foregroundStyle(theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 18)
+                }
             }
 
             SettingsGroup(title: "Expansion monitor", theme: theme) {
@@ -84,7 +93,7 @@ struct PermissionsSettingsPage: View {
                         .help("Expand :gm into the frontmost app without typing it")
 
                         Button {
-                            store.refreshExpansionPermission(prompt: true)
+                            store.refreshExpansionPermission(prompt: false)
                         } label: {
                             Text("Refresh Permissions")
                                 // Bordered pills are already 2pt taller than the primary one.
@@ -192,21 +201,9 @@ struct PermissionsSettingsPage: View {
         return "\(keys) · \(lastKey)"
     }
 
-    private func requestPermissions() {
-        store.refreshExpansionPermission(prompt: true)
-    }
-
     private func openPrivacyAndSecurity() {
-        let urls = [
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-            "x-apple.systempreferences:com.apple.preference.security?Privacy"
-        ]
-
-        for value in urls {
-            guard let url = URL(string: value), NSWorkspace.shared.open(url) else { continue }
-            break
-        }
+        let missing = MacPermission.allCases.first { !expansionService.isTrusted($0) }
+        store.openSystemSettings(for: missing ?? .accessibility)
     }
 }
 
