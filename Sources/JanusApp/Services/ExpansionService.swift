@@ -211,7 +211,7 @@ final class ExpansionService: ObservableObject {
     /// Asks macOS for one permission, then opens its System Settings pane whenever the system
     /// prompt can't appear: the request was already answered (the app is listed but switched off),
     /// it was already tried since launch, or the permission is Accessibility, whose prompt only
-    /// points at Settings anyway. Without this, Grant does nothing once macOS has an answer on file.
+    /// points at Settings anyway (and on macOS 27.3 and later never appears at all). Without this, Grant does nothing once macOS has an answer on file.
     func requestPermission(_ permission: MacPermission) {
         refreshPermissionStatus(prompt: false)
         guard !isTrusted(permission) else { return }
@@ -2670,7 +2670,9 @@ enum MacPermission: String, CaseIterable, Sendable {
     }
 
     /// The System Settings pane where the user switches this permission on, most specific first.
-    /// Post Events has no pane of its own: macOS lists it under Accessibility.
+    /// Post Events has no pane of its own: macOS lists it under Accessibility. On macOS 27.3 and
+    /// later, Privacy_Accessibility opens "System & App Protection Override", where ordinary apps
+    /// now get this access; the Accessibility page itself only lists assistive apps.
     var settingsURLs: [String] {
         switch self {
         case .inputMonitoring:
