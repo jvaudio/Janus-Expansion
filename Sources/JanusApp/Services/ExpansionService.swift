@@ -1786,20 +1786,33 @@ final class ExpansionService: ObservableObject {
         let element = FocusedTextState.focusedElement()
         let generation = inputGeneration
         var expectedPrefixAfterDeletion: String?
+        let normalizedTrigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
         let targetIsCurrent: @MainActor () -> Bool = {
+            // The caret's text is the real safety check. Before deletion it must end with the
+            // typed trigger; after deletion it must be exactly what was in front of it.
+            var textVerified = false
             if let expectedPrefixAfterDeletion {
                 guard let state = FocusedTextState.current(), state.selectedLength == 0,
                       InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret) == expectedPrefixAfterDeletion else { return false }
+                textVerified = true
+            } else if shouldDelete, !normalizedTrigger.isEmpty, let state = FocusedTextState.current(), state.selectedLength == 0 {
+                textVerified = InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret).hasSuffix(normalizedTrigger)
             }
-            return self.inputGeneration == generation
-                && process == NSWorkspace.shared.frontmostApplication?.processIdentifier
-                && self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
-                && self.elementsMatch(FocusedTextState.focusedElement(), element)
+            guard self.inputGeneration == generation,
+                  process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
+            else { return false }
+            // An autocomplete popup (Obsidian's emoji suggester opens on ":") can hand out a
+            // different accessibility element for the same editor. Accept that when the text
+            // at the caret still verifies.
+            return self.elementsMatch(FocusedTextState.focusedElement(), element) || textVerified
         }
+        let asyncEditor = requiresAsyncTextInputSettlement(focusedApplication)
         Task { @MainActor in
             await VerifiedInsertionTransaction.perform(
                 commitDelay: .seconds(shouldDelete ? self.triggerCommitDelay(for: focusedApplication) : 0),
                 settleDelay: .seconds(settleDelay),
+                settleTimeout: shouldDelete && asyncEditor ? .milliseconds(500) : .zero,
                 isTargetCurrent: targetIsCurrent,
                 verifyAndDelete: {
                     guard shouldDelete else { return true }

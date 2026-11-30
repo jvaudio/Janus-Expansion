@@ -153,6 +153,51 @@ extension AuditRegressionTests {
         #expect(!pasted && canceled)
     }
 
+    @Test("a late-settling editor gets a bounded re-check window before canceling")
+    @MainActor
+    func settleTimeoutPolling() async {
+        // Target verifies on the third check after deletion: within the window, so it pastes.
+        var checks = 0
+        var events: [String] = []
+        await VerifiedInsertionTransaction.perform(
+            commitDelay: .zero, settleDelay: .zero, settleTimeout: .milliseconds(100), pollInterval: .milliseconds(25),
+            isTargetCurrent: { checks += 1; return checks == 1 || checks >= 4 },
+            verifyAndDelete: { events.append("delete"); return true },
+            insert: { events.append("paste") },
+            cancel: { events.append("cancel") },
+            sleep: { _ in }
+        )
+        #expect(events == ["delete", "paste"])
+
+        // Target never verifies again: the window runs out and it cancels without pasting.
+        checks = 0
+        events = []
+        var sleeps = 0
+        await VerifiedInsertionTransaction.perform(
+            commitDelay: .zero, settleDelay: .zero, settleTimeout: .milliseconds(100), pollInterval: .milliseconds(25),
+            isTargetCurrent: { checks += 1; return checks == 1 },
+            verifyAndDelete: { events.append("delete"); return true },
+            insert: { events.append("paste") },
+            cancel: { events.append("cancel") },
+            sleep: { _ in sleeps += 1 }
+        )
+        #expect(events == ["delete", "cancel"])
+        #expect(sleeps == 4)
+
+        // Without a window the old single check still applies.
+        checks = 0
+        events = []
+        await VerifiedInsertionTransaction.perform(
+            commitDelay: .zero, settleDelay: .zero,
+            isTargetCurrent: { checks += 1; return checks == 1 },
+            verifyAndDelete: { events.append("delete"); return true },
+            insert: { events.append("paste") },
+            cancel: { events.append("cancel") },
+            sleep: { _ in }
+        )
+        #expect(events == ["delete", "cancel"])
+    }
+
     @Test("query inference is asynchronous, cached, and invalidated on cancel")
     @MainActor
     func queryScheduler() async {
