@@ -2083,6 +2083,15 @@ final class JanusStore: ObservableObject {
         syncExpansionServiceStatus()
     }
 
+    func requestExpansionPermission(_ permission: MacPermission) {
+        expansionService.requestPermission(permission)
+        syncExpansionServiceStatus()
+    }
+
+    func openSystemSettings(for permission: MacPermission) {
+        expansionService.openSystemSettings(for: permission)
+    }
+
     func runManualExpansionTest() {
         normalizeTriggers()
         expansionService.runManualExpansionTest(library: library)
