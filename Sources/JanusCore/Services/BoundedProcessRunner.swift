@@ -41,7 +41,8 @@ public enum BoundedProcessRunner {
         currentDirectoryURL: URL? = nil,
         environment: [String: String]? = nil,
         timeoutSeconds: TimeInterval = 120,
-        maximumOutputBytes: Int = maximumCapturedOutputBytes
+        maximumOutputBytes: Int = maximumCapturedOutputBytes,
+        standardOutputFile: FileHandle? = nil
     ) async throws -> BoundedProcessResult {
         guard timeoutSeconds.isFinite, timeoutSeconds > 0 else {
             throw BoundedProcessRunnerError.invalidTimeout
@@ -56,7 +57,8 @@ public enum BoundedProcessRunner {
                 currentDirectoryURL: currentDirectoryURL,
                 environment: environment,
                 timeoutSeconds: timeout,
-                maximumOutputBytes: captureLimit
+                maximumOutputBytes: captureLimit,
+                standardOutputFile: standardOutputFile
             )
         }.value
     }
@@ -67,7 +69,8 @@ public enum BoundedProcessRunner {
         currentDirectoryURL: URL?,
         environment: [String: String]?,
         timeoutSeconds: TimeInterval,
-        maximumOutputBytes: Int
+        maximumOutputBytes: Int,
+        standardOutputFile: FileHandle?
     ) throws -> BoundedProcessResult {
         let outputPipe = Pipe()
         let errorPipe = Pipe()
@@ -76,7 +79,7 @@ public enum BoundedProcessRunner {
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectoryURL
         process.environment = environment
-        process.standardOutput = outputPipe
+        process.standardOutput = standardOutputFile ?? outputPipe.fileHandleForWriting
         process.standardError = errorPipe
 
         let termination = DispatchSemaphore(value: 0)

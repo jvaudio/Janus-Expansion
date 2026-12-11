@@ -40,7 +40,7 @@ extension JanusStore {
     /// change. Also starts the other discovery services: the meaning index and the one-time
     /// default smart collections.
     func installPinnedHotKeys() {
-        DiscoveryServices.shared(for: self).start()
+        discoveryServices.start()
     }
 
     /// ⌃`number`: inserts the pinned snippet into the frontmost app. Snippets that are not
@@ -142,26 +142,20 @@ extension JanusStore {
         library.manifest.choiceGroups.removeAll { $0.id == groupID }
     }
 
-    /// When `match` is a choice-group trigger, opens Quick Insert as the group's picker and
-    /// returns true so the expansion service removes the typed trigger instead of expanding.
-    /// Needs at least two trusted choices allowed in the focused app; otherwise the snippet
-    /// expands as usual.
-    func presentChoiceGroupIfNeeded(for match: MatchResult, focusedApplication: FocusedApplication?) -> Bool {
+    /// Resolve the picker now, then present it after trigger removal succeeds.
+    func choiceGroupCompletion(for match: MatchResult, focusedApplication: FocusedApplication?) -> (@MainActor @Sendable () -> Void)? {
         // `matchedText` is the trigger as typed; with Ignore or Propagate case it can differ in
         // case from the group trigger, so the lookup compares case-insensitively then.
         guard let group = ChoiceGroupService.group(forMatched: match.trigger, typed: match.matchedText, in: library),
               ChoiceGroupService.ranked(group, in: library, focusedApplication: focusedApplication).count >= 2,
               // The picker lives in the main window; without one, the snippet expands as usual.
               MainWindow.current != nil
-        else { return false }
+        else { return nil }
 
         let groupID = group.id
-        // The expansion service deletes the typed trigger in the original app first; Janus comes
-        // forward only after those keystrokes have landed.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        return { [weak self] in
             self?.openChoicePicker(groupID: groupID, focusedApplication: focusedApplication)
         }
-        return true
     }
 
     private func openChoicePicker(groupID: UUID, focusedApplication: FocusedApplication?) {
@@ -220,23 +214,11 @@ extension JanusStore {
 /// `JanusStore` itself.
 @MainActor
 final class DiscoveryServices {
-    private static var instances: [ObjectIdentifier: DiscoveryServices] = [:]
-
-    static func shared(for store: JanusStore) -> DiscoveryServices {
-        let key = ObjectIdentifier(store)
-        if let existing = instances[key] {
-            return existing
-        }
-        let services = DiscoveryServices(store: store)
-        instances[key] = services
-        return services
-    }
-
     private weak var store: JanusStore?
     private var pinObservation: AnyCancellable?
     private var registeredPins: [UUID] = []
 
-    private init(store: JanusStore) {
+    init(store: JanusStore) {
         self.store = store
     }
 

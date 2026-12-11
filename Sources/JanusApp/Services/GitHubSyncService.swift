@@ -2,8 +2,12 @@ import Foundation
 import JanusCore
 
 enum GitHubSyncService {
-    static func hasUnsyncedChanges(library: JanusLibrary) async throws -> Bool {
-        let syncFileURL = LibraryPersistence.syncRepositoryURL.appendingPathComponent("library.json")
+    static func hasUnsyncedChanges(library: JanusLibrary, legacyRepositoryURL: URL = LibraryPersistence.syncRepositoryURL) async throws -> Bool {
+        let remote = try PackageSourcePolicy.normalizedRemoteURL(library.manifest.settings.githubRemote ?? "")
+        let branch = try normalizedBranch(library.manifest.settings.githubBranch)
+        let repositoryURL = try await repository(for: remote, branch: branch, legacy: legacyRepositoryURL)
+        let syncFileURL = repositoryURL.appendingPathComponent("library.json")
+        try requireType(.typeRegular, at: syncFileURL)
         guard FileManager.default.fileExists(atPath: syncFileURL.path) else {
             return true
         }
@@ -13,29 +17,28 @@ enum GitHubSyncService {
             return true
         }
 
-        let gitDirectory = LibraryPersistence.syncRepositoryURL.appendingPathComponent(".git", isDirectory: true)
+        let gitDirectory = repositoryURL.appendingPathComponent(".git", isDirectory: true)
         guard FileManager.default.fileExists(atPath: gitDirectory.path) else {
             return true
         }
 
-        let status = try await runGit(["status", "--porcelain"], in: LibraryPersistence.syncRepositoryURL, allowFailure: true)
+        let status = try await runGit(["status", "--porcelain"], in: repositoryURL)
         if !status.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return true
         }
 
-        let ahead = try await runGit(["rev-list", "--count", "@{upstream}..HEAD"], in: LibraryPersistence.syncRepositoryURL, allowFailure: true)
-        if ahead.exitCode == 0,
-           Int(ahead.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 > 0 {
+        let ahead = try await runGit(["rev-list", "--count", "@{upstream}..HEAD"], in: repositoryURL, allowFailure: true)
+        guard ahead.exitCode == 0, let count = Int(ahead.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             return true
         }
-
-        return false
+        return count > 0
     }
 
     static func previewWithTimeline(
         library: JanusLibrary,
         remoteURL: String,
         branch: String,
+        legacyRepositoryURL: URL = LibraryPersistence.syncRepositoryURL,
         onEvent: @escaping @Sendable (GitHubSyncTimelineEvent) -> Void = { _ in }
     ) async throws -> GitHubSyncPreviewResult {
         var timeline: [GitHubSyncTimelineEvent] = []
@@ -46,7 +49,7 @@ enum GitHubSyncService {
 
         let remote = try PackageSourcePolicy.normalizedRemoteURL(remoteURL)
         let branch = try normalizedBranch(branch)
-        let repositoryURL = LibraryPersistence.syncRepositoryURL
+        let repositoryURL = try await repository(for: remote, branch: branch, legacy: legacyRepositoryURL)
 
         append(GitHubSyncTimelineEvent(
             phase: .repositoryPrepared,
@@ -111,6 +114,7 @@ enum GitHubSyncService {
         library: JanusLibrary,
         remoteURL: String,
         branch: String,
+        legacyRepositoryURL: URL = LibraryPersistence.syncRepositoryURL,
         onEvent: @escaping @Sendable (GitHubSyncTimelineEvent) -> Void = { _ in }
     ) async throws -> GitHubSyncRunResult {
         var timeline: [GitHubSyncTimelineEvent] = []
@@ -122,7 +126,7 @@ enum GitHubSyncService {
         let remote = try PackageSourcePolicy.normalizedRemoteURL(remoteURL)
         let branch = try normalizedBranch(branch)
 
-        let repositoryURL = LibraryPersistence.syncRepositoryURL
+        let repositoryURL = try await repository(for: remote, branch: branch, legacy: legacyRepositoryURL)
         append(GitHubSyncTimelineEvent(
             phase: .repositoryPrepared,
             status: .started,
@@ -168,8 +172,8 @@ enum GitHubSyncService {
 
         let syncFileURL = repositoryURL.appendingPathComponent("library.json")
         let mergedLibrary: JanusLibrary
-        if FileManager.default.fileExists(atPath: syncFileURL.path),
-           let remoteLibrary = try? LibraryPersistence.load(from: syncFileURL) {
+        try requireType(.typeRegular, at: syncFileURL)
+        if let remoteLibrary = try LibraryPersistence.load(at: syncFileURL) {
             try importRemoteAssets(for: remoteLibrary, from: repositoryURL)
             append(GitHubSyncTimelineEvent(
                 phase: .mergedLibrary,
@@ -250,8 +254,38 @@ enum GitHubSyncService {
 
     private static func syncableCopy(of library: JanusLibrary) -> JanusLibrary {
         var copy = AIDraftRetentionPolicy.syncableCopy(of: library)
+        // The transport destination and capability grants belong to this Mac.
+        copy.manifest.settings.githubRemote = nil
+        copy.manifest.actionPermissionGrants = []
         copy.usageMetrics = []
         return copy
+    }
+
+    // Preserve pending commits in a legacy checkout only for its original destination.
+    static func repository(for remote: String, branch: String, legacy: URL = LibraryPersistence.syncRepositoryURL) async throws -> URL {
+        if FileManager.default.fileExists(atPath: legacy.appendingPathComponent(".git").path) {
+            let origin = try await runGit(["config", "--get", "remote.origin.url"], in: legacy, allowFailure: true)
+            let head = try await runGit(["symbolic-ref", "--short", "HEAD"], in: legacy, allowFailure: true)
+            if origin.exitCode == 0, head.exitCode == 0,
+               origin.standardOutput.trimmingCharacters(in: .newlines) == remote,
+               head.standardOutput.trimmingCharacters(in: .newlines) == branch {
+                return legacy
+            }
+        }
+        let key = PackageSourcePolicy.cacheKey(for: remote + "\u{0}" + branch)
+        return legacy.deletingLastPathComponent()
+            .appendingPathComponent("SyncRepositories", isDirectory: true)
+            .appendingPathComponent(key, isDirectory: true)
+    }
+
+    /// Inspect the directory entry itself, including dangling links. Only absence is optional.
+    static func requireType(_ expected: FileAttributeType, at url: URL) throws {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == expected else { throw GitHubSyncError.invalidEntry }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return
+        }
     }
 
     private static func ensureRepository(at repositoryURL: URL, branch: String) async throws {
@@ -279,28 +313,40 @@ enum GitHubSyncService {
     @discardableResult
     private static func pullRemoteIfAvailable(at repositoryURL: URL, branch: String) async throws -> Bool {
         let remoteBranch = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", branch], in: repositoryURL, allowFailure: true)
-        if remoteBranch.exitCode == 0 {
-            try await runGit(["pull", "--rebase", "--autostash", "origin", branch], in: repositoryURL)
-            return true
+        if remoteBranch.exitCode == 2 { return false }
+        guard remoteBranch.exitCode == 0 else {
+            throw GitHubSyncError.gitFailed("ls-remote", remoteBranch.standardError)
         }
-        return false
+        try await runGit(["pull", "--rebase", "--autostash", "origin", branch], in: repositoryURL)
+        return true
     }
 
     private static func fetchRemoteLibrary(at repositoryURL: URL, branch: String) async throws -> JanusLibrary? {
         let remoteBranch = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", branch], in: repositoryURL, allowFailure: true)
+        if remoteBranch.exitCode == 2 { return nil }
         guard remoteBranch.exitCode == 0 else {
-            return nil
+            throw GitHubSyncError.gitFailed("ls-remote", remoteBranch.standardError)
         }
 
         try await runGit(["fetch", "--quiet", "origin", branch], in: repositoryURL)
-        let libraryJSON = try await runGit(["show", "FETCH_HEAD:library.json"], in: repositoryURL, allowFailure: true)
-        guard libraryJSON.exitCode == 0,
-              let data = libraryJSON.standardOutput.data(using: .utf8)
-        else {
-            return nil
+        let entry = try await runGit(["ls-tree", "FETCH_HEAD", "--", "library.json"], in: repositoryURL)
+        guard !entry.standardOutput.isEmpty else { return nil }
+        let fields = entry.standardOutput.split(whereSeparator: \.isWhitespace)
+        guard fields.count == 4, ["100644", "100755"].contains(fields[0]), fields[1] == "blob" else {
+            throw GitHubSyncError.invalidEntry
         }
 
-        return try JSONDecoder().decode(JanusLibrary.self, from: data)
+        // Decode the full blob from disk, just as direct sync does. The diagnostic output cap
+        // on the process runner is unsuitable for document data.
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: workspace) }
+        let url = workspace.appendingPathComponent("library.json")
+        try Data().write(to: url)
+        let output = try FileHandle(forWritingTo: url)
+        defer { try? output.close() }
+        try await runGit(["cat-file", "blob", String(fields[2])], in: repositoryURL, output: output)
+        return try LibraryPersistence.load(from: url)
     }
 
     private static func normalizedBranch(_ value: String) throws -> String {
@@ -340,10 +386,12 @@ enum GitHubSyncService {
 
     private static func importRemoteAssets(for library: JanusLibrary, from repositoryURL: URL) throws {
         let remote = repositoryURL.appendingPathComponent("assets", isDirectory: true)
+        try requireType(.typeDirectory, at: remote)
         guard FileManager.default.fileExists(atPath: remote.path) else { return }
         let assets = library.snippets.flatMap(\.assets)
             + library.manifest.packageRollbackSnapshots.flatMap { $0.snippets.flatMap(\.assets) }
         for asset in assets {
+            guard SnippetAssetIntegrityPolicy.isContentHash(asset.contentHash) else { throw GitHubSyncError.invalidEntry }
             let ext = URL(fileURLWithPath: asset.originalFilename).pathExtension.lowercased()
             let source = remote.appendingPathComponent("\(asset.contentHash).\(ext.isEmpty ? "img" : ext)")
             guard FileManager.default.fileExists(atPath: source.path) else { continue }
@@ -353,23 +401,32 @@ enum GitHubSyncService {
 
     private static func exportAssets(for library: JanusLibrary, to repositoryURL: URL) throws {
         let directory = repositoryURL.appendingPathComponent("assets", isDirectory: true)
+        try requireType(.typeDirectory, at: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let assets = library.snippets.flatMap(\.assets) + library.manifest.packageRollbackSnapshots.flatMap { $0.snippets.flatMap(\.assets) }
         let hashes = Set(assets.map(\.contentHash))
+        let candidates = assets.isEmpty ? [:] : SnippetAssetStore.fileIndex()
+        var exported = Set<URL>()
         for asset in assets {
-            guard let data = SnippetAssetStore.data(for: asset) else { continue }
             let ext = URL(fileURLWithPath: asset.originalFilename).pathExtension.lowercased()
             let destination = directory.appendingPathComponent("\(asset.contentHash).\(ext.isEmpty ? "img" : ext)")
+            guard !exported.contains(destination),
+                  let data = SnippetAssetStore.data(for: asset, candidates: candidates[asset.contentHash] ?? [])
+            else { continue }
+            exported.insert(destination)
+            try requireType(.typeRegular, at: destination)
             if !FileManager.default.fileExists(atPath: destination.path) { try data.write(to: destination, options: .atomic) }
         }
         for existing in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        where !hashes.contains(existing.deletingPathExtension().lastPathComponent) {
+        where SnippetAssetIntegrityPolicy.isContentHash(existing.deletingPathExtension().lastPathComponent)
+            && !hashes.contains(existing.deletingPathExtension().lastPathComponent) {
+            try requireType(.typeRegular, at: existing)
             try FileManager.default.removeItem(at: existing)
         }
     }
 
     @discardableResult
-    private static func runGit(_ arguments: [String], in directory: URL, allowFailure: Bool = false) async throws -> BoundedProcessResult {
+    private static func runGit(_ arguments: [String], in directory: URL, allowFailure: Bool = false, output: FileHandle? = nil) async throws -> BoundedProcessResult {
         var environment = ProcessInfo.processInfo.environment
         environment["GIT_TERMINAL_PROMPT"] = "0"
         let result: BoundedProcessResult
@@ -378,7 +435,8 @@ enum GitHubSyncService {
                 executableURL: URL(fileURLWithPath: "/usr/bin/git"),
                 arguments: arguments,
                 currentDirectoryURL: directory,
-                environment: environment
+                environment: environment,
+                standardOutputFile: output
             )
         } catch {
             throw GitHubSyncError.gitFailed(arguments.joined(separator: " "), error.localizedDescription)
@@ -393,6 +451,7 @@ enum GitHubSyncService {
 enum GitHubSyncError: LocalizedError {
     case missingRemote
     case invalidBranch
+    case invalidEntry
     case gitFailed(String, String)
     case packageSourcePolicy(PackageSourcePolicyError)
 
@@ -400,6 +459,8 @@ enum GitHubSyncError: LocalizedError {
         switch self {
         case .missingRemote:
             return "Enter a GitHub repository URL before syncing."
+        case .invalidEntry:
+            return "The sync checkout contains an unexpected file type or asset name."
         case .invalidBranch:
             return "Enter a valid Git branch name before syncing."
         case let .packageSourcePolicy(error):

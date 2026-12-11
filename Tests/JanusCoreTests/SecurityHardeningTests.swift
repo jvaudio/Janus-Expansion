@@ -197,3 +197,17 @@ struct SecurityHardeningTests {
         #expect(key.allSatisfy { $0.isHexDigit })
     }
 }
+
+extension SecurityHardeningTests {
+    @Test func credentialBearingRepositoryURLsAreRejectedWithoutEchoingInput() throws {
+        for remote in ["https://user:example@example.org/repo", "https://example@example.org/repo", "ssh://git:example@example.org/repo", "https://example.org/repo?token=example"] {
+            do {
+                _ = try PackageSourcePolicy.normalizedRemoteURL(remote)
+                Issue.record("Accepted a credential-bearing remote")
+            } catch {
+                #expect(!error.localizedDescription.contains(remote))
+            }
+        }
+        #expect(try PackageSourcePolicy.normalizedRemoteURL("ssh://git@example.org/repo") == "ssh://git@example.org/repo")
+    }
+}

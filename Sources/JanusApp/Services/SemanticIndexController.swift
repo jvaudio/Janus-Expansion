@@ -14,7 +14,10 @@ final class SemanticIndexController: ObservableObject {
         case building(done: Int, total: Int)
     }
 
-    @Published private(set) var cards: [UUID: MeaningCard] = [:]
+    @Published private(set) var cards: [UUID: MeaningCard] = [:] {
+        didSet { validatedCards = nil }
+    }
+    private var validatedCards: (revision: Int, cards: [MeaningCard])?
     @Published private(set) var dismissals = SemanticDismissals()
     @Published private(set) var phase: Phase = .idle {
         didSet { store?.objectWillChange.send() }
@@ -48,29 +51,25 @@ final class SemanticIndexController: ObservableObject {
     )
     private var refinedSinceSave = 0
 
-    private static var controllers: [ObjectIdentifier: SemanticIndexController] = [:]
+    private let directory: URL
+    private let dismissalsURL: URL
+    private let defaults: UserDefaults
 
-    static func shared(for store: JanusStore) -> SemanticIndexController {
-        let key = ObjectIdentifier(store)
-        if let existing = controllers[key] {
-            return existing
-        }
-        let controller = SemanticIndexController(store: store)
-        controllers[key] = controller
-        return controller
-    }
-
-    private init(store: JanusStore) {
+    init(store: JanusStore, supportDirectory: URL = SemanticIndexController.supportDirectory,
+         defaults: UserDefaults = .standard) {
+        self.directory = supportDirectory.appendingPathComponent("SemanticIndex", isDirectory: true)
+        self.dismissalsURL = supportDirectory.appendingPathComponent("QuickInsertDismissals.json")
+        self.defaults = defaults
         self.store = store
-        cards = MeaningIndexStore.load(from: Self.directory).mapValues { card in
+        cards = MeaningIndexStore.load(from: directory).mapValues { card in
             var card = card
             if card.embedding?.model != SentenceEmbeddingModel.identifier {
                 card.embedding = nil
             }
             return card
         }
-        isBuilt = !UserDefaults.standard.bool(forKey: Self.deletedDefaultsKey)
-        dismissals = Self.loadDismissals()
+        isBuilt = !defaults.bool(forKey: Self.deletedDefaultsKey)
+        dismissals = Self.loadDismissals(from: dismissalsURL)
     }
 
     /// Set when the user deletes the index; the next search clears it and rebuilds.
@@ -80,14 +79,6 @@ final class SemanticIndexController: ObservableObject {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("Janus", isDirectory: true)
-    }
-
-    static var directory: URL {
-        supportDirectory.appendingPathComponent("SemanticIndex", isDirectory: true)
-    }
-
-    static var dismissalsURL: URL {
-        supportDirectory.appendingPathComponent("QuickInsertDismissals.json")
     }
 
     /// `Contents/Resources/SemanticSearch/` in the app bundle.
@@ -100,10 +91,11 @@ final class SemanticIndexController: ObservableObject {
     /// Starts following the library. Safe to call more than once.
     func start() {
         guard libraryObservation == nil, let store else { return }
-        libraryObservation = store.$library
+        libraryObservation = store.$semanticRevision
             .debounce(for: .seconds(1.2), scheduler: RunLoop.main)
-            .sink { [weak self] library in
-                self?.refresh(library: library)
+            .sink { [weak self, weak store] _ in
+                guard let store else { return }
+                self?.refresh(library: store.library)
             }
     }
 
@@ -125,19 +117,24 @@ final class SemanticIndexController: ObservableObject {
 
     /// Cards that describe the library as it is now, for Quick Insert. Empty when semantic search
     /// is off. Starts a rebuild when the index was deleted.
-    func currentCards(for library: JanusLibrary) -> [MeaningCard] {
+    func currentCards() -> [MeaningCard] {
+        guard let store else { return [] }
+        let library = store.library
         let ai = library.manifest.settings.onDeviceAI
         guard ai.semanticSearchEnabled else { return [] }
         if !isBuilt, buildTask == nil {
             refresh(library: library, force: true)
         }
-        return library.snippets.compactMap { snippet in
+        if let validatedCards, validatedCards.revision == store.semanticRevision { return validatedCards.cards }
+        let current: [MeaningCard] = library.snippets.compactMap { snippet in
             guard let card = cards[snippet.id],
                   card.fingerprint == MeaningCardBuilder.fingerprint(for: snippet),
                   MeaningCardBuilder.isIndexable(snippet, library: library, includeSensitive: ai.indexSensitiveChannels)
             else { return nil }
             return card
         }
+        validatedCards = (store.semanticRevision, current)
+        return current
     }
 
     func rebuild() {
@@ -145,7 +142,7 @@ final class SemanticIndexController: ObservableObject {
         cards = [:]
         modelAttempts = []
         embeddingAttempts = []
-        try? MeaningIndexStore.delete(at: Self.directory)
+        try? MeaningIndexStore.delete(at: directory)
         guard let store else { return }
         refresh(library: store.library, force: true)
     }
@@ -156,8 +153,8 @@ final class SemanticIndexController: ObservableObject {
         modelAttempts = []
         embeddingAttempts = []
         isBuilt = false
-        UserDefaults.standard.set(true, forKey: Self.deletedDefaultsKey)
-        try? MeaningIndexStore.delete(at: Self.directory)
+        defaults.set(true, forKey: Self.deletedDefaultsKey)
+        try? MeaningIndexStore.delete(at: directory)
         store?.objectWillChange.send()
     }
 
@@ -168,8 +165,8 @@ final class SemanticIndexController: ObservableObject {
         saveDismissals()
     }
 
-    private static func loadDismissals() -> SemanticDismissals {
-        guard let data = try? Data(contentsOf: dismissalsURL),
+    private static func loadDismissals(from url: URL) -> SemanticDismissals {
+        guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(SemanticDismissals.self, from: data)
         else { return SemanticDismissals() }
         return decoded
@@ -177,7 +174,7 @@ final class SemanticIndexController: ObservableObject {
 
     private func saveDismissals() {
         let value = dismissals
-        let url = Self.dismissalsURL
+        let url = dismissalsURL
         Task.detached(priority: .utility) {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if let data = try? JSONEncoder().encode(value) {
@@ -247,7 +244,7 @@ final class SemanticIndexController: ObservableObject {
         // A deleted index stays deleted until the next search asks for it.
         guard isBuilt || force else { return }
         if force {
-            UserDefaults.standard.removeObject(forKey: Self.deletedDefaultsKey)
+            defaults.removeObject(forKey: Self.deletedDefaultsKey)
         }
 
         let (kept, stale) = MeaningIndexStore.reconcile(cards: cards, library: library, includeSensitive: ai.indexSensitiveChannels)
@@ -426,7 +423,7 @@ final class SemanticIndexController: ObservableObject {
     private func scheduleSave() {
         saveWorkItem?.cancel()
         let snapshot = Array(cards.values)
-        let directory = Self.directory
+        let directory = self.directory
         let item = DispatchWorkItem {
             try? MeaningIndexStore.save(snapshot, to: directory)
         }
