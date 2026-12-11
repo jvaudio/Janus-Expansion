@@ -241,7 +241,7 @@ struct QuickInsertView: View {
         let context = store.quickInsertContext
         let app = displayApplication(context.focusedApplication)
         let query = store.quickInsertSearch
-        let cards = store.semanticIndex.currentCards(for: library)
+        let cards = store.semanticIndex.currentCards()
         let queryEmbedding = cards.isEmpty ? nil : store.semanticIndex.queryEmbedding(for: query)
         let request = QuickInsertRequest(
             query: query,

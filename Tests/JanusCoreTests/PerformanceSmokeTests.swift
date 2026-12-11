@@ -22,6 +22,14 @@ struct PerformanceSmokeTests {
 
         #expect(match?.snippet.title == "Snippet 999")
         #expect(elapsed < .seconds(2))
+
+        // Exclude matcher construction and exercise the miss path used during normal typing.
+        let buffers = (0..<100).map { "ordinary typing " + String($0) }
+        let missStart = ContinuousClock.now
+        let misses = buffers.filter { matcher.match(buffer: $0, focusedApplication: nil) == nil }
+        let missTime = missStart.duration(to: .now)
+        #expect(misses.count == buffers.count)
+        print("100 ordinary typing misses with 1,000 literal triggers:", missTime)
     }
 
     @Test("matches regex-heavy libraries without recompiling per match")
@@ -29,7 +37,7 @@ struct PerformanceSmokeTests {
         let snippets = (0..<100).map { index in
             Snippet(
                 title: "Regex \(index)",
-                triggers: [SnippetTrigger(kind: .regex, value: ":ticket-\(index)-[0-9]+")],
+                triggers: [SnippetTrigger(kind: .regex, value: ":ticket-\(index)-(?<number>[0-9]+)")],
                 markdown: "Ticket \(index)",
                 trust: .trusted
             )
@@ -37,6 +45,10 @@ struct PerformanceSmokeTests {
         let matcher = CompiledSnippetMatcher(snippets: snippets, defaultPrefix: ":")
         let start = ContinuousClock.now
 
+        let match = matcher.match(buffer: "prefix :ticket-99-12345", focusedApplication: nil)
+        #expect(match?.snippet.title == "Regex 99")
+        #expect(match?.captures["number"] == "12345")
+        #expect(matcher.match(buffer: "ordinary typing", focusedApplication: nil) == nil)
         for _ in 0..<250 {
             _ = matcher.match(buffer: "prefix :ticket-99-12345", focusedApplication: nil)
         }

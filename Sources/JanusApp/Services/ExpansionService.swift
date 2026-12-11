@@ -10,9 +10,23 @@ private extension NSPasteboard.PasteboardType {
     static let janusPasteboardOwner = NSPasteboard.PasteboardType("com.janusapp.pasteboard-owner")
 }
 
+enum ExpansionMonitorState {
+    case stopped, awaitingPermission, fallback, eventTap
+
+    var isRunning: Bool { self == .fallback || self == .eventTap }
+    var shouldRetryTap: Bool { self == .awaitingPermission || self == .fallback }
+
+    init(hasTap: Bool, hasFallback: Bool) {
+        if hasTap { self = .eventTap }
+        else if hasFallback { self = .fallback }
+        else { self = .awaitingPermission }
+    }
+}
+
 @MainActor
 final class ExpansionService: ObservableObject {
-    @Published private(set) var isMonitoring = false
+    @Published private var monitorState = ExpansionMonitorState.stopped
+    var isMonitoring: Bool { monitorState.isRunning }
     @Published private(set) var isAccessibilityTrusted = false
     @Published private(set) var isInputMonitoringTrusted = false
     @Published private(set) var isPostEventTrusted = false
@@ -57,7 +71,7 @@ final class ExpansionService: ObservableObject {
     private var inputGeneration: UInt64 = 0
     private var libraryProvider: (() -> JanusLibrary)?
     private var cachedMatcher: CompiledSnippetMatcher?
-    private var matcherBuiltAt: Date?
+    private(set) var matcherBuiltAt: Date?
     private var matcherHasTimedCollections = false
     private var cachedNeedsWindowTitle: Bool?
     private var blockedTriggerIndex: [String: [Snippet]] = [:]
@@ -72,9 +86,8 @@ final class ExpansionService: ObservableObject {
     )
     var onPendingFormRequestChanged: (() -> Void)?
     var onUsageEvent: ((SnippetUsageEvent) -> Void)?
-    /// Called before a match expands. Returning true means the trigger belongs to a choice group:
-    /// the typed trigger is removed and the handler presents the picker instead of expanding.
-    var onChoiceGroupMatch: ((MatchResult, FocusedApplication?) -> Bool)?
+    /// Returns the picker to present after a verified choice-group trigger removal.
+    var choiceGroupCompletion: ((MatchResult, FocusedApplication?) -> (@MainActor @Sendable () -> Void)?)?
     /// `profile.<key>` values for the profile suggested in the focused app, so `{{profile.x}}`
     /// renders in snippets that open no fill-in form.
     var profileVariablesProvider: ((FocusedApplication?) -> [String: String])?
@@ -118,7 +131,6 @@ final class ExpansionService: ObservableObject {
         }
 
         guard eventTap == nil, eventMonitor == nil else {
-            isMonitoring = true
             return
         }
 
@@ -142,7 +154,7 @@ final class ExpansionService: ObservableObject {
             monitorSource = eventMonitor == nil ? "None" : "NSEvent"
         }
 
-        isMonitoring = eventTap != nil || eventMonitor != nil
+        monitorState = ExpansionMonitorState(hasTap: eventTap != nil, hasFallback: eventMonitor != nil)
         startPermissionRefreshTask()
         lastExpansionStatus = isMonitoring
             ? monitorRunningStatus
@@ -177,7 +189,7 @@ final class ExpansionService: ObservableObject {
         appActivationObserver = nil
         permissionRefreshTask?.cancel()
         permissionRefreshTask = nil
-        isMonitoring = false
+        monitorState = .stopped
         monitorSource = "None"
         resetInputTracking()
         lastExpansionStatus = "Expansion monitor stopped"
@@ -268,7 +280,7 @@ final class ExpansionService: ObservableObject {
     /// Input Monitoring granted after launch: replace the NSEvent fallback with the event tap
     /// so expansion works without a relaunch, when macOS allows creating the tap right away.
     private func upgradeToEventTapIfPossible() {
-        guard isMonitoring, eventTap == nil else { return }
+        guard monitorState.shouldRetryTap, eventTap == nil else { return }
         let previousSource = monitorSource
         startEventTap()
         guard eventTap != nil else {
@@ -279,6 +291,7 @@ final class ExpansionService: ObservableObject {
             NSEvent.removeMonitor(eventMonitor)
             self.eventMonitor = nil
         }
+        monitorState = .eventTap
         lastExpansionStatus = monitorRunningStatus
         emit(kind: .monitorStarted, message: "Input Monitoring granted; switched to the event tap")
     }
@@ -942,13 +955,14 @@ final class ExpansionService: ObservableObject {
             match = result
         }
 
-        if let onChoiceGroupMatch, onChoiceGroupMatch(match, focusedApplication) {
+        if let openPicker = choiceGroupCompletion?(match, focusedApplication) {
             lastExpansionStatus = "Matched \(match.matchedText); opening its choices"
             emitMatch(match, focusedApplication: focusedApplication, message: lastExpansionStatus)
             isExpanding = true
             afterRemovingTypedTrigger(triggerText: match.typedText, shouldDelete: true, focusedApplication: focusedApplication) {
                 self.isExpanding = false
                 self.resetInputTracking()
+                openPicker()
             }
             return
         }
@@ -1790,131 +1804,47 @@ final class ExpansionService: ObservableObject {
         var failureReason = "the target changed"
         let normalizedTrigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
         let asyncEditor = requiresAsyncTextInputSettlement(focusedApplication)
-        // Electron and Chromium editors (Obsidian, VS Code, Slack) can report accessible text
-        // that never lines up with the caret. After this long without a verified read, Janus
-        // trusts the keys it saw typed instead, the way other expanders do. Focus, app and new
-        // input are still checked, and a mouse click resets tracking before this point.
-        let keystrokeTrustDelay: TimeInterval = 0.25
-        var firstUnverifiedRead: Date?
-        var trustsKeystrokes = false
-        var lastReadDescription = "nothing"
-        // Once focus is seen in another field (without a verified caret), the transaction stays
-        // canceled even if focus comes back before the re-check window ends.
-        var focusLeft = false
-        let targetIsCurrent: @MainActor () -> Bool = {
-            guard !focusLeft else { failureReason = "focus moved to another field"; return false }
-            guard self.inputGeneration == generation else { failureReason = "new input arrived"; return false }
-            guard process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        // If the trigger is already visible, bind deletion to this caret position.
+        let initial = shouldDelete ? FocusedTextState.current() : nil
+        let initialPrefix = initial.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) }
+        let originalPrefix = initialPrefix.flatMap { $0.hasSuffix(normalizedTrigger) ? $0 : nil }
+        var verifiedPrefix: String?
+        let targetDecision: @MainActor () -> InsertionTargetDecision = {
+            guard self.inputGeneration == generation,
+                  process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
                   self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
-            else { failureReason = "another app became active"; return false }
-            let currentElement = FocusedTextState.focusedElement()
-            let sameElement = self.elementsMatch(currentElement, element)
-            // The keystroke fallback needs a real element captured at match time and the same
-            // element now; a missing read must not stand in for "unchanged".
-            let provablySameElement: Bool = {
-                guard let element, let currentElement else { return false }
-                return CFEqual(element, currentElement)
-            }()
-            let provablyDifferentElement: Bool = {
-                guard let element, let currentElement else { return false }
-                return !CFEqual(element, currentElement)
-            }()
-            if trustsKeystrokes {
-                guard provablySameElement else {
-                    focusLeft = true
-                    failureReason = "focus moved to another field"
-                    return false
-                }
-                if let state = FocusedTextState.current(), state.selectedLength != 0 {
-                    failureReason = "text is selected"
-                    return false
-                }
-                return true
+            else { return .cancel("focus or input changed") }
+            guard shouldDelete else {
+                return self.elementsMatch(FocusedTextState.focusedElement(), element) ? .ready : .cancel("focus moved")
             }
-            // The caret's text is the real safety check. Before deletion it must end with the
-            // typed trigger; after deletion it must be exactly what was in front of it. Editors
-            // such as Obsidian update their accessible text a moment after a key, so the
-            // transaction re-checks this for a short window instead of failing on the first read.
-            var textVerified = !shouldDelete
-            if shouldDelete {
-                let state = FocusedTextState.current()
-                if let state {
-                    lastReadDescription = "\(AccessibleEditorText.diagnosticTail(of: state.textBeforeCaret)) at caret \(state.caretLocation) of \((state.value as NSString).length)"
-                }
-                let before = state.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) }
-                if let state, state.selectedLength == 0, let before {
-                    if let expectedPrefixAfterDeletion {
-                        textVerified = before == expectedPrefixAfterDeletion
-                        if !textVerified { failureReason = "the text before the cursor didn't match after deleting the trigger" }
-                    } else {
-                        textVerified = !normalizedTrigger.isEmpty && before.hasSuffix(normalizedTrigger)
-                        if !textVerified { failureReason = "the text before the cursor didn't end with the trigger" }
-                    }
-                } else {
-                    failureReason = state == nil ? "the editor's text could not be read" : "text is selected"
-                }
-                if !textVerified {
-                    if provablyDifferentElement {
-                        focusLeft = true
-                        failureReason = "focus moved to another field"
-                        return false
-                    }
-                    // Only before deletion: once Janus has deleted using a verified read, a
-                    // later mismatch means something else changed the text.
-                    // Never with a selection: the deletion keys would remove it.
-                    guard asyncEditor, expectedPrefixAfterDeletion == nil, provablySameElement,
-                          state?.selectedLength ?? 0 == 0
-                    else { return false }
-                    let now = Date()
-                    let since = firstUnverifiedRead ?? now
-                    firstUnverifiedRead = since
-                    guard now.timeIntervalSince(since) >= keystrokeTrustDelay else { return false }
-                    trustsKeystrokes = true
-                    self.emit(
-                        kind: .actionCompleted,
-                        severity: .warning,
-                        message: "Couldn't verify the trigger in this editor's text (read \(lastReadDescription)); expanding from the typed keys instead.",
-                        trigger: triggerText,
-                        focusedApplication: focusedApplication
-                    )
-                    return true
-                }
-            }
-            // An autocomplete popup can hand out a different accessibility element for the same
-            // editor. Accept that when the text at the caret still verifies.
-            // Without a deletion there is no text to verify, so the element must match.
-            guard sameElement || (shouldDelete && textVerified) else {
-                focusLeft = true
-                failureReason = "focus moved to another field"
-                return false
-            }
-            return true
+            let state = FocusedTextState.current()
+            let currentElement = state?.element ?? FocusedTextState.focusedElement()
+            let prefix = state.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) }
+            let decision = InsertionTargetDecision.verify(
+                trigger: normalizedTrigger, beforeCaret: prefix, selectedLength: state?.selectedLength,
+                expectedPrefix: expectedPrefixAfterDeletion ?? originalPrefix,
+                sameElement: self.elementsMatch(currentElement, element)
+            )
+            verifiedPrefix = decision == .ready ? prefix : nil
+            return decision
         }
         Task { @MainActor in
             await VerifiedInsertionTransaction.perform(
                 commitDelay: .seconds(shouldDelete ? self.triggerCommitDelay(for: focusedApplication) : 0),
                 settleDelay: .seconds(settleDelay),
                 settleTimeout: shouldDelete && asyncEditor ? .milliseconds(500) : .zero,
-                isTargetCurrent: targetIsCurrent,
+                targetDecision: {
+                    let decision = targetDecision()
+                    switch decision {
+                    case .wait(let reason), .cancel(let reason): failureReason = reason
+                    case .ready: break
+                    }
+                    return decision
+                },
                 verifyAndDelete: {
                     guard shouldDelete else { return true }
-                    if trustsKeystrokes {
-                        guard !triggerText.isEmpty else { return false }
-                        if let state = FocusedTextState.current(), state.selectedLength != 0 {
-                            failureReason = "text is selected"
-                            return false
-                        }
-                        self.deleteTypedTrigger(characterCount: triggerText.count)
-                        return true
-                    }
-                    guard !triggerText.isEmpty, let state = FocusedTextState.current(), state.selectedLength == 0 else { return false }
-                    let prefix = InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret)
-                    let trigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
-                    guard prefix.hasSuffix(trigger) else {
-                        failureReason = "the text before the cursor didn't end with the trigger"
-                        return false
-                    }
-                    expectedPrefixAfterDeletion = String(prefix.dropLast(trigger.count))
+                    guard targetDecision() == .ready, let verifiedPrefix, !normalizedTrigger.isEmpty else { return false }
+                    expectedPrefixAfterDeletion = String(verifiedPrefix.dropLast(normalizedTrigger.count))
                     self.deleteTypedTrigger(characterCount: triggerText.count)
                     return true
                 },
@@ -1925,7 +1855,7 @@ final class ExpansionService: ObservableObject {
                     if shouldDelete, FocusedTextState.current() == nil {
                         self.lastExpansionStatus = "This editor does not expose verifiable text. Use Quick Insert, or try the editor's accessible editing mode."
                     } else {
-                        self.lastExpansionStatus = "Expansion canceled because focus, caret, or input changed (\(failureReason); read \(lastReadDescription))."
+                        self.lastExpansionStatus = "Expansion canceled because focus, caret, or input changed (\(failureReason))."
                     }
                     self.emit(kind: .actionDenied, severity: .warning, message: self.lastExpansionStatus, trigger: triggerText, focusedApplication: focusedApplication)
                 }
@@ -2348,7 +2278,7 @@ final class ExpansionService: ObservableObject {
         let matcher = CompiledSnippetMatcher(library: library)
         cachedMatcher = matcher
         matcherBuiltAt = Date()
-        matcherHasTimedCollections = library.manifest.smartCollections.contains { !($0.prefix ?? "").isEmpty }
+        matcherHasTimedCollections = SmartCollectionService.matcherDependsOnTime(in: library.manifest.smartCollections)
         blockedTriggerIndex = [:]
         for snippet in library.snippets {
             for trigger in snippet.triggers where trigger.kind != .regex {
@@ -2371,10 +2301,10 @@ final class ExpansionService: ObservableObject {
 
     private func startPermissionRefreshTask() {
         permissionRefreshTask?.cancel()
-        guard isMonitoring else { return }
+        guard monitorState != .stopped else { return }
         permissionRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 await MainActor.run {
                     self?.refreshPermissionStatus(prompt: false)
                 }

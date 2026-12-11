@@ -9,8 +9,8 @@ public enum PackageSourcePolicyError: LocalizedError, Equatable {
         switch self {
         case .emptyRemote:
             return "Enter a Git repository URL."
-        case let .unsupportedRemote(remote):
-            return "Unsupported Git repository URL: \(remote). Use HTTPS or SSH."
+        case .unsupportedRemote:
+            return "Use an HTTPS or SSH Git remote without embedded credentials, query parameters, or fragments."
         }
     }
 }
@@ -22,7 +22,7 @@ public enum PackageSourcePolicy {
             throw PackageSourcePolicyError.emptyRemote
         }
 
-        guard isAllowed(remote, allowSSH: allowSSH) else {
+        guard !containsURLCredentials(remote), isAllowed(remote, allowSSH: allowSSH) else {
             throw PackageSourcePolicyError.unsupportedRemote(remote)
         }
 
@@ -32,6 +32,13 @@ public enum PackageSourcePolicy {
     public static func cacheKey(for normalizedRemoteURL: String) -> String {
         let digest = SHA256.hash(data: Data(normalizedRemoteURL.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func containsURLCredentials(_ remote: String) -> Bool {
+        guard let url = URL(string: remote.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["https", "http", "ssh"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return url.password != nil || (url.user != nil && url.scheme?.lowercased() != "ssh")
+            || url.query != nil || url.fragment != nil
     }
 
     private static func isAllowed(_ remote: String, allowSSH: Bool) -> Bool {

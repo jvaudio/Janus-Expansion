@@ -14,12 +14,27 @@ final class JanusStore: ObservableObject {
     @Published var library: JanusLibrary {
         didSet {
             guard !isRecordingDeletion else { return }
-            expansionService.libraryDidChange()
-            cachedConflictReport = nil
-            cachedConflictsBySnippet = [:]
-            cachedHealthIssues = nil
+            let snippetsChanged = oldValue.snippets != library.snippets
+            let old = oldValue.manifest
+            let new = library.manifest
+            let usageChanged = oldValue.usageMetrics != library.usageMetrics
+            let reviewChanged = old.reviewRecords != new.reviewRecords
+            let triggerSettingsChanged = old.settings.defaultPrefix != new.settings.defaultPrefix || old.settings.insertion != new.settings.insertion
+            let conflictInputsChanged = snippetsChanged || triggerSettingsChanged || old.choiceGroups != new.choiceGroups || old.tags != new.tags
+            if conflictInputsChanged {
+                cachedConflictReport = nil
+                cachedConflictsBySnippet = [:]
+            }
+            if conflictInputsChanged || usageChanged || reviewChanged { cachedHealthIssues = nil }
+            if snippetsChanged || triggerSettingsChanged || old.appRules != new.appRules || old.smartCollections != new.smartCollections
+                || SmartCollectionService.matcherDependsOnUsageOrReview(in: new.smartCollections, usageChanged: usageChanged, reviewChanged: reviewChanged) {
+                expansionService.libraryDidChange()
+            }
+            if snippetsChanged || old.channels != new.channels || old.settings.onDeviceAI != new.settings.onDeviceAI {
+                semanticRevision &+= 1
+            }
             guard persistenceEnabled else { return }
-            if !isApplyingSyncedLibrary {
+            if !isApplyingSyncedLibrary && (snippetsChanged || old.choiceGroups != new.choiceGroups || old.smartCollections != new.smartCollections) {
                 var revised = library
                 SnippetDeletionService.recordChanges(from: oldValue, in: &revised)
                 if revised != library {
@@ -28,10 +43,10 @@ final class JanusStore: ObservableObject {
                     isRecordingDeletion = false
                 }
             }
-            if startServices { history.libraryDidChange(from: oldValue, to: library, isSyncedChange: isApplyingSyncedLibrary) }
+            if startServices && (snippetsChanged || old.settings.backup != new.settings.backup) { history.libraryDidChange(from: oldValue, to: library, isSyncedChange: isApplyingSyncedLibrary) }
             scheduleLibrarySave()
-            if startServices { spotlightIndexer.update(with: library) }
-            if startServices {
+            if startServices && (snippetsChanged || old.settings.spotlightIndexingEnabled != new.settings.spotlightIndexingEnabled) { spotlightIndexer.update(with: library) }
+            if startServices && (old.settings.systemDiagnosticsEnabled != new.settings.systemDiagnosticsEnabled || old.settings.expansionEnabled != new.settings.expansionEnabled) {
                 metricsService.configure(
                     enabled: library.manifest.settings.systemDiagnosticsEnabled,
                     expansionEnabled: library.manifest.settings.expansionEnabled
@@ -107,6 +122,9 @@ final class JanusStore: ObservableObject {
     /// Set when a choice-group trigger opens Quick Insert as a picker.
     @Published var quickInsertChoiceGroupID: UUID?
 
+    lazy var discoveryServices = DiscoveryServices(store: self)
+    lazy var semanticIndex = SemanticIndexController(store: self)
+    @Published private(set) var semanticRevision = 0
     let expansionService = ExpansionService()
     /// Versions, Recently Deleted, and local backups. Kept on this Mac, outside the synced library.
     let history = LibraryHistoryStore()
@@ -134,7 +152,9 @@ final class JanusStore: ObservableObject {
     @Published private(set) var libraryLoadError: String?
     private var syncOperationInFlight = false
     private var syncOperationTask: Task<Void, Never>?
-    var syncExecutor = GitHubSyncService.syncWithTimeline
+    var syncExecutor: @Sendable (JanusLibrary, String, String, @escaping @Sendable (GitHubSyncTimelineEvent) -> Void) async throws -> GitHubSyncRunResult = {
+        try await GitHubSyncService.syncWithTimeline(library: $0, remoteURL: $1, branch: $2, onEvent: $3)
+    }
 
     func waitForSyncOperation() async { await syncOperationTask?.value }
 
@@ -155,12 +175,19 @@ final class JanusStore: ObservableObject {
             self.syncStatus = "Library recovery required"
             return
         }
+        self.library = loaded
+        finishLibraryLoad(loaded)
+    }
+
+    private func finishLibraryLoad(_ loaded: JanusLibrary) {
         var initialLibrary = LibraryChannelService.normalizedLibrary(loaded)
         initialLibrary.manifest.schemaVersion = max(initialLibrary.manifest.schemaVersion, 3)
         BuiltInSnippetCatalog.installIfNeeded(in: &initialLibrary)
-        self.library = initialLibrary
-        normalizeTriggers()
-        applyAIDraftRetention()
+        normalizeTriggers(in: &initialLibrary)
+        initialLibrary.manifest.aiDrafts = AIDraftRetentionPolicy.retainedDrafts(
+            initialLibrary.manifest.aiDrafts, settings: initialLibrary.manifest.settings.onDeviceAI, now: Date()
+        )
+        library = initialLibrary
         persistenceEnabled = true
         flushLibraryPersistence()
         if startServices {
@@ -191,19 +218,10 @@ final class JanusStore: ObservableObject {
                 libraryLoadError = "The library file is missing. Restore it from a backup, then retry."
                 return
             }
-            library = LibraryChannelService.normalizedLibrary(recovered)
             libraryLoadError = nil
-            persistenceEnabled = true
-            selectedSnippetID = library.snippets.first?.id
-            if startServices {
-                history.attach(to: self)
-                profiles.attach(to: self)
-                spotlightIndexer.update(with: library)
-                JanusAppIntentBridge.shared.store = self
-                startSyncStatusPolling()
-                expansionService.reconfigure()
-            }
-            syncStatus = "Library recovered"
+            finishLibraryLoad(recovered)
+            if startServices { startExpansionMonitoring() }
+            if !syncStatus.hasPrefix("Local save failed:") { syncStatus = "Library recovered" }
         } catch {
             libraryLoadError = error.localizedDescription
         }
@@ -228,8 +246,8 @@ final class JanusStore: ObservableObject {
         expansionService.profileVariablesProvider = { [weak self] application in
             self?.profiles.initialProfile(for: application?.bundleIdentifier)?.templateVariables ?? [:]
         }
-        expansionService.onChoiceGroupMatch = { [weak self] match, application in
-            self?.presentChoiceGroupIfNeeded(for: match, focusedApplication: application) ?? false
+        expansionService.choiceGroupCompletion = { [weak self] match, application in
+            self?.choiceGroupCompletion(for: match, focusedApplication: application)
         }
         expansionService.start { [weak self] in
             self?.library ?? JanusLibrary()
@@ -390,19 +408,17 @@ final class JanusStore: ObservableObject {
     }
 
     var visibleSnippets: [Snippet] {
-        let filtered = library.snippets.filter { snippet in
+        let candidates = selectedSmartCollection.map { SmartCollectionService.snippets(in: $0, library: library) } ?? library.snippets
+        let filtered = candidates.filter { snippet in
             let folderMatches = selectedFolderID == nil || snippet.folderID == selectedFolderID
             let tagMatches = selectedTagID.map { snippet.tagIDs.contains($0) } ?? true
             let packageMatches = selectedPackageID == nil || snippet.packageProvenance?.packageID == selectedPackageID
             let channelMatches = selectedChannelID == nil || LibraryChannelService.channelID(for: snippet) == selectedChannelID
-            let collectionMatches = selectedSmartCollection.map {
-                SmartCollectionService.matches(snippet, rule: $0.rule, library: library)
-            } ?? true
             let queryMatches = searchText.isEmpty
                 || snippet.title.localizedCaseInsensitiveContains(searchText)
                 || snippet.markdown.localizedCaseInsensitiveContains(searchText)
                 || snippet.triggers.contains { $0.value.localizedCaseInsensitiveContains(searchText) }
-            return folderMatches && tagMatches && packageMatches && channelMatches && collectionMatches && queryMatches
+            return folderMatches && tagMatches && packageMatches && channelMatches && queryMatches
         }
 
         return SnippetOrganizationService.sortedSnippets(filtered, in: library, by: snippetSortOption)
@@ -612,6 +628,13 @@ final class JanusStore: ObservableObject {
     }
 
     func updateGitHubRemote(_ remote: String) {
+        guard !PackageSourcePolicy.containsURLCredentials(remote) else {
+            library.manifest.settings.githubRemote = nil
+            pendingGitHubSyncPreview = nil
+            gitHubSyncTimeline = []
+            syncStatus = "Use a credential helper or SSH key for this repository."
+            return
+        }
         library.manifest.settings.githubRemote = remote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? nil
             : remote.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1166,17 +1189,36 @@ final class JanusStore: ObservableObject {
     }
 
     private func restorePackage(from snapshot: PackageRollbackSnapshot) {
-        captureRollbackSnapshot(for: snapshot.package.id)
-        library.manifest.packages.removeAll { $0.id == snapshot.package.id }
-        library.manifest.packages.append(snapshot.package)
-
-        if let channel = snapshot.channel {
-            library.manifest.channels.removeAll { $0.id == channel.id }
-            library.manifest.channels.append(channel)
+        let restoredIDs = Set(snapshot.snippets.map(\.id))
+        guard restoredIDs.count == snapshot.snippets.count,
+              snapshot.snippets.allSatisfy({ $0.packageProvenance?.packageID == snapshot.package.id }),
+              snapshot.channel == nil || snapshot.channel?.id == snapshot.package.channelID,
+              !library.snippets.contains(where: { restoredIDs.contains($0.id) && $0.packageProvenance?.packageID != snapshot.package.id })
+        else {
+            packageImportStatus = "This rollback snapshot does not match the installed package."
+            return
         }
-
-        library.snippets.removeAll { $0.packageProvenance?.packageID == snapshot.package.id }
-        library.snippets.append(contentsOf: snapshot.snippets)
+        captureRollbackSnapshot(for: snapshot.package.id)
+        var updated = library
+        let previousIDs = Set(updated.snippets.filter { $0.packageProvenance?.packageID == snapshot.package.id }.map(\.id))
+        updated.manifest.actionPermissionGrants.removeAll { previousIDs.contains($0.snippetID) || restoredIDs.contains($0.snippetID) }
+        var package = snapshot.package
+        if package.trust == .trusted { package.trust = .packageReviewRequired }
+        updated.manifest.packages.removeAll { $0.id == package.id }
+        updated.manifest.packages.append(package)
+        if var channel = snapshot.channel {
+            if channel.trustPolicy == .inheritSnippetTrust { channel.trustPolicy = .reviewRequired }
+            updated.manifest.channels.removeAll { $0.id == channel.id }
+            updated.manifest.channels.append(channel)
+        }
+        updated.snippets.removeAll { $0.packageProvenance?.packageID == package.id }
+        updated.snippets += snapshot.snippets.map { snippet in
+            var restored = snippet
+            if restored.trust == .trusted { restored.trust = .packageReviewRequired }
+            restored.action?.lastResult = nil
+            return restored
+        }
+        library = updated
         selectedPackageID = snapshot.package.id
         selectedFolderID = nil
         selectedTagID = nil
@@ -2146,7 +2188,7 @@ final class JanusStore: ObservableObject {
         let generation = persistenceGeneration
         let snapshot = library
         let fileURL = libraryFileURL
-        let workItem = DispatchWorkItem { [weak self] in
+        let workItem = DispatchWorkItem { @Sendable [weak self] in
             let errorMessage = LibraryPersistence.saveErrorDescription(snapshot, to: fileURL)
             Task { @MainActor [weak self] in
                 guard let self, generation == self.persistenceGeneration else { return }
@@ -2170,8 +2212,9 @@ final class JanusStore: ObservableObject {
         pendingLibrarySave = nil
         persistenceGeneration &+= 1
         let snapshot = library
-        let errorMessage = persistenceQueue.sync {
-            LibraryPersistence.saveErrorDescription(snapshot, to: libraryFileURL)
+        let fileURL = libraryFileURL
+        let errorMessage = persistenceQueue.sync { @Sendable in
+            LibraryPersistence.saveErrorDescription(snapshot, to: fileURL)
         }
         if let errorMessage {
             syncStatus = "Local save failed: \(errorMessage)"
@@ -2267,6 +2310,12 @@ final class JanusStore: ObservableObject {
     }
 
     private func normalizeTriggers() {
+        var revised = library
+        normalizeTriggers(in: &revised)
+        if revised.snippets != library.snippets { library = revised }
+    }
+
+    private func normalizeTriggers(in library: inout JanusLibrary) {
         let defaultPrefix = library.manifest.settings.defaultPrefix
 
         for snippetIndex in library.snippets.indices {
