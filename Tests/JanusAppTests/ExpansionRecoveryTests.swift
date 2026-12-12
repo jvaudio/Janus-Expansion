@@ -1,0 +1,125 @@
+import Foundation
+import JanusCore
+import Testing
+@testable import JanusApp
+
+@MainActor
+struct ExpansionRecoveryTests {
+    private let granted = ExpansionAccess(accessibility: true, inputMonitoring: true, postEvents: true)
+
+    @Test func deniedLaunchGrantRevokeAndRegrantKeepASingleSource() {
+        for denied in [
+            ExpansionAccess(accessibility: false, inputMonitoring: true, postEvents: true),
+            ExpansionAccess(accessibility: true, inputMonitoring: false, postEvents: true),
+            ExpansionAccess(accessibility: true, inputMonitoring: true, postEvents: false)
+        ] {
+            var state = ExpansionMonitorState.awaitingPermission
+            var actions: [String] = []
+            var tapAvailable = false
+            func refresh(_ access: ExpansionAccess) {
+                state = state.reconciled(
+                    access: access,
+                    installTap: { actions.append("tap"); return tapAvailable },
+                    installFallback: { actions.append("fallback"); return true },
+                    removeFallback: { actions.append("remove fallback") },
+                    detach: { actions.append("detach") }
+                )
+            }
+            refresh(denied)
+            #expect(actions.isEmpty && !state.isRunning)
+            refresh(granted)
+            refresh(granted)
+            #expect(state == .fallback)
+            #expect(actions == ["tap", "fallback", "tap"])
+            tapAvailable = true
+            refresh(granted)
+            refresh(granted)
+            #expect(state == .eventTap)
+            #expect(actions.suffix(2) == ["tap", "remove fallback"])
+            actions = []
+            refresh(denied)
+            refresh(denied)
+            #expect(state == .awaitingPermission && actions == ["detach"])
+            refresh(granted)
+            refresh(granted)
+            #expect(state == .eventTap && actions == ["detach", "tap"])
+            state = .stopped
+            refresh(granted)
+            #expect(state == .stopped && actions == ["detach", "tap"])
+        }
+    }
+
+    @Test func failedMonitorSetupAndFallbackRevocationAreRecoverable() {
+        var detached = 0
+        var state = ExpansionMonitorState.awaitingPermission
+        func refresh(_ access: ExpansionAccess, fallback: Bool) {
+            state = state.reconciled(access: access, installTap: { false }, installFallback: { fallback },
+                                     removeFallback: {}, detach: { detached += 1 })
+        }
+        refresh(granted, fallback: false)
+        #expect(!state.isRunning && state.shouldRetryTap)
+        refresh(granted, fallback: true)
+        #expect(state == .fallback)
+        refresh(.init(accessibility: true, inputMonitoring: false, postEvents: true), fallback: true)
+        #expect(detached == 1 && state == .awaitingPermission)
+    }
+
+    @Test func verifiedSelectionUsesEditorOffsetsAndRejectsOtherText() throws {
+        let prefix = "🙂 café "
+        let typed = "pr7qaz\r\n"
+        let text = prefix + typed + " END"
+        let caret = (prefix + typed).utf16.count
+        let replacement = try #require(TriggerSelection(value: text, caret: caret, trigger: "pr7qaz\n"))
+        #expect(replacement.range == NSRange(location: prefix.utf16.count, length: typed.utf16.count))
+        #expect(replacement.canSelect(value: text, caret: caret, selectedLength: 0))
+        #expect(!replacement.canSelect(value: text, caret: caret - 1, selectedLength: 0))
+        #expect(!replacement.canSelect(value: text, caret: caret, selectedLength: 1))
+        #expect(!replacement.canSelect(value: text + "!", caret: caret, selectedLength: 0))
+        #expect(replacement.matches(value: text, selection: replacement.range))
+        #expect(!replacement.matches(value: text + "!", selection: replacement.range))
+        #expect(!replacement.matches(value: text, selection: NSRange(location: caret, length: 0)))
+        #expect(TriggerSelection(value: text, caret: caret - 2, trigger: "pr7qpz") == nil)
+        #expect(TriggerSelection(value: text, caret: Int.max, trigger: "pr7qaz") == nil)
+        #expect(TriggerSelection(value: text, caret: caret, trigger: "") == nil)
+    }
+
+    @Test func editorPolicyWaitsForLateTriggerAndDeletionBeforeOpeningChoices() async {
+        for bundle in ["com.apple.TextEdit", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "md.obsidian"] {
+            let policy = EditorInsertionPolicy(.init(bundleIdentifier: bundle, processName: "Editor"))
+            #expect(policy.asynchronous == (bundle != "com.apple.TextEdit"))
+            var clock = ContinuousClock.now
+            var events: [String] = []
+            var reads = 0
+            await VerifiedInsertionTransaction.perform(
+                commitDelay: .seconds(policy.commitDelay), settleDelay: .milliseconds(35),
+                settleTimeout: policy.verificationTimeout,
+                targetDecision: {
+                    reads += 1
+                    let observed = reads < 3 ? "WAIT [ pr7qp" : reads < 8 ? "WAIT [ pr7qpz" : "WAIT [ "
+                    return .verify(trigger: "pr7qpz", beforeCaret: observed, selectedLength: 0,
+                                   expectedPrefix: events.isEmpty ? nil : "WAIT [ ", sameElement: true)
+                },
+                verifyAndDelete: { events.append("delete"); return true },
+                insert: { events.append("picker") }, cancel: { events.append("cancel") },
+                sleep: { clock += $0 }, now: { clock }
+            )
+            #expect(events == ["delete", "picker"])
+        }
+    }
+
+    @Test func alternateRangeReadSkipsPlaceholdersAndRejectsPartialText() {
+        let text = "🙂 WAIT [ pr7qpz] END"
+        for placeholder in ["", "editor content unavailable"] {
+            let result = AccessibleEditorText.read(
+                preferRange: !placeholder.isEmpty, value: { placeholder }, characterCount: { text.utf16.count },
+                textForRange: { ($0 == NSRange(location: 0, length: text.utf16.count)) ? text : nil })
+            #expect(result == text)
+        }
+        #expect(AccessibleEditorText.read(preferRange: true, value: { text },
+                                         characterCount: { 0 }, textForRange: { _ in nil }) == nil)
+        #expect(AccessibleEditorText.read(preferRange: true, value: { "pr7qpz" },
+                                         characterCount: { 80 }, textForRange: { _ in "pr7qpz" }) == nil)
+        #expect(AccessibleEditorText.read(preferRange: true, value: { text },
+                                         characterCount: { text.utf16.count }, textForRange: { _ in nil }) == text)
+    }
+}

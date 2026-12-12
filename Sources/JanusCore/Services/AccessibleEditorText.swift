@@ -4,15 +4,26 @@ import Foundation
 /// a complete, bounded UTF-16 range so downstream caret and undo offsets remain valid.
 public enum AccessibleEditorText {
     public static func read(
+        preferRange: Bool = false,
         value: () -> String?,
         characterCount: () -> Int?,
         textForRange: (NSRange) -> String?
     ) -> String? {
-        if let text = value() { return text }
-        guard let count = characterCount(), count >= 0, count <= 1_000_000,
-              let text = textForRange(NSRange(location: 0, length: count)),
-              text.utf16.count == count else { return nil }
-        return text
+        // Electron may supply an empty or placeholder AXValue even when the text
+        // range is available. Never splice a partial range into a different value.
+        let direct = preferRange ? nil : value()
+        if let direct, !direct.isEmpty { return direct }
+        guard let count = characterCount() else { return preferRange ? value() : direct }
+        guard (0...1_000_000).contains(count) else { return nil }
+        if count == 0 {
+            let fallback = preferRange ? value() : direct
+            return fallback?.isEmpty == true ? "" : nil
+        }
+        if let text = textForRange(NSRange(location: 0, length: count)) {
+            return text.utf16.count == count ? text : nil
+        }
+        guard let fallback = preferRange ? value() : direct, fallback.utf16.count == count else { return nil }
+        return fallback
     }
 }
 
