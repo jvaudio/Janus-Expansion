@@ -1797,6 +1797,7 @@ final class ExpansionService: ObservableObject {
         var expectedPrefix = prefix.flatMap { $0.hasSuffix(trigger) ? $0 : nil }
         var verified: FocusedTextState?
         var selection: TriggerSelection?
+        var pendingRemoval: TriggerSelection?
         var stage = shouldDelete ? "before trigger removal" : "before insertion"
         var reason = "the transaction was interrupted"
 
@@ -1812,12 +1813,21 @@ final class ExpansionService: ObservableObject {
             }
             guard let element, self.isMonitoring else { return .cancel("monitor or target unavailable") }
             let state = FocusedTextState.current(preferRange: policy.asynchronous)
+            guard self.elementsMatch(state?.element ?? FocusedTextState.focusedElement(), element) else {
+                return .cancel("focus moved to another field")
+            }
+            if let pendingRemoval {
+                guard let state else { return .wait("the editor's text could not be read") }
+                return pendingRemoval.removalDecision(
+                    value: state.value, caret: state.caretLocation, selectedLength: state.selectedLength
+                )
+            }
             let decision = InsertionTargetDecision.verify(
                 trigger: trigger,
                 beforeCaret: state.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) },
                 selectedLength: state?.selectedLength,
                 expectedPrefix: expectedPrefix,
-                sameElement: self.elementsMatch(state?.element ?? FocusedTextState.focusedElement(), element)
+                sameElement: true
             )
             verified = decision == .ready ? state : nil
             return decision
@@ -1834,7 +1844,7 @@ final class ExpansionService: ObservableObject {
         }
         Task { @MainActor in
             await VerifiedInsertionTransaction.perform(
-                commitDelay: .seconds(shouldDelete ? policy.commitDelay : 0),
+                commitDelay: .seconds(shouldDelete ? (replaceBySelection ? policy.commitDelay : policy.removalDelay) : 0),
                 settleDelay: .seconds(settleDelay),
                 settleTimeout: shouldDelete ? policy.verificationTimeout : .zero,
                 targetDecision: {
@@ -1859,16 +1869,27 @@ final class ExpansionService: ObservableObject {
                         reason = "the editor changed during verification"
                         return false
                     }
-                    if replaceBySelection, verified.canSelectText {
+                    guard let span = TriggerSelection(value: verified.value, caret: verified.caretLocation, trigger: trigger) else {
+                        reason = "the trigger range could not be verified"
+                        return false
+                    }
+                    let selectable = verified.canSelectText
+                    if replaceBySelection, selectable {
                         // Leave the trigger untouched during the configured delay. A caret
                         // change during that wait cancels without removing any text.
                         stage = "before replacing the trigger"
-                        selection = TriggerSelection(value: verified.value, caret: verified.caretLocation, trigger: trigger)
-                        return selection != nil
+                        selection = span
+                        return true
                     }
-                    expectedPrefix = expectedPrefix.map { String($0.dropLast(trigger.count)) }
+                    if selectable {
+                        guard verified.selectAndConfirm(span, preferRange: policy.asynchronous), stillFocused() else {
+                            reason = "the editor did not confirm the exact trigger selection"
+                            return false
+                        }
+                    }
+                    pendingRemoval = span
                     stage = "after requesting trigger removal"
-                    self.deleteTypedTrigger(characterCount: triggerText.count)
+                    self.deleteTypedTrigger(characterCount: selectable ? 1 : triggerText.count)
                     return true
                 },
                 insert: {
@@ -1877,8 +1898,15 @@ final class ExpansionService: ObservableObject {
                         cancel()
                         return
                     }
+                    // The final permission read can block too. Never open the picker or
+                    // send input on the strength of the field read before that call.
+                    if shouldDelete && targetDecision() != .ready {
+                        reason = "the editor changed before completion"
+                        cancel()
+                        return
+                    }
                     if let selection {
-                        guard targetDecision() == .ready, let verified, verified.selectAndConfirm(selection, preferRange: policy.asynchronous),
+                        guard let verified, verified.selectAndConfirm(selection, preferRange: policy.asynchronous),
                               stillFocused() else {
                             reason = "the editor did not confirm the exact trigger selection"
                             cancel()

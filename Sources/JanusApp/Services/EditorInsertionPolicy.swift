@@ -14,6 +14,8 @@ struct EditorInsertionPolicy {
     }
 
     var commitDelay: TimeInterval { asynchronous ? 0.075 : 0 }
+    // Leave time for a following cursor key or field switch before a destructive edit.
+    var removalDelay: TimeInterval { max(commitDelay, 0.035) }
     // A timeout is a retry budget, not a delay on the successful path. Native editors
     // can also expose stale text while processing the last key or a run of deletes.
     var verificationTimeout: Duration { .milliseconds(asynchronous ? 500 : 250) }
@@ -41,5 +43,23 @@ struct TriggerSelection {
 
     func matches(value: String, selection: NSRange) -> Bool {
         selection == range && value.utf16.elementsEqual(original.utf16)
+    }
+
+    /// A caret moved to the beginning of an intact trigger has the right prefix too.
+    /// Require the complete edit, including the text on the other side of the caret.
+    func removalDecision(value: String, caret: Int, selectedLength: Int) -> InsertionTargetDecision {
+        if value.utf16.elementsEqual(original.utf16) {
+            if (caret == NSMaxRange(range) && selectedLength == 0)
+                || (caret == range.location && selectedLength == range.length) {
+                return .wait("the editor has not removed the trigger yet")
+            }
+            return .cancel("the caret moved before trigger removal")
+        }
+        guard selectedLength == 0 else { return .cancel("text is selected") }
+        let expected = (original as NSString).replacingCharacters(in: range, with: "")
+        guard value.utf16.elementsEqual(expected.utf16) else {
+            return .wait("the editor did not confirm exact trigger removal")
+        }
+        return caret == range.location ? .ready : .cancel("the caret moved after trigger removal")
     }
 }

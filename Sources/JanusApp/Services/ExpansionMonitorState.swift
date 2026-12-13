@@ -8,6 +8,17 @@ struct ExpansionAccess: Equatable {
 
     var allowsExpansion: Bool { accessibility && inputMonitoring && postEvents }
 
+    func guidance(monitoring: Bool, enabled: Bool) -> String {
+        guard allowsExpansion else {
+            return "Grant the missing permissions, then click Refresh Permissions. If macOS asks, or access is already on but still shows Required, quit and reopen Janus."
+        }
+        guard enabled else { return "All permissions granted. Turn on expansion to use your shortcuts." }
+        guard monitoring else {
+            return "All permissions granted. If the monitor stays stopped after Refresh Permissions, quit and reopen Janus."
+        }
+        return "All permissions granted and the expansion monitor is running."
+    }
+
     static func current() -> Self {
         // Query the explicit ListenEvent decision on each refresh. An existing tap or
         // a broad Accessibility grant alone is not evidence of Input Monitoring consent.

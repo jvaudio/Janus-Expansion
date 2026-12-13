@@ -91,7 +91,7 @@ struct ExpansionRecoveryTests {
             var events: [String] = []
             var reads = 0
             await VerifiedInsertionTransaction.perform(
-                commitDelay: .seconds(policy.commitDelay), settleDelay: .milliseconds(35),
+                commitDelay: .seconds(policy.removalDelay), settleDelay: .milliseconds(35),
                 settleTimeout: policy.verificationTimeout,
                 targetDecision: {
                     reads += 1
@@ -104,6 +104,58 @@ struct ExpansionRecoveryTests {
                 sleep: { clock += $0 }, now: { clock }
             )
             #expect(events == ["delete", "picker"])
+        }
+    }
+
+    @Test func permissionGuidanceDistinguishesMissingStoppedPausedAndReady() {
+        let partial = ExpansionAccess(accessibility: true, inputMonitoring: false, postEvents: false)
+        let help = partial.guidance(monitoring: false, enabled: true)
+        #expect(help.contains("Refresh Permissions"))
+        #expect(help.contains("quit and reopen Janus"))
+        #expect(granted.guidance(monitoring: false, enabled: true).contains("stopped"))
+        #expect(granted.guidance(monitoring: true, enabled: false).contains("Turn on expansion"))
+        #expect(granted.guidance(monitoring: true, enabled: true).contains("monitor is running"))
+    }
+
+    @Test func caretMovementCannotMasqueradeAsDeletion() throws {
+        let prefix = "🙂 LEFT ["
+        let trigger = "pr7qpz"
+        let original = prefix + trigger + "] RIGHT"
+        let start = prefix.utf16.count
+        let end = start + trigger.utf16.count
+        let span = try #require(TriggerSelection(value: original, caret: end, trigger: trigger))
+        let removed = prefix + "] RIGHT"
+        #expect(span.removalDecision(value: removed, caret: start, selectedLength: 0) == .ready)
+        #expect(span.removalDecision(value: original, caret: start, selectedLength: 0) != .ready)
+        #expect(span.removalDecision(value: original, caret: start, selectedLength: end - start) != .ready)
+        #expect(span.removalDecision(value: removed, caret: start - 1, selectedLength: 0) != .ready)
+        #expect(span.removalDecision(value: removed, caret: start, selectedLength: 1) != .ready)
+        #expect(span.removalDecision(value: prefix + "] OTHER", caret: start, selectedLength: 0) != .ready)
+    }
+
+    @Test func movingBeforeCommitPreservesBothFieldsAndSuppressesPicker() async throws {
+        for bundle in ["com.apple.TextEdit", "com.microsoft.VSCode", "md.obsidian"] {
+            let policy = EditorInsertionPolicy(.init(bundleIdentifier: bundle, processName: "Editor"))
+            for switchField in [false, true] {
+                let original = "LEFT [pr7qpz] RIGHT"
+                let caret = "LEFT [pr7qpz".utf16.count
+                let span = try #require(TriggerSelection(value: original, caret: caret, trigger: "pr7qpz"))
+                var moved = false
+                var events: [String] = []
+                await VerifiedInsertionTransaction.perform(
+                    commitDelay: .seconds(policy.removalDelay), settleDelay: .milliseconds(35),
+                    targetDecision: {
+                        if switchField && moved { return .cancel("focus changed") }
+                        let position = !switchField && moved ? caret - 1 : caret
+                        return span.canSelect(value: original, caret: position, selectedLength: 0)
+                            ? .ready : .cancel("caret moved")
+                    },
+                    verifyAndDelete: { events.append("delete"); return true },
+                    insert: { events.append("picker") }, cancel: { events.append("cancel") },
+                    sleep: { _ in moved = true }
+                )
+                #expect(events == ["cancel"])
+            }
         }
     }
 
