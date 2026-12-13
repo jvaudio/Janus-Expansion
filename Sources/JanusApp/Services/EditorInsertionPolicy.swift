@@ -14,8 +14,12 @@ struct EditorInsertionPolicy {
     }
 
     var commitDelay: TimeInterval { asynchronous ? 0.075 : 0 }
-    // Leave time for a following cursor key or field switch before a destructive edit.
-    var removalDelay: TimeInterval { max(commitDelay, 0.035) }
+    // Give an immediate navigation key a chance to cancel before the first
+    // destructive edit. A paste already waits for its configured settle delay.
+    var removalDelay: TimeInterval { 0.10 }
+    func verificationDelay(replacingSelection: Bool, settleDelay: TimeInterval) -> TimeInterval {
+        replacingSelection ? max(commitDelay, removalDelay - settleDelay) : removalDelay
+    }
     // A timeout is a retry budget, not a delay on the successful path. Native editors
     // can also expose stale text while processing the last key or a run of deletes.
     var verificationTimeout: Duration { .milliseconds(asynchronous ? 500 : 250) }
@@ -74,5 +78,43 @@ struct PasteFollowUp {
         selectedLength == 0 &&
         InsertionTextTransform.normalizedLineBreaks(beforeCaret) == InsertionTextTransform.normalizedLineBreaks(prefix) &&
         InsertionTextTransform.normalizedLineBreaks(afterCaret) == InsertionTextTransform.normalizedLineBreaks(suffix)
+    }
+}
+
+/// Coordinates for editors that expose ranges near the caret but virtualize
+/// the rest of their document. Keep the same absolute start through removal.
+struct EditorTextWindow: Equatable {
+    let range: NSRange
+    let documentLength: Int
+
+    init?(caret: Int, documentLength: Int, triggerLength: Int) {
+        guard triggerLength > 0, triggerLength <= 512, caret >= triggerLength,
+              caret <= documentLength, documentLength <= Int(Int32.max) else { return nil }
+        let start = max(0, caret - triggerLength - 16)
+        let end = min(documentLength, caret + 16)
+        self.range = NSRange(location: start, length: end - start)
+        self.documentLength = documentLength
+    }
+
+    private init(range: NSRange, documentLength: Int) {
+        self.range = range
+        self.documentLength = documentLength
+    }
+
+    func removing(_ length: Int) -> Self? {
+        guard length > 0, length <= range.length else { return nil }
+        return Self(range: NSRange(location: range.location, length: range.length - length),
+                    documentLength: documentLength - length)
+    }
+
+    func read(selection: NSRange, count: () -> Int?, selected: () -> NSRange?,
+              text: (NSRange) -> String?) -> String? {
+        guard selection.location >= range.location, selection.location <= NSMaxRange(range),
+              selection.length >= 0, selection.length <= NSMaxRange(range) - selection.location,
+              count() == documentLength else { return nil }
+        let result = range.length == 0 ? "" : text(range)
+        guard let result, result.utf16.count == range.length, count() == documentLength,
+              selected() == selection else { return nil }
+        return result
     }
 }

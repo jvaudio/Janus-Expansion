@@ -19,12 +19,28 @@ struct ExpansionAccess: Equatable {
         return "All permissions granted and the expansion monitor is running."
     }
 
+    // The trust bits can outlive a revocation in an already running process.
+    // Require an actual, non-text system-wide AX read in addition to the preflights.
     static func current() -> Self {
-        // Query the explicit ListenEvent decision on each refresh. An existing tap or
-        // a broad Accessibility grant alone is not evidence of Input Monitoring consent.
-        Self(accessibility: AXIsProcessTrusted(),
-             inputMonitoring: IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted,
-             postEvents: CGPreflightPostEventAccess())
+        let trusted = AXIsProcessTrusted()
+        let listening = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+        return checked(
+            trusted: trusted, listening: listening, canListen: CGPreflightListenEventAccess(),
+            canPost: CGPreflightPostEventAccess(),
+            focusedApplicationAvailable: {
+                var application: CFTypeRef?
+                let result = AXUIElementCopyAttributeValue(
+                    AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &application
+                )
+                return result == .success && application.map { CFGetTypeID($0) == AXUIElementGetTypeID() } == true
+            }
+        )
+    }
+
+    static func checked(trusted: Bool, listening: Bool, canListen: Bool, canPost: Bool,
+                        focusedApplicationAvailable: () -> Bool) -> Self {
+        Self(accessibility: trusted && focusedApplicationAvailable(),
+             inputMonitoring: listening && canListen, postEvents: canPost)
     }
 }
 
@@ -32,6 +48,19 @@ enum ExpansionMonitorState {
     case stopped, awaitingPermission, fallback, eventTap
 
     var isRunning: Bool { self == .fallback || self == .eventTap }
+
+    /// Never resolve event characters until the source, generation and live grants agree.
+    func admit(from source: Self, generation: UInt64, currentGeneration: UInt64,
+               access: () -> ExpansionAccess, denied: (ExpansionAccess) -> Void) -> Bool {
+        guard isRunning, self == source, generation == currentGeneration else { return false }
+        let snapshot = access()
+        guard snapshot.allowsExpansion else {
+            denied(snapshot)
+            return false
+        }
+        return true
+    }
+
     var shouldRetryTap: Bool { self == .awaitingPermission || self == .fallback }
 
     var source: String {

@@ -132,10 +132,10 @@ final class ExpansionService: ObservableObject {
         ) { [weak self] event in
             if event.type == .keyDown, isSyntheticJanusEvent(event.cgEvent) { return }
             Task { @MainActor in
-                guard let self, self.monitorState == .fallback, self.monitorGeneration == generation else { return }
+                guard let self else { return }
                 if event.type == .keyDown {
-                    self.handle(event, source: "NSEvent")
-                } else {
+                    self.receive(event, from: .fallback, generation: generation)
+                } else if self.monitorState == .fallback, self.monitorGeneration == generation {
                     self.resetInputTracking()
                 }
             }
@@ -192,7 +192,10 @@ final class ExpansionService: ObservableObject {
             }
         }
 
-        let access = ExpansionAccess.current()
+        applyAccess(ExpansionAccess.current(), starting: starting)
+    }
+
+    private func applyAccess(_ access: ExpansionAccess, starting: Bool = false) {
         let changed = !hasCheckedAccess || access.accessibility != isAccessibilityTrusted
             || access.inputMonitoring != isInputMonitoringTrusted || access.postEvents != isPostEventTrusted
         if changed {
@@ -852,9 +855,13 @@ final class ExpansionService: ObservableObject {
         return true
     }
 
-    fileprivate func handleTapInput(_ input: KeyboardInput) {
-        guard monitorState == .eventTap else { return }
-        handle(input, source: "CGEvent tap")
+    // The tap runs on the main run loop. Do IPC outside its callback and
+    // discard queued events when the listener has since been detached.
+    fileprivate func enqueueTapEvent(_ event: NSEvent) {
+        let generation = monitorGeneration
+        Task { @MainActor [weak self] in
+            self?.receive(event, from: .eventTap, generation: generation)
+        }
     }
 
     fileprivate func resetInputTracking() {
@@ -864,12 +871,18 @@ final class ExpansionService: ObservableObject {
         lastBufferedInputAt = nil
     }
 
-    private func handle(_ event: NSEvent, source: String) {
+    private func receive(_ event: NSEvent, from listener: ExpansionMonitorState, generation: UInt64) {
+        guard monitorState.admit(from: listener, generation: generation, currentGeneration: monitorGeneration,
+                                 access: ExpansionAccess.current, denied: { self.applyAccess($0) }) else { return }
+        guard !IsSecureEventInputEnabled(), FocusedTextState.focusedElement() != nil else {
+            resetInputTracking()
+            return
+        }
         handle(KeyboardInput(
             keyCode: event.keyCode,
             modifierFlagsRawValue: event.modifierFlags.rawValue,
             characters: event.characters
-        ), source: source)
+        ), source: listener.source)
     }
 
     private func handle(_ input: KeyboardInput, source: String) {
@@ -941,8 +954,9 @@ final class ExpansionService: ObservableObject {
         }
 
         // Recheck at the transaction boundary even if the periodic refresh hasn't fired.
-        guard ExpansionAccess.current().allowsExpansion else {
-            refreshPermissionStatus(prompt: false)
+        let access = ExpansionAccess.current()
+        guard access.allowsExpansion else {
+            applyAccess(access)
             resetInputTracking()
             return
         }
@@ -1873,9 +1887,13 @@ final class ExpansionService: ObservableObject {
         let generation = inputGeneration
         let policy = EditorInsertionPolicy(focusedApplication)
         let trigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
-        let initial = shouldDelete ? FocusedTextState.current(preferRange: policy.asynchronous) : nil
+        let localTrigger = policy.asynchronous ? trigger : nil
+        let initial = shouldDelete ? FocusedTextState.current(preferRange: policy.asynchronous, trigger: localTrigger) : nil
         let prefix = initial.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) }
         var expectedPrefix = prefix.flatMap { $0.hasSuffix(trigger) ? $0 : nil }
+        // An early AX read may still be missing the final character. Bind the
+        // absolute coordinates only after seeing the whole trigger.
+        var window = expectedPrefix == nil ? nil : initial?.window
         var verified: FocusedTextState?
         var selection: TriggerSelection?
         var pendingRemoval: TriggerSelection?
@@ -1893,23 +1911,26 @@ final class ExpansionService: ObservableObject {
                 return self.elementsMatch(FocusedTextState.focusedElement(), element) ? .ready : .cancel("focus moved")
             }
             guard let element, self.isMonitoring else { return .cancel("monitor or target unavailable") }
-            let state = FocusedTextState.current(preferRange: policy.asynchronous)
+            var readFailure = "the editor's text could not be read"
+            let state = FocusedTextState.current(preferRange: policy.asynchronous, trigger: localTrigger,
+                                                window: window, onFailure: { readFailure = $0 })
             guard self.elementsMatch(state?.element ?? FocusedTextState.focusedElement(), element) else {
                 return .cancel("focus moved to another field")
             }
+            guard let state else { return .wait(readFailure) }
             if let pendingRemoval {
-                guard let state else { return .wait("the editor's text could not be read") }
                 return pendingRemoval.removalDecision(
                     value: state.value, caret: state.caretLocation, selectedLength: state.selectedLength
                 )
             }
             let decision = InsertionTargetDecision.verify(
                 trigger: trigger,
-                beforeCaret: state.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) },
-                selectedLength: state?.selectedLength,
+                beforeCaret: InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret),
+                selectedLength: state.selectedLength,
                 expectedPrefix: expectedPrefix,
                 sameElement: true
             )
+            if decision == .ready { window = state.window }
             verified = decision == .ready ? state : nil
             return decision
         }
@@ -1927,7 +1948,9 @@ final class ExpansionService: ObservableObject {
         }
         Task { @MainActor in
             await VerifiedInsertionTransaction.perform(
-                commitDelay: .seconds(shouldDelete ? (replaceBySelection ? policy.commitDelay : policy.removalDelay) : 0),
+                commitDelay: .seconds(shouldDelete ? policy.verificationDelay(
+                    replacingSelection: replaceBySelection, settleDelay: settleDelay
+                ) : 0),
                 settleDelay: .seconds(settleDelay),
                 settleTimeout: shouldDelete ? policy.verificationTimeout : .zero,
                 targetDecision: {
@@ -1975,6 +1998,10 @@ final class ExpansionService: ObservableObject {
                             return false
                         }
                     }
+                    if let previousWindow = window {
+                        guard let after = previousWindow.removing(span.range.length) else { return false }
+                        window = after
+                    }
                     pendingRemoval = span
                     stage = "after requesting trigger removal"
                     self.deleteTypedTrigger(characterCount: selectable ? 1 : triggerText.count)
@@ -2005,7 +2032,7 @@ final class ExpansionService: ObservableObject {
                         guard !shouldDelete || ExpansionAccess.current().allowsExpansion,
                               stillFocused(), self.elementsMatch(FocusedTextState.focusedElement(), element) else { return false }
                         if let selection {
-                            guard let current = FocusedTextState.current(preferRange: policy.asynchronous),
+                            guard let current = FocusedTextState.current(preferRange: policy.asynchronous, window: window),
                                   self.elementsMatch(current.element, element) else { return false }
                             return selection.matches(value: current.value,
                                 selection: NSRange(location: current.caretLocation, length: current.selectedLength))
@@ -2443,8 +2470,7 @@ final class ExpansionService: ObservableObject {
         guard monitorState != .stopped else { return }
         permissionRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
-                let interval = self?.monitorState == .eventTap ? 10 : 2
-                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 self?.refreshPermissionStatus(prompt: false)
             }
         }
@@ -2570,17 +2596,14 @@ private let expansionEventTapCallback: CGEventTapCallBack = { _, type, event, us
         return Unmanaged.passUnretained(event)
     }
 
-    let nsEvent = NSEvent(cgEvent: event)
-    let input = KeyboardInput(
-        keyCode: UInt16(event.getIntegerValueField(.keyboardEventKeycode)),
-        modifierFlagsRawValue: UInt(event.flags.rawValue),
-        characters: nsEvent?.characters
-    )
-
-    Task { @MainActor in
-        service.handleTapInput(input)
+    // This callback runs exclusively on CFRunLoopGetMain(). Hand off an
+    // independent copy, never the event that Core Graphics will keep using.
+    if let copy = event.copy() {
+        nonisolated(unsafe) let owned = copy
+        MainActor.assumeIsolated {
+            if let key = NSEvent(cgEvent: owned) { service.enqueueTapEvent(key) }
+        }
     }
-
     return Unmanaged.passUnretained(event)
 }
 
@@ -2696,8 +2719,9 @@ private struct FocusedTextState {
     var selectedLength: Int
     /// The text after the selection.
     var textAfterCaret: String = ""
-    /// The field's whole value.
+    /// The whole field unless a typed-trigger check requested a bounded range.
     var value: String = ""
+    var window: EditorTextWindow?
     /// The caret (selection start) as a UTF-16 offset into `value`.
     var caretLocation: Int = 0
     /// The focused element, to confirm later reads come from the same field.
@@ -2730,17 +2754,19 @@ private struct FocusedTextState {
         guard let element, selection.canSelect(value: value, caret: caretLocation, selectedLength: selectedLength) else {
             return false
         }
-        var range = CFRange(location: selection.range.location, length: selection.range.length)
+        var range = CFRange(location: (window?.range.location ?? 0) + selection.range.location,
+                            length: selection.range.length)
         guard let rangeValue = AXValueCreate(.cfRange, &range),
               AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, rangeValue) == .success,
-              let after = Self.current(preferRange: preferRange), let current = after.element,
+              let after = Self.current(preferRange: preferRange, window: window), let current = after.element,
               CFEqual(element, current) else { return false }
         return selection.matches(value: after.value, selection: NSRange(location: after.caretLocation, length: after.selectedLength))
     }
 
-    static func current(preferRange: Bool = false) -> FocusedTextState? {
+    static func current(preferRange: Bool = false, trigger: String? = nil, window: EditorTextWindow? = nil,
+                        onFailure: (String) -> Void = { _ in }) -> FocusedTextState? {
         guard let focusedElement = focusedElement() else { return nil }
-        return state(of: focusedElement, preferRange: preferRange)
+        return state(of: focusedElement, preferRange: preferRange, trigger: trigger, window: window, onFailure: onFailure)
     }
 
     /// The focused field of the app with `processIdentifier`, read without activating it.
@@ -2760,7 +2786,8 @@ private struct FocusedTextState {
         return state(of: unsafeDowncast(focusedValue as AnyObject, to: AXUIElement.self))
     }
 
-    private static func state(of focusedElement: AXUIElement, preferRange: Bool = false) -> FocusedTextState? {
+    private static func state(of focusedElement: AXUIElement, preferRange: Bool = false, trigger: String? = nil,
+                              window: EditorTextWindow? = nil, onFailure: (String) -> Void = { _ in }) -> FocusedTextState? {
         func attribute(_ name: String) -> CFTypeRef? {
             var value: CFTypeRef?
             guard AXUIElementCopyAttributeValue(focusedElement, name as CFString, &value) == .success else { return nil }
@@ -2794,21 +2821,51 @@ private struct FocusedTextState {
             return decode(attribute(kAXSelectedTextRangeAttribute))
         }
         func count() -> Int? { (attribute(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue }
+        guard let selectedRange = selection() else {
+            onFailure("the editor did not expose a single caret range")
+            return nil
+        }
+        func localState(_ window: EditorTextWindow) -> FocusedTextState? {
+            let original = NSRange(location: selectedRange.location, length: selectedRange.length)
+            guard let value = window.read(selection: original, count: count, selected: {
+                selection().map { NSRange(location: $0.location, length: $0.length) }
+            }, text: textForRange) else {
+                onFailure("the text or caret range near the trigger could not be confirmed")
+                return nil
+            }
+            let local = NSRange(location: original.location - window.range.location, length: original.length)
+            return FocusedTextState(textBeforeCaret: (value as NSString).substring(to: local.location),
+                                    selectedLength: local.length,
+                                    textAfterCaret: (value as NSString).substring(from: NSMaxRange(local)),
+                                    value: value, window: window, caretLocation: local.location, element: focusedElement)
+        }
+        if let window { return localState(window) }
         let full = AccessibleEditorText.read(
             preferRange: preferRange, value: { attribute(kAXValueAttribute) as? String },
             characterCount: count, textForRange: textForRange
         )
-        guard let selectedRange = selection() else { return nil }
         let text: String
         if let full {
             text = full
-        } else {
-            guard preferRange, let length = count(),
+        } else if preferRange, let length = count(),
                   let split = AccessibleEditorText.readAroundCaret(caret: selectedRange.location, count: length,
                                                                  textForRange: textForRange),
-                  count() == length, let current = selection(), current.location == selectedRange.location,
-                  current.length == selectedRange.length else { return nil }
+                  count() == length {
             text = split
+        } else if let trigger, selectedRange.length == 0, let length = count(),
+                  let local = EditorTextWindow(caret: selectedRange.location, documentLength: length,
+                                               triggerLength: trigger.utf16.count) {
+            return localState(local)
+        } else {
+            onFailure("the editor did not expose a complete text value or usable text range")
+            return nil
+        }
+        if preferRange {
+            guard let current = selection(), current.location == selectedRange.location,
+                  current.length == selectedRange.length else {
+                onFailure("the caret range changed during the editor read")
+                return nil
+            }
         }
 
         let nsText = text as NSString
@@ -2817,6 +2874,7 @@ private struct FocusedTextState {
               selectedRange.location <= nsText.length,
               selectedRange.length <= nsText.length - selectedRange.location
         else {
+            onFailure("the editor caret range was outside its text")
             return nil
         }
 

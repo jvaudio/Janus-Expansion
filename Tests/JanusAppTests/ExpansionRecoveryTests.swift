@@ -7,6 +7,103 @@ import Testing
 struct ExpansionRecoveryTests {
     private let granted = ExpansionAccess(accessibility: true, inputMonitoring: true, postEvents: true)
 
+    @Test func staleGrantsDropInputAndDetachBothSourcesUntilAccessReturns() {
+        let staleAX = ExpansionAccess.checked(trusted: true, listening: true, canListen: true, canPost: true,
+                                              focusedApplicationAvailable: { false })
+        let staleListen = ExpansionAccess.checked(trusted: true, listening: true, canListen: false, canPost: true,
+                                                  focusedApplicationAvailable: { true })
+        #expect(!staleAX.accessibility && !staleListen.inputMonitoring)
+        for source in [ExpansionMonitorState.eventTap, .fallback] {
+            for missing in [staleAX, staleListen, ExpansionAccess(accessibility: true, inputMonitoring: true, postEvents: false)] {
+                var state = source
+                var generation: UInt64 = 7
+                var detached = 0
+                var reads = 0
+                var checks = 0
+                func receive(_ eventGeneration: UInt64, _ access: ExpansionAccess) {
+                    let accepted = state.admit(from: source, generation: eventGeneration, currentGeneration: generation,
+                                               access: { checks += 1; return access }, denied: { snapshot in
+                        state = state.reconciled(access: snapshot, installTap: { false }, installFallback: { false },
+                                                 removeFallback: {}, detach: { detached += 1; generation += 1 })
+                    })
+                    if accepted { reads += 1 }
+                }
+                receive(7, missing)
+                receive(7, granted)
+                #expect(state == .awaitingPermission && detached == 1 && reads == 0 && checks == 1)
+                state = state.reconciled(access: granted, installTap: { source == .eventTap },
+                                         installFallback: { true }, removeFallback: {}, detach: {})
+                receive(7, granted)
+                receive(8, granted)
+                #expect(state == source && reads == 1 && checks == 2)
+            }
+        }
+    }
+
+    @Test func windowBindsUTF16OffsetsAndConfirmsOnlyExactRemoval() throws {
+        let prefix = String(repeating: "a", count: 120) + "🙂 LEFT [ "
+        let trigger = "pr7qpz"
+        let suffix = "] RIGHT " + String(repeating: "b", count: 120)
+        let original = (prefix + trigger + suffix) as NSString
+        let caret = (prefix + trigger).utf16.count
+        let window = try #require(EditorTextWindow(caret: caret, documentLength: original.length,
+                                                   triggerLength: trigger.utf16.count))
+        let cursor = NSRange(location: caret, length: 0)
+        let value = try #require(window.read(selection: cursor, count: { original.length }, selected: { cursor },
+                                             text: { $0.length <= 40 ? original.substring(with: $0) : nil }))
+        let span = try #require(TriggerSelection(value: value, caret: caret - window.range.location, trigger: trigger))
+        #expect(span.range.location + window.range.location == prefix.utf16.count)
+        let selected = NSRange(location: prefix.utf16.count, length: span.range.length)
+        #expect(window.read(selection: selected, count: { original.length }, selected: { selected },
+                            text: { original.substring(with: $0) }) == value)
+        let after = try #require(window.removing(span.range.length))
+        let result = (prefix + suffix) as NSString
+        let newCaret = NSRange(location: prefix.utf16.count, length: 0)
+        let removed = try #require(after.read(selection: newCaret, count: { result.length }, selected: { newCaret },
+                                              text: { result.substring(with: $0) }))
+        let localCaret = newCaret.location - after.range.location
+        #expect(span.removalDecision(value: removed, caret: localCaret, selectedLength: 0) == .ready)
+        #expect(span.removalDecision(value: removed + "!", caret: localCaret, selectedLength: 0) != .ready)
+        #expect(after.read(selection: newCaret, count: { original.length }, selected: { newCaret },
+                           text: { _ in removed }) == nil)
+    }
+
+    @Test func windowRejectsTruncationOutOfBoundsAndMovingTargets() throws {
+        let caret = NSRange(location: 80, length: 0)
+        let window = try #require(EditorTextWindow(caret: 80, documentLength: 200, triggerLength: 6))
+        let sample = String(repeating: "x", count: window.range.length)
+        #expect(window.read(selection: caret, count: { 200 }, selected: { caret }, text: { _ in "pr7qaz" }) == nil)
+        #expect(window.read(selection: caret, count: { 200 }, selected: { NSRange(location: 79, length: 0) },
+                            text: { _ in sample }) == nil)
+        var checks = 0
+        #expect(window.read(selection: caret, count: { checks += 1; return checks == 1 ? 200 : 201 },
+                            selected: { caret }, text: { _ in sample }) == nil)
+        #expect(window.read(selection: NSRange(location: 80, length: Int.max), count: { 200 },
+                            selected: { caret }, text: { _ in sample }) == nil)
+        #expect(EditorTextWindow(caret: 5, documentLength: 20, triggerLength: 6) == nil)
+        #expect(EditorTextWindow(caret: Int.max, documentLength: Int.max, triggerLength: 6) == nil)
+        #expect(window.removing(Int.max) == nil)
+    }
+
+    @Test func immediateNavigationCancelsBeforeAnyEdit() async {
+        for bundle in ["com.apple.TextEdit", "com.microsoft.VSCode", "md.obsidian"] {
+            let policy = EditorInsertionPolicy(.init(bundleIdentifier: bundle, processName: "Editor"))
+            for replace in [true, false] {
+                var elapsed = Duration.zero
+                var events: [String] = []
+                await VerifiedInsertionTransaction.perform(
+                    commitDelay: .seconds(policy.verificationDelay(replacingSelection: replace, settleDelay: 0.035)),
+                    settleDelay: .milliseconds(35),
+                    targetDecision: { elapsed >= .milliseconds(50) ? .cancel("input changed") : .ready },
+                    verifyAndDelete: { events.append("edit"); return true },
+                    insert: { events.append("insert") }, cancel: { events.append("cancel") },
+                    sleep: { elapsed += $0 }
+                )
+                #expect(events == ["cancel"])
+            }
+        }
+    }
+
     @Test func deniedLaunchGrantRevokeAndRegrantKeepASingleSource() {
         for denied in [
             ExpansionAccess(accessibility: false, inputMonitoring: true, postEvents: true),
