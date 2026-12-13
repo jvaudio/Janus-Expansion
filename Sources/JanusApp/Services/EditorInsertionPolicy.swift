@@ -102,9 +102,18 @@ struct EditorTextWindow: Equatable {
     }
 
     func removing(_ length: Int) -> Self? {
-        guard length > 0, length <= range.length else { return nil }
-        return Self(range: NSRange(location: range.location, length: range.length - length),
-                    documentLength: documentLength - length)
+        guard length > 0 else { return nil }
+        return replacing(length, with: 0)
+    }
+
+    /// A selection replacement changes both lengths by the same UTF-16 delta.
+    /// The absolute start and the context on either side stay fixed.
+    func replacing(_ selected: Int, with inserted: Int) -> Self? {
+        guard (0...range.length).contains(selected), inserted >= 0,
+              inserted <= Int(Int32.max) - (documentLength - selected) else { return nil }
+        let delta = inserted - selected
+        return Self(range: NSRange(location: range.location, length: range.length + delta),
+                    documentLength: documentLength + delta)
     }
 
     func read(selection: NSRange, count: () -> Int?, selected: () -> NSRange?,

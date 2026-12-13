@@ -68,6 +68,38 @@ struct ExpansionRecoveryTests {
                            text: { _ in removed }) == nil)
     }
 
+    @Test func boundedPasteConfirmsReplacementThenDelimiterBeforeMovingCaret() throws {
+        let prefix = String(repeating: "L", count: 80)
+        let suffix = String(repeating: "R", count: 80)
+        let trigger = "pr7qaz"
+        let inserted = "hi🙂"
+        let before = try #require(EditorTextWindow(caret: (prefix + trigger).utf16.count,
+                                                   documentLength: (prefix + trigger + suffix).utf16.count,
+                                                   triggerLength: trigger.utf16.count))
+        let after = try #require(before.replacing(trigger.utf16.count, with: inserted.utf16.count))
+        let deleted = try #require(before.removing(trigger.utf16.count))
+        #expect(deleted.replacing(0, with: inserted.utf16.count) == after)
+        #expect(before.replacing(0, with: Int.max) == nil)
+        #expect(before.replacing(-1, with: 0) == nil)
+        for delimiter in ["", " "] {
+            let target = try #require(after.replacing(0, with: delimiter.utf16.count))
+            let doc = (prefix + inserted + delimiter + suffix) as NSString
+            let caret = NSRange(location: (prefix + inserted + delimiter).utf16.count, length: 0)
+            #expect(target.range.location == before.range.location)
+            #expect(target.read(selection: caret, count: { before.documentLength },
+                                selected: { caret }, text: { _ in nil }) == nil)
+            let local = try #require(target.read(selection: caret, count: { doc.length }, selected: { caret },
+                                                  text: { $0.length < 40 ? doc.substring(with: $0) : nil })) as NSString
+            let offset = caret.location - target.range.location
+            let expected = PasteFollowUp(prefix: String(prefix.suffix(16)) + inserted + delimiter,
+                                         suffix: String(suffix.prefix(16)))
+            #expect(expected.confirmed(beforeCaret: local.substring(to: offset),
+                                       afterCaret: local.substring(from: offset), selectedLength: 0))
+            #expect(!expected.confirmed(beforeCaret: local.substring(to: offset),
+                                        afterCaret: "different", selectedLength: 0))
+        }
+    }
+
     @Test func windowRejectsTruncationOutOfBoundsAndMovingTargets() throws {
         let caret = NSRange(location: 80, length: 0)
         let window = try #require(EditorTextWindow(caret: 80, documentLength: 200, triggerLength: 6))

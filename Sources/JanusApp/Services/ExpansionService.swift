@@ -965,7 +965,7 @@ final class ExpansionService: ObservableObject {
             emitMatch(match, focusedApplication: focusedApplication, message: lastExpansionStatus)
             isExpanding = true
             withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true, focusedApplication: focusedApplication,
-                                        eligible: picker.isEligible) { _ in
+                                        eligible: picker.isEligible) { _, _ in
                 guard picker.isEligible() else {
                     self.cancelInsertion(
                         "The trigger was removed, but the choice group became unavailable. The picker did not open.",
@@ -1194,7 +1194,7 @@ final class ExpansionService: ObservableObject {
             if shouldDeleteTypedTrigger {
                 withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true,
                                             focusedApplication: focusedApplication, settleDelay: 0,
-                                            verifyOnly: true) { _ in execute() }
+                                            verifyOnly: true) { _, _ in execute() }
             } else {
                 execute()
             }
@@ -1357,7 +1357,7 @@ final class ExpansionService: ObservableObject {
                 shouldDelete: shouldDeleteTypedTrigger,
                 focusedApplication: focusedApplication,
                 actionCompleted: match.snippet.insertionMode == .action
-            ) { _ in
+            ) { _, _ in
                 self.typeInsertion(
                     rendered.normalizedInsertion,
                     match: match,
@@ -1384,9 +1384,9 @@ final class ExpansionService: ObservableObject {
             replaceBySelection: true,
             settleDelay: plan.pasteSettleDelay,
             actionCompleted: actionCompleted
-        ) { revalidate in
+        ) { window, revalidate in
             let targetProcessIdentifier = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let fieldBefore = FocusedTextState.current(preferRange: policy.asynchronous)
+            let fieldBefore = FocusedTextState.current(preferRange: policy.asynchronous, window: window)
             let cursorElement = FocusedTextState.focusedElement()
             let cursorGeneration = self.inputGeneration
             let secureInputActive = IsSecureEventInputEnabled()
@@ -1394,7 +1394,7 @@ final class ExpansionService: ObservableObject {
             let payload = self.pasteItem(rendered, prefersRichPaste: pastesRichText)
             let changeCount = pasteboard.changeCount
             let savedPasteboard = PasteboardSnapshot.capture(from: pasteboard)
-            guard revalidate(), pasteboard.changeCount == changeCount else {
+            guard (window == nil || fieldBefore != nil), revalidate(), pasteboard.changeCount == changeCount else {
                 self.cancelInsertion(failure, match: match, application: focusedApplication)
                 return
             }
@@ -1424,13 +1424,18 @@ final class ExpansionService: ObservableObject {
                 Task { @MainActor in
                     let deadline = ContinuousClock.now.advanced(by: policy.verificationTimeout)
                     var sentDelimiter = false
+                    var followUpWindow = window?.replacing(fieldBefore.selectedLength, with: insertion.text.utf16.count)
                     while ContinuousClock.now < deadline {
                         do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
                         guard self.inputGeneration == cursorGeneration,
-                              (!shouldDeleteTypedTrigger || self.isMonitoring),
+                              (!shouldDeleteTypedTrigger || (self.isMonitoring && ExpansionAccess.current().allowsExpansion)),
                               NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
-                              let current = FocusedTextState.current(preferRange: policy.asynchronous),
-                              self.elementsMatch(current.element, cursorElement) else { return }
+                              self.elementsMatch(FocusedTextState.focusedElement(), cursorElement),
+                              window == nil || followUpWindow != nil else { return }
+                        // The paste can be queued while AX still reports the pre-paste length.
+                        guard let current = FocusedTextState.current(preferRange: policy.asynchronous,
+                                                                    window: followUpWindow) else { continue }
+                        guard self.elementsMatch(current.element, cursorElement) else { return }
                         let target = sentDelimiter
                             ? PasteFollowUp(prefix: expected.prefix + (retypedDelimiter ?? ""), suffix: expected.suffix)
                             : expected
@@ -1438,6 +1443,7 @@ final class ExpansionService: ObservableObject {
                                                selectedLength: current.selectedLength) else { continue }
                         if !sentDelimiter, let retypedDelimiter {
                             self.typeDelimiter(retypedDelimiter)
+                            followUpWindow = followUpWindow?.replacing(0, with: retypedDelimiter.utf16.count)
                             sentDelimiter = true
                             if moveLeftCount > 0 { continue }
                         }
@@ -1779,7 +1785,7 @@ final class ExpansionService: ObservableObject {
             triggerText: shouldDeleteTypedTrigger ? match.typedText : match.matchedText,
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication
-        ) { _ in
+        ) { _, _ in
             Task { @MainActor in
                 let emittedCount = await self.postKeyMacro(
                     definition,
@@ -1880,7 +1886,7 @@ final class ExpansionService: ObservableObject {
         verifyOnly: Bool = false,
         actionCompleted: Bool = false,
         eligible: @escaping @MainActor @Sendable () -> Bool = { true },
-        operation: @escaping @MainActor @Sendable (_ revalidate: @MainActor () -> Bool) -> Void
+        operation: @escaping @MainActor @Sendable (_ window: EditorTextWindow?, _ revalidate: @MainActor () -> Bool) -> Void
     ) {
         let process = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let element = FocusedTextState.focusedElement()
@@ -2028,7 +2034,7 @@ final class ExpansionService: ObservableObject {
                             return
                         }
                     }
-                    operation {
+                    operation(window) {
                         guard !shouldDelete || ExpansionAccess.current().allowsExpansion,
                               stillFocused(), self.elementsMatch(FocusedTextState.focusedElement(), element) else { return false }
                         if let selection {
