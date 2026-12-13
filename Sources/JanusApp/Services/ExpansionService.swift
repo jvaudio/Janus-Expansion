@@ -952,9 +952,16 @@ final class ExpansionService: ObservableObject {
             isExpanding = true
             withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true, focusedApplication: focusedApplication,
                                         eligible: picker.isEligible) { _ in
+                guard picker.isEligible() else {
+                    self.cancelInsertion(
+                        "The trigger was removed, but the choice group became unavailable. The picker did not open.",
+                        match: match, application: focusedApplication
+                    )
+                    return
+                }
                 self.isExpanding = false
                 self.resetInputTracking()
-                if picker.isEligible() { picker.open() }
+                picker.open()
             }
             return
         }

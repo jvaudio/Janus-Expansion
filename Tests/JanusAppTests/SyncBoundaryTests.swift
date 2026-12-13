@@ -58,6 +58,7 @@ struct SyncBoundaryTests {
                                startServices: false)
         store.previewGitHubSync()
         store.updateGitHubRemote("https://user@example.invalid/repo")
+        #expect(store.isPreviewingGitHubSync)
         let rejection = store.syncStatus
         await store.waitForSyncOperation()
         #expect(rejection.contains("credential helper"))

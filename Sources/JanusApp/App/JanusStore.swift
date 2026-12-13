@@ -633,9 +633,9 @@ final class JanusStore: ObservableObject {
         pendingGitHubSyncPreview = nil
         gitHubSyncTimeline = []
         if isPreviewingGitHubSync {
-            isPreviewingGitHubSync = false
+            // An obsolete preview still owns the checkout until its task returns.
             syncState = .unsynced
-            syncStatus = "Sync settings changed. Preview again."
+            syncStatus = "Sync settings changed. The previous preview will be discarded."
         }
     }
 
@@ -781,7 +781,11 @@ final class JanusStore: ObservableObject {
         syncState = .checking
 
         syncOperationTask = Task { [weak self, localLibrary, remoteURL, branch] in
-            defer { self?.syncOperationInFlight = false }
+            defer {
+                self?.syncOperationInFlight = false
+                self?.isPreviewingGitHubSync = false
+            }
+            guard self?.previewGeneration == generation else { return }
             do {
                 let result = try await GitHubSyncService.previewWithTimeline(
                     library: localLibrary,
@@ -798,7 +802,6 @@ final class JanusStore: ObservableObject {
                     guard self?.previewGeneration == generation else { return }
                     self?.pendingGitHubSyncPreview = result.preview
                     self?.gitHubSyncTimeline = result.timeline
-                    self?.isPreviewingGitHubSync = false
                     self?.syncStatus = result.preview.hasBlockingConflicts ? "Resolve sync conflicts before applying" : "Sync preview ready"
                     self?.syncState = result.preview.hasBlockingConflicts ? .error("Resolve sync conflicts before applying") : .unsynced
                 }
@@ -811,7 +814,6 @@ final class JanusStore: ObservableObject {
                         status: .failed,
                         message: error.localizedDescription
                     ))
-                    self?.isPreviewingGitHubSync = false
                     self?.syncStatus = error.localizedDescription
                     self?.syncState = .error(error.localizedDescription)
                 }
