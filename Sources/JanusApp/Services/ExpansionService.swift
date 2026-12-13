@@ -1535,7 +1535,10 @@ final class ExpansionService: ObservableObject {
               let fieldBefore,
               let bundleIdentifier = focusedApplication?.bundleIdentifier,
               focusedApplicationMatches(focusedApplication, FocusedApplication.current()),
-              let fieldAfter = FocusedTextState.current(),
+              // An ignored paste leaves the original extent unchanged. Compare
+              // the same coordinates even if the editor now exposes its full value.
+              let fieldAfter = FocusedTextState.current(preferRange: fieldBefore.window != nil,
+                                                         window: fieldBefore.window),
               elementsMatch(fieldAfter.element, fieldBefore.element),
               PasteVerification.fieldUnchanged(
                   before: fieldBefore.value,

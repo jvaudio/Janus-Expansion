@@ -100,6 +100,25 @@ struct ExpansionRecoveryTests {
         }
     }
 
+    @Test func ignoredPasteUsesTheOriginalBoundedSelectionForRejection() throws {
+        let prefix = String(repeating: "L", count: 90)
+        let trigger = "pr7qaz"
+        let field = (prefix + trigger + String(repeating: "R", count: 80)) as NSString
+        let selection = NSRange(location: prefix.utf16.count, length: trigger.utf16.count)
+        let window = try #require(EditorTextWindow(caret: NSMaxRange(selection), documentLength: field.length,
+                                                   triggerLength: selection.length))
+        let before = try #require(window.read(selection: selection, count: { field.length }, selected: { selection },
+                                              text: { field.substring(with: $0) }))
+        let caret = selection.location - window.range.location
+        #expect(!PasteVerification.fieldUnchanged(before: before, after: field as String, caretLocation: caret,
+                                                 retypedDelimiter: nil))
+        let after = try #require(window.read(selection: selection, count: { field.length }, selected: { selection },
+                                             text: { field.substring(with: $0) }))
+        #expect(PasteVerification.fieldUnchanged(before: before, after: after, caretLocation: caret, retypedDelimiter: nil))
+        let changed = after.replacingOccurrences(of: trigger, with: "edited")
+        #expect(!PasteVerification.fieldUnchanged(before: before, after: changed, caretLocation: caret, retypedDelimiter: nil))
+    }
+
     @Test func windowRejectsTruncationOutOfBoundsAndMovingTargets() throws {
         let caret = NSRange(location: 80, length: 0)
         let window = try #require(EditorTextWindow(caret: 80, documentLength: 200, triggerLength: 6))
