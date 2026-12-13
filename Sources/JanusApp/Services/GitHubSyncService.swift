@@ -27,7 +27,7 @@ enum GitHubSyncService {
             return true
         }
 
-        let ahead = try await runGit(["rev-list", "--count", "@{upstream}..HEAD"], in: repositoryURL, allowFailure: true)
+        let ahead = try await runGit(["rev-list", "--count", "refs/remotes/origin/\(branch)..HEAD"], in: repositoryURL, allowFailure: true)
         guard ahead.exitCode == 0, let count = Int(ahead.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             return true
         }
@@ -321,6 +321,13 @@ enum GitHubSyncService {
         return true
     }
 
+    static let maximumPreviewBytes = 64 * 1024 * 1024
+
+    static func validatePreviewSize(_ size: String) throws {
+        guard let bytes = Int(size.trimmingCharacters(in: .whitespacesAndNewlines)),
+              (0...maximumPreviewBytes).contains(bytes) else { throw GitHubSyncError.previewTooLarge }
+    }
+
     private static func fetchRemoteLibrary(at repositoryURL: URL, branch: String) async throws -> JanusLibrary? {
         let remoteBranch = try await runGit(["ls-remote", "--exit-code", "--heads", "origin", branch], in: repositoryURL, allowFailure: true)
         if remoteBranch.exitCode == 2 { return nil }
@@ -336,7 +343,10 @@ enum GitHubSyncService {
             throw GitHubSyncError.invalidEntry
         }
 
-        // Decode the full blob from disk, just as direct sync does. The diagnostic output cap
+        let blob = String(fields[2])
+        let size = try await runGit(["cat-file", "-s", blob], in: repositoryURL)
+        try validatePreviewSize(size.standardOutput)
+        // Size and read the same immutable object. The diagnostic output cap
         // on the process runner is unsuitable for document data.
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -345,7 +355,7 @@ enum GitHubSyncService {
         try Data().write(to: url)
         let output = try FileHandle(forWritingTo: url)
         defer { try? output.close() }
-        try await runGit(["cat-file", "blob", String(fields[2])], in: repositoryURL, output: output)
+        try await runGit(["cat-file", "blob", blob], in: repositoryURL, output: output)
         return try LibraryPersistence.load(from: url)
     }
 
@@ -452,6 +462,7 @@ enum GitHubSyncError: LocalizedError {
     case missingRemote
     case invalidBranch
     case invalidEntry
+    case previewTooLarge
     case gitFailed(String, String)
     case packageSourcePolicy(PackageSourcePolicyError)
 
@@ -459,6 +470,8 @@ enum GitHubSyncError: LocalizedError {
         switch self {
         case .missingRemote:
             return "Enter a GitHub repository URL before syncing."
+        case .previewTooLarge:
+            return "The remote library size could not be verified within the 64 MiB preview limit."
         case .invalidEntry:
             return "The sync checkout contains an unexpected file type or asset name."
         case .invalidBranch:

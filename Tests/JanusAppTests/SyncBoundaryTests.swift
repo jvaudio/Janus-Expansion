@@ -43,6 +43,46 @@ struct SyncBoundaryTests {
         #expect(throws: GitHubSyncError.self) { try GitHubSyncService.requireType(.typeDirectory, at: entry) }
     }
 
+    @Test func previewBudgetAcceptsOnlyBoundedObjectSizes() throws {
+        try GitHubSyncService.validatePreviewSize("1200000\n")
+        try GitHubSyncService.validatePreviewSize(String(GitHubSyncService.maximumPreviewBytes))
+        for invalid in ["-1", "unknown", String(GitHubSyncService.maximumPreviewBytes + 1)] {
+            #expect(throws: GitHubSyncError.self) { try GitHubSyncService.validatePreviewSize(invalid) }
+        }
+    }
+
+    @MainActor @Test func credentialRejectionSupersedesAnOlderPreview() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = JanusStore(library: JanusLibrary(), libraryFileURL: root.appendingPathComponent("library.json"),
+                               startServices: false)
+        store.previewGitHubSync()
+        store.updateGitHubRemote("https://user@example.invalid/repo")
+        let rejection = store.syncStatus
+        await store.waitForSyncOperation()
+        #expect(rejection.contains("credential helper"))
+        #expect(store.syncStatus == rejection)
+        #expect(!store.isPreviewingGitHubSync && store.pendingGitHubSyncPreview == nil)
+        #expect(store.gitHubSyncTimeline.isEmpty)
+        store.flushLibraryPersistence()
+    }
+
+    @MainActor @Test func rollbackCannotClaimAnotherPackagesChannel() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = PackageRecord(channelID: UUID(), name: "Owner", source: .espansoHub(name: "owner"))
+        let claimant = PackageRecord(channelID: owner.channelID, name: "Claimant", source: .espansoHub(name: "claimant"))
+        let snapshot = PackageRollbackSnapshot(package: claimant, snippets: [])
+        var library = JanusLibrary()
+        library.manifest.packages = [owner]
+        library.manifest.packageRollbackSnapshots = [snapshot]
+        let store = JanusStore(library: library, libraryFileURL: root.appendingPathComponent("library.json"), startServices: false)
+        let before = store.library
+        store.rollbackPackage(snapshotID: snapshot.id)
+        #expect(store.library == before)
+        store.flushLibraryPersistence()
+    }
+
     @MainActor @Test func rollbackRequiresFreshLocalApproval() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -151,6 +151,7 @@ final class JanusStore: ObservableObject {
     private var persistenceGeneration = 0
     @Published private(set) var libraryLoadError: String?
     private var syncOperationInFlight = false
+    private var previewGeneration: UInt64 = 0
     private var syncOperationTask: Task<Void, Never>?
     var syncExecutor: @Sendable (JanusLibrary, String, String, @escaping @Sendable (GitHubSyncTimelineEvent) -> Void) async throws -> GitHubSyncRunResult = {
         try await GitHubSyncService.syncWithTimeline(library: $0, remoteURL: $1, branch: $2, onEvent: $3)
@@ -627,26 +628,38 @@ final class JanusStore: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func updateGitHubRemote(_ remote: String) {
-        guard !PackageSourcePolicy.containsURLCredentials(remote) else {
-            library.manifest.settings.githubRemote = nil
-            pendingGitHubSyncPreview = nil
-            gitHubSyncTimeline = []
-            syncStatus = "Use a credential helper or SSH key for this repository."
-            return
-        }
-        library.manifest.settings.githubRemote = remote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? nil
-            : remote.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func invalidateSyncPreview() {
+        previewGeneration &+= 1
         pendingGitHubSyncPreview = nil
         gitHubSyncTimeline = []
+        if isPreviewingGitHubSync {
+            isPreviewingGitHubSync = false
+            syncState = .unsynced
+            syncStatus = "Sync settings changed. Preview again."
+        }
+    }
+
+    func updateGitHubRemote(_ remote: String) {
+        guard !PackageSourcePolicy.containsURLCredentials(remote) else {
+            invalidateSyncPreview()
+            library.manifest.settings.githubRemote = nil
+            syncStatus = "Use a credential helper or SSH key for this repository."
+            syncState = .error(syncStatus)
+            return
+        }
+        let trimmed = remote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty ? nil : trimmed
+        guard library.manifest.settings.githubRemote != value else { return }
+        invalidateSyncPreview()
+        library.manifest.settings.githubRemote = value
     }
 
     func updateGitHubBranch(_ branch: String) {
         let trimmed = branch.trimmingCharacters(in: .whitespacesAndNewlines)
-        library.manifest.settings.githubBranch = trimmed.isEmpty ? "main" : trimmed
-        pendingGitHubSyncPreview = nil
-        gitHubSyncTimeline = []
+        let value = trimmed.isEmpty ? "main" : trimmed
+        guard library.manifest.settings.githubBranch != value else { return }
+        invalidateSyncPreview()
+        library.manifest.settings.githubBranch = value
     }
 
     func updateAppearanceMode(_ mode: AppearanceMode) {
@@ -760,6 +773,8 @@ final class JanusStore: ObservableObject {
         let remoteURL = library.manifest.settings.githubRemote ?? ""
         let branch = library.manifest.settings.githubBranch
         let localLibrary = library
+        previewGeneration &+= 1
+        let generation = previewGeneration
         gitHubSyncTimeline = []
         isPreviewingGitHubSync = true
         syncStatus = "Building sync preview..."
@@ -774,11 +789,13 @@ final class JanusStore: ObservableObject {
                     branch: branch,
                     onEvent: { [weak self] event in
                         Task { @MainActor [weak self] in
+                            guard self?.previewGeneration == generation, self?.isPreviewingGitHubSync == true else { return }
                             self?.recordGitHubSyncEvent(event)
                         }
                     }
                 )
                 await MainActor.run {
+                    guard self?.previewGeneration == generation else { return }
                     self?.pendingGitHubSyncPreview = result.preview
                     self?.gitHubSyncTimeline = result.timeline
                     self?.isPreviewingGitHubSync = false
@@ -787,6 +804,7 @@ final class JanusStore: ObservableObject {
                 }
             } catch {
                 await MainActor.run {
+                    guard self?.previewGeneration == generation else { return }
                     self?.pendingGitHubSyncPreview = nil
                     self?.recordGitHubSyncEvent(GitHubSyncTimelineEvent(
                         phase: .previewBuilt,
@@ -1193,6 +1211,9 @@ final class JanusStore: ObservableObject {
         guard restoredIDs.count == snapshot.snippets.count,
               snapshot.snippets.allSatisfy({ $0.packageProvenance?.packageID == snapshot.package.id }),
               snapshot.channel == nil || snapshot.channel?.id == snapshot.package.channelID,
+              !library.manifest.packages.contains(where: {
+                  $0.id != snapshot.package.id && $0.channelID != nil && $0.channelID == snapshot.package.channelID
+              }),
               !library.snippets.contains(where: { restoredIDs.contains($0.id) && $0.packageProvenance?.packageID != snapshot.package.id })
         else {
             packageImportStatus = "This rollback snapshot does not match the installed package."

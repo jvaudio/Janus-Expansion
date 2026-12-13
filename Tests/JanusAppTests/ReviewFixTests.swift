@@ -98,6 +98,10 @@ struct ReviewFixTests {
         await #expect(throws: GitHubSyncError.self) { try await sync(library, at: checkout) }
         #expect(try await git(["status", "--porcelain"], in: checkout).isEmpty)
         #expect(try await GitHubSyncService.hasUnsyncedChanges(library: library, legacyRepositoryURL: checkout))
+        // A legacy checkout may track another remote branch that already contains HEAD.
+        try await git(["update-ref", "refs/remotes/origin/work", "HEAD"], in: checkout)
+        try await git(["branch", "--set-upstream-to=origin/work", "main"], in: checkout)
+        #expect(try await GitHubSyncService.hasUnsyncedChanges(library: library, legacyRepositoryURL: checkout))
         try await git(["config", "--unset", "remote.origin.pushurl"], in: checkout)
         let synced = try await sync(library, at: checkout)
         #expect(try await !GitHubSyncService.hasUnsyncedChanges(library: synced, legacyRepositoryURL: checkout))

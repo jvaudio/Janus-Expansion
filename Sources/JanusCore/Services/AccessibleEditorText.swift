@@ -3,6 +3,20 @@ import Foundation
 /// Some editors expose text only through AXStringForRange, rather than AXValue. Require
 /// a complete, bounded UTF-16 range so downstream caret and undo offsets remain valid.
 public enum AccessibleEditorText {
+    /// A virtualized editor may refuse a single full-range request. Require a complete,
+    /// stable result from two adjacent ranges, split at the caret, before using offsets.
+    public static func readAroundCaret(
+        caret: Int, count: Int, textForRange: (NSRange) -> String?
+    ) -> String? {
+        guard (1...1_000_000).contains(count), (0...count).contains(caret) else { return nil }
+        let split = caret > 0 && caret < count ? caret : count / 2
+        guard split > 0, let prefix = textForRange(NSRange(location: 0, length: split)),
+              prefix.utf16.count == split,
+              let suffix = textForRange(NSRange(location: split, length: count - split)),
+              suffix.utf16.count == count - split else { return nil }
+        return prefix + suffix
+    }
+
     public static func read(
         preferRange: Bool = false,
         value: () -> String?,

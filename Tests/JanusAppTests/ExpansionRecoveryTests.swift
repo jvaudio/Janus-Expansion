@@ -159,6 +159,29 @@ struct ExpansionRecoveryTests {
         }
     }
 
+    @Test func unconfirmedPasteNeverAuthorizesDelimiterOrCaretMovement() {
+        let target = PasteFollowUp(prefix: "LEFT [QAPASS7", suffix: "] RIGHT")
+        #expect(!target.confirmed(beforeCaret: "LEFT [", afterCaret: "] RIGHT", selectedLength: 7))
+        #expect(!target.confirmed(beforeCaret: "LEFT [pr7qaz ", afterCaret: "] RIGHT", selectedLength: 0))
+        #expect(!target.confirmed(beforeCaret: "LEFT [QAPASS7", afterCaret: "] OTHER", selectedLength: 0))
+        #expect(target.confirmed(beforeCaret: "LEFT [QAPASS7", afterCaret: "] RIGHT", selectedLength: 0))
+    }
+
+    @Test func splitEditorReadsRequireCompleteUTF16Ranges() {
+        let source = "🙂 [pr7qpz] RIGHT" as NSString
+        let caret = "🙂 [pr7qpz".utf16.count
+        for offset in [0, caret, source.length] {
+            let result = AccessibleEditorText.readAroundCaret(caret: offset, count: source.length) { range in
+                guard range.length < source.length else { return nil }
+                return source.substring(with: range)
+            }
+            #expect(result == source as String)
+        }
+        #expect(AccessibleEditorText.readAroundCaret(caret: caret, count: source.length) { _ in "?" } == nil)
+        #expect(AccessibleEditorText.readAroundCaret(caret: -1, count: source.length) { _ in "?" } == nil)
+        #expect(AccessibleEditorText.readAroundCaret(caret: caret, count: Int.max) { _ in "?" } == nil)
+    }
+
     @Test func alternateRangeReadSkipsPlaceholdersAndRejectsPartialText() {
         let text = "🙂 WAIT [ pr7qpz] END"
         for placeholder in ["", "editor content unavailable"] {

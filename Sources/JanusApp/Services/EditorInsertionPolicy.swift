@@ -63,3 +63,16 @@ struct TriggerSelection {
         return caret == range.location ? .ready : .cancel("the caret moved after trigger removal")
     }
 }
+
+/// Delimiters and cursor movement are separate key events. Only send them once
+/// the editor reports the expected replacement and a collapsed caret at its end.
+struct PasteFollowUp {
+    let prefix: String
+    let suffix: String
+
+    func confirmed(beforeCaret: String, afterCaret: String, selectedLength: Int) -> Bool {
+        selectedLength == 0 &&
+        InsertionTextTransform.normalizedLineBreaks(beforeCaret) == InsertionTextTransform.normalizedLineBreaks(prefix) &&
+        InsertionTextTransform.normalizedLineBreaks(afterCaret) == InsertionTextTransform.normalizedLineBreaks(suffix)
+    }
+}

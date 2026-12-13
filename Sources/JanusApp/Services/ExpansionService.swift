@@ -76,7 +76,7 @@ final class ExpansionService: ObservableObject {
     var onPendingFormRequestChanged: (() -> Void)?
     var onUsageEvent: ((SnippetUsageEvent) -> Void)?
     /// Returns the picker to present after a verified choice-group trigger removal.
-    var choiceGroupCompletion: ((MatchResult, FocusedApplication?) -> (@MainActor @Sendable () -> Void)?)?
+    var choiceGroupCompletion: ((MatchResult, FocusedApplication?) -> ChoicePresentation?)?
     /// `profile.<key>` values for the profile suggested in the focused app, so `{{profile.x}}`
     /// renders in snippets that open no fill-in form.
     var profileVariablesProvider: ((FocusedApplication?) -> [String: String])?
@@ -90,8 +90,9 @@ final class ExpansionService: ObservableObject {
 
     func start(libraryProvider: @escaping () -> JanusLibrary) {
         self.libraryProvider = libraryProvider
-        if monitorState == .stopped { monitorState = .awaitingPermission }
-        refreshPermissionStatus(prompt: false)
+        let starting = monitorState == .stopped
+        if starting { monitorState = .awaitingPermission }
+        refreshPermissionStatus(prompt: false, starting: starting)
         if permissionRefreshTask == nil { startPermissionRefreshTask() }
 
         if appActivationObserver == nil {
@@ -181,7 +182,7 @@ final class ExpansionService: ObservableObject {
         emit(kind: .monitorFailed, severity: .warning, message: lastExpansionStatus)
     }
 
-    func refreshPermissionStatus(prompt: Bool) {
+    func refreshPermissionStatus(prompt: Bool, starting: Bool = false) {
         if prompt {
             refreshPermissionStatus(prompt: false)
             // One at a time: each request may open its own System Settings pane.
@@ -203,7 +204,7 @@ final class ExpansionService: ObservableObject {
         let clipboard = PasteboardPrivacy.accessDescription(for: .general)
         if clipboard != pasteboardAccessDescription { pasteboardAccessDescription = clipboard }
 
-        let previous = monitorState
+        let previous: ExpansionMonitorState = starting ? .stopped : monitorState
         if let eventTap, !CFMachPortIsValid(eventTap) || !CGEvent.tapIsEnabled(tap: eventTap) {
             detachMonitors()
             monitorState = .awaitingPermission
@@ -945,14 +946,15 @@ final class ExpansionService: ObservableObject {
             resetInputTracking()
             return
         }
-        if let openPicker = choiceGroupCompletion?(match, focusedApplication) {
+        if let picker = choiceGroupCompletion?(match, focusedApplication) {
             lastExpansionStatus = "Matched \(match.matchedText). Verifying the trigger before showing choices."
             emitMatch(match, focusedApplication: focusedApplication, message: lastExpansionStatus)
             isExpanding = true
-            withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true, focusedApplication: focusedApplication) {
+            withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true, focusedApplication: focusedApplication,
+                                        eligible: picker.isEligible) { _ in
                 self.isExpanding = false
                 self.resetInputTracking()
-                openPicker()
+                if picker.isEligible() { picker.open() }
             }
             return
         }
@@ -1064,6 +1066,8 @@ final class ExpansionService: ObservableObject {
         }
     }
 
+    static let actionOutputWarning = "The action already ran. Its output could not be confirmed. Check the result before retrying."
+
     private func expand(
         _ match: MatchResult,
         focusedApplication: FocusedApplication?,
@@ -1111,42 +1115,67 @@ final class ExpansionService: ObservableObject {
                 return
             }
 
-            Task { [weak self] in
-                let record = await Task.detached(priority: .userInitiated) {
-                    ActionExecutionService.executeWithLog(request)
-                }.value
+            let execute: @MainActor @Sendable () -> Void = { [weak self] in
                 guard let self else { return }
-                self.appendActionLog(record.log)
-
-                if record.result.status == .succeeded, let rendered = record.renderedInsertion {
-                    self.paste(
-                        rendered,
-                        match: match,
-                        focusedApplication: focusedApplication,
-                        shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
-                        prefersRichPaste: false,
-                        completionStatus: "Executed \(match.snippet.title)"
-                    )
-                    return
+                let generation = self.inputGeneration
+                let process = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                let element = FocusedTextState.focusedElement()
+                let matchesTarget: @MainActor () -> Bool = {
+                    generation == self.inputGeneration
+                        && process == NSWorkspace.shared.frontmostApplication?.processIdentifier
+                        && self.elementsMatch(FocusedTextState.focusedElement(), element)
                 }
+                Task {
+                    guard matchesTarget() else {
+                        self.cancelInsertion("Action did not run because the target changed.", match: match, application: focusedApplication)
+                        return
+                    }
+                    let record = await Task.detached(priority: .userInitiated) {
+                        ActionExecutionService.executeWithLog(request)
+                    }.value
+                    self.appendActionLog(record.log)
 
-                self.onUsageEvent?(SnippetUsageEvent(
-                    snippetID: match.snippet.id,
-                    kind: .failed,
-                    focusedApplication: focusedApplication
-                ))
-                self.lastExpansionStatus = record.result.message
-                self.isExpanding = false
-                self.emit(
-                    kind: .actionDenied,
-                    severity: .warning,
-                    message: self.lastExpansionStatus,
-                    snippetID: match.snippet.id,
-                    snippetTitle: match.snippet.title,
-                    trigger: match.matchedText,
-                    focusedApplication: focusedApplication
-                )
-                self.resetInputTracking()
+                    if record.result.status == .succeeded, let rendered = record.renderedInsertion {
+                        guard matchesTarget() else {
+                            self.cancelInsertion(Self.actionOutputWarning, match: match, application: focusedApplication)
+                            return
+                        }
+                        self.paste(
+                            rendered,
+                            match: match,
+                            focusedApplication: focusedApplication,
+                            shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
+                            prefersRichPaste: false,
+                            completionStatus: "Executed \(match.snippet.title)"
+                        )
+                        return
+                    }
+
+                    self.onUsageEvent?(SnippetUsageEvent(
+                        snippetID: match.snippet.id,
+                        kind: .failed,
+                        focusedApplication: focusedApplication
+                    ))
+                    self.lastExpansionStatus = record.result.message
+                    self.isExpanding = false
+                    self.emit(
+                        kind: .actionDenied,
+                        severity: .warning,
+                        message: self.lastExpansionStatus,
+                        snippetID: match.snippet.id,
+                        snippetTitle: match.snippet.title,
+                        trigger: match.matchedText,
+                        focusedApplication: focusedApplication
+                    )
+                    self.resetInputTracking()
+                }
+            }
+            if shouldDeleteTypedTrigger {
+                withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true,
+                                            focusedApplication: focusedApplication, settleDelay: 0,
+                                            verifyOnly: true) { _ in execute() }
+            } else {
+                execute()
             }
             return
         }
@@ -1280,6 +1309,14 @@ final class ExpansionService: ObservableObject {
         return InsertionPlan(method: prefersRichPaste ? .pasteRichText : .pastePlainText, delayMilliseconds: nil)
     }
 
+    private func cancelInsertion(_ message: String, match: MatchResult, application: FocusedApplication?) {
+        resetInputTracking()
+        isExpanding = false
+        lastExpansionStatus = message
+        emit(kind: .actionDenied, severity: .warning, message: message, snippetID: match.snippet.id,
+             trigger: match.matchedText, focusedApplication: application)
+    }
+
     private func paste(
         _ rendered: RenderedInsertion,
         match: MatchResult,
@@ -1297,8 +1334,9 @@ final class ExpansionService: ObservableObject {
             withVerifiedInsertionTarget(
                 triggerText: removedText,
                 shouldDelete: shouldDeleteTypedTrigger,
-                focusedApplication: focusedApplication
-            ) {
+                focusedApplication: focusedApplication,
+                actionCompleted: match.snippet.insertionMode == .action
+            ) { _ in
                 self.typeInsertion(
                     rendered.normalizedInsertion,
                     match: match,
@@ -1315,23 +1353,40 @@ final class ExpansionService: ObservableObject {
         let pastesRichText = plan.method == .pasteRichText
         let insertion = rendered.normalizedInsertion
         let pasteboard = NSPasteboard.general
-        let savedPasteboard = PasteboardSnapshot.capture(from: pasteboard)
+        let policy = EditorInsertionPolicy(focusedApplication)
+        let actionCompleted = match.snippet.insertionMode == .action
 
         withVerifiedInsertionTarget(
             triggerText: removedText,
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication,
             replaceBySelection: true,
-            settleDelay: plan.pasteSettleDelay
-        ) {
-            let pasteInterval = self.performanceSignposter.beginInterval("Paste Expansion")
+            settleDelay: plan.pasteSettleDelay,
+            actionCompleted: actionCompleted
+        ) { revalidate in
             let targetProcessIdentifier = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let fieldBefore = FocusedTextState.current()
+            let fieldBefore = FocusedTextState.current(preferRange: policy.asynchronous)
             let cursorElement = FocusedTextState.focusedElement()
             let cursorGeneration = self.inputGeneration
             let secureInputActive = IsSecureEventInputEnabled()
+            let failure = actionCompleted ? Self.actionOutputWarning : "Paste canceled because the editor or clipboard changed."
+            let payload = self.pasteItem(rendered, prefersRichPaste: pastesRichText)
+            let changeCount = pasteboard.changeCount
+            let savedPasteboard = PasteboardSnapshot.capture(from: pasteboard)
+            guard revalidate(), pasteboard.changeCount == changeCount else {
+                self.cancelInsertion(failure, match: match, application: focusedApplication)
+                return
+            }
             pasteboard.clearContents()
-            let pasteboardOwner = self.write(rendered, to: pasteboard, prefersRichPaste: pastesRichText)
+            let pasteboardOwner = payload.owner
+            guard pasteboard.writeObjects([payload.item]),
+                  pasteboard.string(forType: .janusPasteboardOwner) == pasteboardOwner, revalidate() else {
+                savedPasteboard?.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
+                self.cancelInsertion(failure, match: match, application: focusedApplication)
+                return
+            }
+            let pasteInterval = self.performanceSignposter.beginInterval("Paste Expansion")
+            self.postPasteShortcut()
             self.emit(
                 kind: .pasteStarted,
                 message: "Paste started for \(match.snippet.title).",
@@ -1340,18 +1395,34 @@ final class ExpansionService: ObservableObject {
                 trigger: match.matchedText,
                 focusedApplication: focusedApplication
             )
-            self.postPasteShortcut()
-            if let retypedDelimiter {
-                self.typeDelimiter(retypedDelimiter)
-            }
 
             let moveLeftCount = self.caretMoveLeftCount(for: insertion, retypedDelimiter: retypedDelimiter)
-            if moveLeftCount > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    guard self.inputGeneration == cursorGeneration,
-                          NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
-                          self.elementsMatch(FocusedTextState.focusedElement(), cursorElement) else { return }
-                    self.postLeftArrows(count: moveLeftCount)
+            if (retypedDelimiter != nil || moveLeftCount > 0), let fieldBefore, let cursorElement {
+                let expected = PasteFollowUp(prefix: fieldBefore.textBeforeCaret + insertion.text,
+                                             suffix: fieldBefore.textAfterCaret)
+                Task { @MainActor in
+                    let deadline = ContinuousClock.now.advanced(by: policy.verificationTimeout)
+                    var sentDelimiter = false
+                    while ContinuousClock.now < deadline {
+                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                        guard self.inputGeneration == cursorGeneration,
+                              (!shouldDeleteTypedTrigger || self.isMonitoring),
+                              NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
+                              let current = FocusedTextState.current(preferRange: policy.asynchronous),
+                              self.elementsMatch(current.element, cursorElement) else { return }
+                        let target = sentDelimiter
+                            ? PasteFollowUp(prefix: expected.prefix + (retypedDelimiter ?? ""), suffix: expected.suffix)
+                            : expected
+                        guard target.confirmed(beforeCaret: current.textBeforeCaret, afterCaret: current.textAfterCaret,
+                                               selectedLength: current.selectedLength) else { continue }
+                        if !sentDelimiter, let retypedDelimiter {
+                            self.typeDelimiter(retypedDelimiter)
+                            sentDelimiter = true
+                            if moveLeftCount > 0 { continue }
+                        }
+                        if moveLeftCount > 0 { self.postLeftArrows(count: moveLeftCount) }
+                        return
+                    }
                 }
             }
             if shouldDeleteTypedTrigger, let targetProcessIdentifier {
@@ -1382,7 +1453,7 @@ final class ExpansionService: ObservableObject {
                     focusedApplication: focusedApplication
                 )
                 self.lastExpansionStatus = rejected
-                    ? "\(focusedApplication?.processName ?? "The app") didn’t accept the paste"
+                    ? (actionCompleted ? Self.actionOutputWarning : "\(focusedApplication?.processName ?? "The app") didn’t accept the paste")
                     : completionStatus
                 self.emit(
                     kind: .pasteboardRestored,
@@ -1687,7 +1758,7 @@ final class ExpansionService: ObservableObject {
             triggerText: shouldDeleteTypedTrigger ? match.typedText : match.matchedText,
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication
-        ) {
+        ) { _ in
             Task { @MainActor in
                 let emittedCount = await self.postKeyMacro(
                     definition,
@@ -1785,7 +1856,10 @@ final class ExpansionService: ObservableObject {
         focusedApplication: FocusedApplication?,
         replaceBySelection: Bool = false,
         settleDelay: TimeInterval = 0.035,
-        operation: @escaping @MainActor @Sendable () -> Void
+        verifyOnly: Bool = false,
+        actionCompleted: Bool = false,
+        eligible: @escaping @MainActor @Sendable () -> Bool = { true },
+        operation: @escaping @MainActor @Sendable (_ revalidate: @MainActor () -> Bool) -> Void
     ) {
         let process = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let element = FocusedTextState.focusedElement()
@@ -1839,6 +1913,8 @@ final class ExpansionService: ObservableObject {
             if policy.asynchronous || reason == "the editor's text could not be read" {
                 message += " Check the editor’s screen reader support or use Quick Insert."
             }
+            if actionCompleted { message = Self.actionOutputWarning + " " + message }
+            if verifyOnly { message = "Action did not run. " + message }
             self.lastExpansionStatus = message
             self.emit(kind: .actionDenied, severity: .warning, message: message, trigger: triggerText, focusedApplication: focusedApplication)
         }
@@ -1873,6 +1949,11 @@ final class ExpansionService: ObservableObject {
                         reason = "the trigger range could not be verified"
                         return false
                     }
+                    guard eligible() else {
+                        reason = "the choice group is no longer available"
+                        return false
+                    }
+                    if verifyOnly { return true }
                     let selectable = verified.canSelectText
                     if replaceBySelection, selectable {
                         // Leave the trigger untouched during the configured delay. A caret
@@ -1913,7 +1994,17 @@ final class ExpansionService: ObservableObject {
                             return
                         }
                     }
-                    operation()
+                    operation {
+                        guard !shouldDelete || ExpansionAccess.current().allowsExpansion,
+                              stillFocused(), self.elementsMatch(FocusedTextState.focusedElement(), element) else { return false }
+                        if let selection {
+                            guard let current = FocusedTextState.current(preferRange: policy.asynchronous),
+                                  self.elementsMatch(current.element, element) else { return false }
+                            return selection.matches(value: current.value,
+                                selection: NSRange(location: current.caretLocation, length: current.selectedLength))
+                        }
+                        return targetDecision() == .ready
+                    }
                 },
                 cancel: cancel
             )
@@ -2041,16 +2132,17 @@ final class ExpansionService: ObservableObject {
 
     @discardableResult
     private func write(_ rendered: RenderedInsertion, to pasteboard: NSPasteboard, prefersRichPaste: Bool) -> String {
-        let pasteboardOwner = UUID().uuidString
-        guard prefersRichPaste else {
-            pasteboard.setString(rendered.text, forType: .string)
-            pasteboard.setString(pasteboardOwner, forType: .janusPasteboardOwner)
-            return pasteboardOwner
-        }
+        let payload = pasteItem(rendered, prefersRichPaste: prefersRichPaste)
+        pasteboard.writeObjects([payload.item])
+        return payload.owner
+    }
 
+    private func pasteItem(_ rendered: RenderedInsertion, prefersRichPaste: Bool) -> (item: NSPasteboardItem, owner: String) {
+        let pasteboardOwner = UUID().uuidString
         let item = NSPasteboardItem()
         item.setString(rendered.text, forType: .string)
         item.setString(pasteboardOwner, forType: .janusPasteboardOwner)
+        guard prefersRichPaste else { return (item, pasteboardOwner) }
         if let markdown = rendered.markdown {
             item.setString(markdown, forType: .markdown)
         }
@@ -2064,8 +2156,7 @@ final class ExpansionService: ObservableObject {
         if rendered.contentSegments.count == 1, case .image(let asset) = rendered.contentSegments[0], let data = SnippetAssetStore.data(for: asset) {
             item.setData(data, forType: NSPasteboard.PasteboardType(asset.mediaType))
         }
-        pasteboard.writeObjects([item])
-        return pasteboardOwner
+        return (item, pasteboardOwner)
     }
 
     private func richHTML(for rendered: RenderedInsertion) -> String? {
@@ -2663,42 +2754,55 @@ private struct FocusedTextState {
     }
 
     private static func state(of focusedElement: AXUIElement, preferRange: Bool = false) -> FocusedTextState? {
-        let text = AccessibleEditorText.read(
-            preferRange: preferRange,
-            value: {
-                var value: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(focusedElement, kAXValueAttribute as CFString, &value) == .success else { return nil }
-                return value as? String
-            },
-            characterCount: {
-                var value: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(focusedElement, kAXNumberOfCharactersAttribute as CFString, &value) == .success else { return nil }
-                return (value as? NSNumber)?.intValue
-            },
-            textForRange: { range in
-                var range = CFRange(location: range.location, length: range.length)
-                guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
-                var value: CFTypeRef?
-                guard AXUIElementCopyParameterizedAttributeValue(focusedElement, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value) == .success else { return nil }
-                return value as? String
-            }
-        )
-        var rangeValue: CFTypeRef?
-        guard let text,
-        AXUIElementCopyAttributeValue(
-            focusedElement,
-            kAXSelectedTextRangeAttribute as CFString,
-            &rangeValue
-        ) == .success,
-        let rangeValue,
-        CFGetTypeID(rangeValue) == AXValueGetTypeID()
-        else {
-            return nil
+        func attribute(_ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(focusedElement, name as CFString, &value) == .success else { return nil }
+            return value
         }
-
-        let axRange = unsafeDowncast(rangeValue as AnyObject, to: AXValue.self)
-        var selectedRange = CFRange()
-        guard AXValueGetValue(axRange, .cfRange, &selectedRange) else { return nil }
+        func textForRange(_ range: NSRange) -> String? {
+            var range = CFRange(location: range.location, length: range.length)
+            guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+            var value: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(focusedElement, kAXStringForRangeParameterizedAttribute as CFString,
+                                                         parameter, &value) == .success,
+               let text = value as? String, text.utf16.count == range.length { return text }
+            // Some web text controls implement only the attributed range API.
+            guard preferRange, range.length <= 65_536,
+                  AXUIElementCopyParameterizedAttributeValue(focusedElement, kAXAttributedStringForRangeParameterizedAttribute as CFString,
+                                                             parameter, &value) == .success else { return nil }
+            return (value as? NSAttributedString)?.string
+        }
+        func selection() -> CFRange? {
+            func decode(_ value: CFTypeRef?) -> CFRange? {
+                guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+                var range = CFRange()
+                let ax = unsafeDowncast(value as AnyObject, to: AXValue.self)
+                guard AXValueGetValue(ax, .cfRange, &range), range.location >= 0, range.length >= 0 else { return nil }
+                return range
+            }
+            if preferRange, let ranges = attribute(kAXSelectedTextRangesAttribute) as? [AnyObject], !ranges.isEmpty {
+                guard ranges.count == 1 else { return nil }
+                if let range = decode(ranges.first) { return range }
+            }
+            return decode(attribute(kAXSelectedTextRangeAttribute))
+        }
+        func count() -> Int? { (attribute(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue }
+        let full = AccessibleEditorText.read(
+            preferRange: preferRange, value: { attribute(kAXValueAttribute) as? String },
+            characterCount: count, textForRange: textForRange
+        )
+        guard let selectedRange = selection() else { return nil }
+        let text: String
+        if let full {
+            text = full
+        } else {
+            guard preferRange, let length = count(),
+                  let split = AccessibleEditorText.readAroundCaret(caret: selectedRange.location, count: length,
+                                                                 textForRange: textForRange),
+                  count() == length, let current = selection(), current.location == selectedRange.location,
+                  current.length == selectedRange.length else { return nil }
+            text = split
+        }
 
         let nsText = text as NSString
         guard selectedRange.location >= 0,

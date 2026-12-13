@@ -4,6 +4,11 @@ import Combine
 import Foundation
 import JanusCore
 
+struct ChoicePresentation {
+    let isEligible: @MainActor @Sendable () -> Bool
+    let open: @MainActor @Sendable () -> Void
+}
+
 // MARK: - Pinned favorites (C8)
 
 extension JanusStore {
@@ -143,7 +148,7 @@ extension JanusStore {
     }
 
     /// Resolve the picker now, then present it after trigger removal succeeds.
-    func choiceGroupCompletion(for match: MatchResult, focusedApplication: FocusedApplication?) -> (@MainActor @Sendable () -> Void)? {
+    func choiceGroupCompletion(for match: MatchResult, focusedApplication: FocusedApplication?) -> ChoicePresentation? {
         // `matchedText` is the trigger as typed; with Ignore or Propagate case it can differ in
         // case from the group trigger, so the lookup compares case-insensitively then.
         guard let group = ChoiceGroupService.group(forMatched: match.trigger, typed: match.matchedText, in: library),
@@ -153,9 +158,14 @@ extension JanusStore {
         else { return nil }
 
         let groupID = group.id
-        return { [weak self] in
+        return ChoicePresentation(isEligible: { [weak self] in
+            guard let self, MainWindow.current != nil,
+                  let current = ChoiceGroupService.group(forMatched: match.trigger, typed: match.matchedText, in: self.library),
+                  current.id == groupID else { return false }
+            return ChoiceGroupService.ranked(current, in: self.library, focusedApplication: focusedApplication).count >= 2
+        }, open: { [weak self] in
             self?.openChoicePicker(groupID: groupID, focusedApplication: focusedApplication)
-        }
+        })
     }
 
     private func openChoicePicker(groupID: UUID, focusedApplication: FocusedApplication?) {
