@@ -3,6 +3,34 @@ import Foundation
 /// Evaluates smart collections (saved filters over tag, folder, app, channel, trust, review
 /// status, and usage) and describes their rules in plain language.
 public enum SmartCollectionService {
+    /// Only prefixed rules contribute additional entries to the expansion matcher.
+    public static func matcherDependsOnUsageOrReview(in collections: [SmartCollection],
+                                                      usageChanged: Bool, reviewChanged: Bool) -> Bool {
+        guard usageChanged || reviewChanged else { return false }
+        return hasPrefixedCondition(in: collections) { condition in
+            switch condition {
+            case .app, .usedAtLeast, .unusedForDays: usageChanged
+            case .reviewPending: reviewChanged
+            default: false
+            }
+        }
+    }
+
+    public static func matcherDependsOnTime(in collections: [SmartCollection]) -> Bool {
+        hasPrefixedCondition(in: collections) {
+            if case .unusedForDays = $0 { return true }
+            return false
+        }
+    }
+
+    private static func hasPrefixedCondition(in collections: [SmartCollection],
+                                             matching predicate: (SmartCollectionCondition) -> Bool) -> Bool {
+        collections.contains { collection in
+            guard let prefix = collection.prefix, !prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            return collection.rule.conditions.contains(where: predicate)
+        }
+    }
+
     public static func snippets(
         in collection: SmartCollection,
         library: JanusLibrary,

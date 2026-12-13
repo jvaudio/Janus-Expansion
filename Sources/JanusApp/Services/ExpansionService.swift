@@ -12,7 +12,8 @@ private extension NSPasteboard.PasteboardType {
 
 @MainActor
 final class ExpansionService: ObservableObject {
-    @Published private(set) var isMonitoring = false
+    @Published private var monitorState = ExpansionMonitorState.stopped
+    var isMonitoring: Bool { monitorState.isRunning }
     @Published private(set) var isAccessibilityTrusted = false
     @Published private(set) var isInputMonitoringTrusted = false
     @Published private(set) var isPostEventTrusted = false
@@ -36,6 +37,8 @@ final class ExpansionService: ObservableObject {
     let telemetry = InsertionTelemetryStore()
 
     private var eventTap: CFMachPort?
+    private var monitorGeneration: UInt64 = 0
+    private var hasCheckedAccess = false
     private var runLoopSource: CFRunLoopSource?
     private var eventMonitor: Any?
     private var workspaceActivationObserver: NSObjectProtocol?
@@ -57,7 +60,7 @@ final class ExpansionService: ObservableObject {
     private var inputGeneration: UInt64 = 0
     private var libraryProvider: (() -> JanusLibrary)?
     private var cachedMatcher: CompiledSnippetMatcher?
-    private var matcherBuiltAt: Date?
+    private(set) var matcherBuiltAt: Date?
     private var matcherHasTimedCollections = false
     private var cachedNeedsWindowTitle: Bool?
     private var blockedTriggerIndex: [String: [Snippet]] = [:]
@@ -72,9 +75,8 @@ final class ExpansionService: ObservableObject {
     )
     var onPendingFormRequestChanged: (() -> Void)?
     var onUsageEvent: ((SnippetUsageEvent) -> Void)?
-    /// Called before a match expands. Returning true means the trigger belongs to a choice group:
-    /// the typed trigger is removed and the handler presents the picker instead of expanding.
-    var onChoiceGroupMatch: ((MatchResult, FocusedApplication?) -> Bool)?
+    /// Returns the picker to present after a verified choice-group trigger removal.
+    var choiceGroupCompletion: ((MatchResult, FocusedApplication?) -> ChoicePresentation?)?
     /// `profile.<key>` values for the profile suggested in the focused app, so `{{profile.x}}`
     /// renders in snippets that open no fill-in form.
     var profileVariablesProvider: ((FocusedApplication?) -> [String: String])?
@@ -88,7 +90,10 @@ final class ExpansionService: ObservableObject {
 
     func start(libraryProvider: @escaping () -> JanusLibrary) {
         self.libraryProvider = libraryProvider
-        refreshPermissionStatus(prompt: false)
+        let starting = monitorState == .stopped
+        if starting { monitorState = .awaitingPermission }
+        refreshPermissionStatus(prompt: false, starting: starting)
+        if permissionRefreshTask == nil { startPermissionRefreshTask() }
 
         if appActivationObserver == nil {
             // Pick up permissions granted in System Settings as soon as the user comes back.
@@ -112,79 +117,72 @@ final class ExpansionService: ObservableObject {
             ) { [weak self] _ in
                 Task { @MainActor in
                     self?.resetInputTracking()
-                    self?.enableAccessibleTextIfNeeded()
+                    // A user can switch straight from System Settings to the editor.
+                    self?.refreshPermissionStatus(prompt: false)
+                    if self?.isMonitoring == true { self?.enableAccessibleTextIfNeeded() }
                 }
             }
         }
-
-        guard eventTap == nil, eventMonitor == nil else {
-            isMonitoring = true
-            return
-        }
-
-        startEventTap()
-
-        if eventTap == nil {
-            eventMonitor = NSEvent.addGlobalMonitorForEvents(
-                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-            ) { [weak self] event in
-                if event.type == .keyDown, isSyntheticJanusEvent(event.cgEvent) {
-                    return
-                }
-                Task { @MainActor in
-                    if event.type == .keyDown {
-                        self?.handle(event, source: "NSEvent")
-                    } else {
-                        self?.resetInputTracking()
-                    }
-                }
-            }
-            monitorSource = eventMonitor == nil ? "None" : "NSEvent"
-        }
-
-        isMonitoring = eventTap != nil || eventMonitor != nil
-        startPermissionRefreshTask()
-        lastExpansionStatus = isMonitoring
-            ? monitorRunningStatus
-            : "Expansion monitor could not start"
-        emit(
-            kind: isMonitoring ? .monitorStarted : .monitorFailed,
-            severity: isMonitoring ? .info : .error,
-            message: lastExpansionStatus
-        )
     }
 
-    func stop() {
+    private func installFallback() -> Bool {
+        let generation = monitorGeneration
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            if event.type == .keyDown, isSyntheticJanusEvent(event.cgEvent) { return }
+            Task { @MainActor in
+                guard let self else { return }
+                if event.type == .keyDown {
+                    self.receive(event, from: .fallback, generation: generation)
+                } else if self.monitorState == .fallback, self.monitorGeneration == generation {
+                    self.resetInputTracking()
+                }
+            }
+        }
+        return eventMonitor != nil
+    }
+
+    private func removeFallback() {
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+        eventMonitor = nil
+    }
+
+    private func detachMonitors() {
+        monitorGeneration &+= 1
+        resetInputTracking()
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         }
         if let eventTap {
             CFMachPortInvalidate(eventTap)
         }
-        if let eventMonitor {
-            NSEvent.removeMonitor(eventMonitor)
-        }
+        removeFallback()
+        runLoopSource = nil
+        eventTap = nil
+        manualAccessibilityProcessIdentifiers.removeAll()
+        manualAccessibilityLastFailure.removeAll()
+    }
+
+    func stop() {
+        detachMonitors()
         if let workspaceActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivationObserver)
         }
         if let appActivationObserver {
             NotificationCenter.default.removeObserver(appActivationObserver)
         }
-        runLoopSource = nil
-        eventTap = nil
-        eventMonitor = nil
         workspaceActivationObserver = nil
         appActivationObserver = nil
         permissionRefreshTask?.cancel()
         permissionRefreshTask = nil
-        isMonitoring = false
+        monitorState = .stopped
         monitorSource = "None"
-        resetInputTracking()
         lastExpansionStatus = "Expansion monitor stopped"
         emit(kind: .monitorFailed, severity: .warning, message: lastExpansionStatus)
     }
 
-    func refreshPermissionStatus(prompt: Bool) {
+    func refreshPermissionStatus(prompt: Bool, starting: Bool = false) {
         if prompt {
             refreshPermissionStatus(prompt: false)
             // One at a time: each request may open its own System Settings pane.
@@ -194,24 +192,49 @@ final class ExpansionService: ObservableObject {
             }
         }
 
-        isAccessibilityTrusted = AXIsProcessTrusted()
-        isInputMonitoringTrusted = CGPreflightListenEventAccess()
-        isPostEventTrusted = CGPreflightPostEventAccess()
-        pasteboardAccessDescription = PasteboardPrivacy.accessDescription(for: .general)
+        applyAccess(ExpansionAccess.current(), starting: starting)
+    }
 
-        // Retried on every refresh: macOS sometimes allows the tap only a while after the grant.
-        if isInputMonitoringTrusted {
-            upgradeToEventTapIfPossible()
+    private func applyAccess(_ access: ExpansionAccess, starting: Bool = false) {
+        let changed = !hasCheckedAccess || access.accessibility != isAccessibilityTrusted
+            || access.inputMonitoring != isInputMonitoringTrusted || access.postEvents != isPostEventTrusted
+        if changed {
+            hasCheckedAccess = true
+            isAccessibilityTrusted = access.accessibility
+            isInputMonitoringTrusted = access.inputMonitoring
+            isPostEventTrusted = access.postEvents
         }
+        let clipboard = PasteboardPrivacy.accessDescription(for: .general)
+        if clipboard != pasteboardAccessDescription { pasteboardAccessDescription = clipboard }
 
-        if !isInputMonitoringTrusted {
-            lastExpansionStatus = "Input Monitoring permission required"
-        } else if !isPostEventTrusted {
-            lastExpansionStatus = "Post Event permission required"
-        } else if isMonitoring {
-            lastExpansionStatus = monitorRunningStatus
+        let previous: ExpansionMonitorState = starting ? .stopped : monitorState
+        if let eventTap, !CFMachPortIsValid(eventTap) || !CGEvent.tapIsEnabled(tap: eventTap) {
+            detachMonitors()
+            monitorState = .awaitingPermission
         }
-        emit(kind: .permissionChanged, severity: permissionSeverity, message: permissionSummary)
+        let next = monitorState.reconciled(
+            access: access,
+            installTap: startEventTap,
+            installFallback: installFallback,
+            removeFallback: removeFallback,
+            detach: detachMonitors
+        )
+        if next != monitorState { monitorState = next }
+        if previous != next || changed {
+            monitorSource = next.source
+            if let missing = MacPermission.allCases.first(where: { !isTrusted($0) }) {
+                lastExpansionStatus = "\(missing.title) permission required"
+            } else if next.isRunning {
+                lastExpansionStatus = "Expansion monitor is running"
+            } else if next == .awaitingPermission {
+                lastExpansionStatus = "Expansion monitor could not start. Retrying."
+            }
+            emit(kind: .permissionChanged, severity: permissionSeverity, message: permissionSummary)
+            if next != previous {
+                emit(kind: next.isRunning ? .monitorStarted : .monitorFailed,
+                     severity: next.isRunning ? .info : .warning, message: lastExpansionStatus)
+            }
+        }
     }
 
     /// Asks macOS for one permission, then opens its System Settings pane whenever the system
@@ -263,24 +286,6 @@ final class ExpansionService: ObservableObject {
             guard let url = URL(string: value), NSWorkspace.shared.open(url) else { continue }
             return
         }
-    }
-
-    /// Input Monitoring granted after launch: replace the NSEvent fallback with the event tap
-    /// so expansion works without a relaunch, when macOS allows creating the tap right away.
-    private func upgradeToEventTapIfPossible() {
-        guard isMonitoring, eventTap == nil else { return }
-        let previousSource = monitorSource
-        startEventTap()
-        guard eventTap != nil else {
-            monitorSource = previousSource
-            return
-        }
-        if let eventMonitor {
-            NSEvent.removeMonitor(eventMonitor)
-            self.eventMonitor = nil
-        }
-        lastExpansionStatus = monitorRunningStatus
-        emit(kind: .monitorStarted, message: "Input Monitoring granted; switched to the event tap")
     }
 
     func reconfigure() {
@@ -816,7 +821,7 @@ final class ExpansionService: ObservableObject {
         return (.couldNotTest(message), nil)
     }
 
-    private func startEventTap() {
+    private func startEventTap() -> Bool {
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
             | CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
             | CGEventMask(1 << CGEventType.rightMouseDown.rawValue)
@@ -830,33 +835,33 @@ final class ExpansionService: ObservableObject {
             callback: expansionEventTapCallback,
             userInfo: userInfo
         ) else {
-            monitorSource = "NSEvent fallback"
-            return
+            return false
         }
 
         guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
             CFMachPortInvalidate(tap)
-            monitorSource = "NSEvent fallback"
-            return
+            return false
         }
 
-        eventTap = tap
-        runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        monitorSource = "CGEvent tap"
-    }
-
-    fileprivate func enableEventTap() {
-        if let eventTap {
-            CGEvent.tapEnable(tap: eventTap, enable: true)
-            lastExpansionStatus = "Expansion event tap re-enabled"
-            emit(kind: .monitorStarted, message: lastExpansionStatus)
+        guard CGEvent.tapIsEnabled(tap: tap) else {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFMachPortInvalidate(tap)
+            return false
         }
+        eventTap = tap
+        runLoopSource = source
+        return true
     }
 
-    fileprivate func handleTapInput(_ input: KeyboardInput) {
-        handle(input, source: "CGEvent tap")
+    // The tap runs on the main run loop. Do IPC outside its callback and
+    // discard queued events when the listener has since been detached.
+    fileprivate func enqueueTapEvent(_ event: NSEvent) {
+        let generation = monitorGeneration
+        Task { @MainActor [weak self] in
+            self?.receive(event, from: .eventTap, generation: generation)
+        }
     }
 
     fileprivate func resetInputTracking() {
@@ -866,12 +871,18 @@ final class ExpansionService: ObservableObject {
         lastBufferedInputAt = nil
     }
 
-    private func handle(_ event: NSEvent, source: String) {
+    private func receive(_ event: NSEvent, from listener: ExpansionMonitorState, generation: UInt64) {
+        guard monitorState.admit(from: listener, generation: generation, currentGeneration: monitorGeneration,
+                                 access: ExpansionAccess.current, denied: { self.applyAccess($0) }) else { return }
+        guard !IsSecureEventInputEnabled(), FocusedTextState.focusedElement() != nil else {
+            resetInputTracking()
+            return
+        }
         handle(KeyboardInput(
             keyCode: event.keyCode,
             modifierFlagsRawValue: event.modifierFlags.rawValue,
             characters: event.characters
-        ), source: source)
+        ), source: listener.source)
     }
 
     private func handle(_ input: KeyboardInput, source: String) {
@@ -942,13 +953,29 @@ final class ExpansionService: ObservableObject {
             match = result
         }
 
-        if let onChoiceGroupMatch, onChoiceGroupMatch(match, focusedApplication) {
-            lastExpansionStatus = "Matched \(match.matchedText); opening its choices"
+        // Recheck at the transaction boundary even if the periodic refresh hasn't fired.
+        let access = ExpansionAccess.current()
+        guard access.allowsExpansion else {
+            applyAccess(access)
+            resetInputTracking()
+            return
+        }
+        if let picker = choiceGroupCompletion?(match, focusedApplication) {
+            lastExpansionStatus = "Matched \(match.matchedText). Verifying the trigger before showing choices."
             emitMatch(match, focusedApplication: focusedApplication, message: lastExpansionStatus)
             isExpanding = true
-            afterRemovingTypedTrigger(triggerText: match.typedText, shouldDelete: true, focusedApplication: focusedApplication) {
+            withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true, focusedApplication: focusedApplication,
+                                        eligible: picker.isEligible) { _, _ in
+                guard picker.isEligible() else {
+                    self.cancelInsertion(
+                        "The trigger was removed, but the choice group became unavailable. The picker did not open.",
+                        match: match, application: focusedApplication
+                    )
+                    return
+                }
                 self.isExpanding = false
                 self.resetInputTracking()
+                picker.open()
             }
             return
         }
@@ -1022,7 +1049,7 @@ final class ExpansionService: ObservableObject {
             }
             self.deleteCharacters(bypass.bypassCharacter.count, endingBeforeCaretBy: bypass.textAfterBypass.count)
         }
-        let commitDelay = triggerCommitDelay(for: focusedApplication)
+        let commitDelay = EditorInsertionPolicy(focusedApplication).commitDelay
         guard commitDelay > 0 else {
             removeBypass()
             return
@@ -1059,6 +1086,8 @@ final class ExpansionService: ObservableObject {
             break
         }
     }
+
+    static let actionOutputWarning = "The action already ran. Its output could not be confirmed. Check the result before retrying."
 
     private func expand(
         _ match: MatchResult,
@@ -1107,42 +1136,67 @@ final class ExpansionService: ObservableObject {
                 return
             }
 
-            Task { [weak self] in
-                let record = await Task.detached(priority: .userInitiated) {
-                    ActionExecutionService.executeWithLog(request)
-                }.value
+            let execute: @MainActor @Sendable () -> Void = { [weak self] in
                 guard let self else { return }
-                self.appendActionLog(record.log)
-
-                if record.result.status == .succeeded, let rendered = record.renderedInsertion {
-                    self.paste(
-                        rendered,
-                        match: match,
-                        focusedApplication: focusedApplication,
-                        shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
-                        prefersRichPaste: false,
-                        completionStatus: "Executed \(match.snippet.title)"
-                    )
-                    return
+                let generation = self.inputGeneration
+                let process = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                let element = FocusedTextState.focusedElement()
+                let matchesTarget: @MainActor () -> Bool = {
+                    generation == self.inputGeneration
+                        && process == NSWorkspace.shared.frontmostApplication?.processIdentifier
+                        && self.elementsMatch(FocusedTextState.focusedElement(), element)
                 }
+                Task {
+                    guard matchesTarget() else {
+                        self.cancelInsertion("Action did not run because the target changed.", match: match, application: focusedApplication)
+                        return
+                    }
+                    let record = await Task.detached(priority: .userInitiated) {
+                        ActionExecutionService.executeWithLog(request)
+                    }.value
+                    self.appendActionLog(record.log)
 
-                self.onUsageEvent?(SnippetUsageEvent(
-                    snippetID: match.snippet.id,
-                    kind: .failed,
-                    focusedApplication: focusedApplication
-                ))
-                self.lastExpansionStatus = record.result.message
-                self.isExpanding = false
-                self.emit(
-                    kind: .actionDenied,
-                    severity: .warning,
-                    message: self.lastExpansionStatus,
-                    snippetID: match.snippet.id,
-                    snippetTitle: match.snippet.title,
-                    trigger: match.matchedText,
-                    focusedApplication: focusedApplication
-                )
-                self.resetInputTracking()
+                    if record.result.status == .succeeded, let rendered = record.renderedInsertion {
+                        guard matchesTarget() else {
+                            self.cancelInsertion(Self.actionOutputWarning, match: match, application: focusedApplication)
+                            return
+                        }
+                        self.paste(
+                            rendered,
+                            match: match,
+                            focusedApplication: focusedApplication,
+                            shouldDeleteTypedTrigger: shouldDeleteTypedTrigger,
+                            prefersRichPaste: false,
+                            completionStatus: "Executed \(match.snippet.title)"
+                        )
+                        return
+                    }
+
+                    self.onUsageEvent?(SnippetUsageEvent(
+                        snippetID: match.snippet.id,
+                        kind: .failed,
+                        focusedApplication: focusedApplication
+                    ))
+                    self.lastExpansionStatus = record.result.message
+                    self.isExpanding = false
+                    self.emit(
+                        kind: .actionDenied,
+                        severity: .warning,
+                        message: self.lastExpansionStatus,
+                        snippetID: match.snippet.id,
+                        snippetTitle: match.snippet.title,
+                        trigger: match.matchedText,
+                        focusedApplication: focusedApplication
+                    )
+                    self.resetInputTracking()
+                }
+            }
+            if shouldDeleteTypedTrigger {
+                withVerifiedInsertionTarget(triggerText: match.typedText, shouldDelete: true,
+                                            focusedApplication: focusedApplication, settleDelay: 0,
+                                            verifyOnly: true) { _, _ in execute() }
+            } else {
+                execute()
             }
             return
         }
@@ -1276,6 +1330,14 @@ final class ExpansionService: ObservableObject {
         return InsertionPlan(method: prefersRichPaste ? .pasteRichText : .pastePlainText, delayMilliseconds: nil)
     }
 
+    private func cancelInsertion(_ message: String, match: MatchResult, application: FocusedApplication?) {
+        resetInputTracking()
+        isExpanding = false
+        lastExpansionStatus = message
+        emit(kind: .actionDenied, severity: .warning, message: message, snippetID: match.snippet.id,
+             trigger: match.matchedText, focusedApplication: application)
+    }
+
     private func paste(
         _ rendered: RenderedInsertion,
         match: MatchResult,
@@ -1290,11 +1352,12 @@ final class ExpansionService: ObservableObject {
         let removedText = shouldDeleteTypedTrigger ? match.typedText : match.matchedText
 
         if plan.method == .typeCharacters {
-            afterRemovingTypedTrigger(
+            withVerifiedInsertionTarget(
                 triggerText: removedText,
                 shouldDelete: shouldDeleteTypedTrigger,
-                focusedApplication: focusedApplication
-            ) {
+                focusedApplication: focusedApplication,
+                actionCompleted: match.snippet.insertionMode == .action
+            ) { _, _ in
                 self.typeInsertion(
                     rendered.normalizedInsertion,
                     match: match,
@@ -1311,22 +1374,40 @@ final class ExpansionService: ObservableObject {
         let pastesRichText = plan.method == .pasteRichText
         let insertion = rendered.normalizedInsertion
         let pasteboard = NSPasteboard.general
-        let savedPasteboard = PasteboardSnapshot.capture(from: pasteboard)
+        let policy = EditorInsertionPolicy(focusedApplication)
+        let actionCompleted = match.snippet.insertionMode == .action
 
-        afterRemovingTypedTrigger(
+        withVerifiedInsertionTarget(
             triggerText: removedText,
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication,
-            settleDelay: plan.pasteSettleDelay
-        ) {
-            let pasteInterval = self.performanceSignposter.beginInterval("Paste Expansion")
+            replaceBySelection: true,
+            settleDelay: plan.pasteSettleDelay,
+            actionCompleted: actionCompleted
+        ) { window, revalidate in
             let targetProcessIdentifier = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let fieldBefore = FocusedTextState.current()
+            let fieldBefore = FocusedTextState.current(preferRange: policy.asynchronous, window: window)
             let cursorElement = FocusedTextState.focusedElement()
             let cursorGeneration = self.inputGeneration
             let secureInputActive = IsSecureEventInputEnabled()
+            let failure = actionCompleted ? Self.actionOutputWarning : "Paste canceled because the editor or clipboard changed."
+            let payload = self.pasteItem(rendered, prefersRichPaste: pastesRichText)
+            let changeCount = pasteboard.changeCount
+            let savedPasteboard = PasteboardSnapshot.capture(from: pasteboard)
+            guard (window == nil || fieldBefore != nil), revalidate(), pasteboard.changeCount == changeCount else {
+                self.cancelInsertion(failure, match: match, application: focusedApplication)
+                return
+            }
             pasteboard.clearContents()
-            let pasteboardOwner = self.write(rendered, to: pasteboard, prefersRichPaste: pastesRichText)
+            let pasteboardOwner = payload.owner
+            guard pasteboard.writeObjects([payload.item]),
+                  pasteboard.string(forType: .janusPasteboardOwner) == pasteboardOwner, revalidate() else {
+                savedPasteboard?.restore(to: pasteboard, ifOwnedBy: pasteboardOwner)
+                self.cancelInsertion(failure, match: match, application: focusedApplication)
+                return
+            }
+            let pasteInterval = self.performanceSignposter.beginInterval("Paste Expansion")
+            self.postPasteShortcut()
             self.emit(
                 kind: .pasteStarted,
                 message: "Paste started for \(match.snippet.title).",
@@ -1335,18 +1416,40 @@ final class ExpansionService: ObservableObject {
                 trigger: match.matchedText,
                 focusedApplication: focusedApplication
             )
-            self.postPasteShortcut()
-            if let retypedDelimiter {
-                self.typeDelimiter(retypedDelimiter)
-            }
 
             let moveLeftCount = self.caretMoveLeftCount(for: insertion, retypedDelimiter: retypedDelimiter)
-            if moveLeftCount > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    guard self.inputGeneration == cursorGeneration,
-                          NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
-                          self.elementsMatch(FocusedTextState.focusedElement(), cursorElement) else { return }
-                    self.postLeftArrows(count: moveLeftCount)
+            if (retypedDelimiter != nil || moveLeftCount > 0), let fieldBefore, let cursorElement {
+                let expected = PasteFollowUp(prefix: fieldBefore.textBeforeCaret + insertion.text,
+                                             suffix: fieldBefore.textAfterCaret)
+                Task { @MainActor in
+                    let deadline = ContinuousClock.now.advanced(by: policy.verificationTimeout)
+                    var sentDelimiter = false
+                    var followUpWindow = window?.replacing(fieldBefore.selectedLength, with: insertion.text.utf16.count)
+                    while ContinuousClock.now < deadline {
+                        do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                        guard self.inputGeneration == cursorGeneration,
+                              (!shouldDeleteTypedTrigger || (self.isMonitoring && ExpansionAccess.current().allowsExpansion)),
+                              NSWorkspace.shared.frontmostApplication?.processIdentifier == targetProcessIdentifier,
+                              self.elementsMatch(FocusedTextState.focusedElement(), cursorElement),
+                              window == nil || followUpWindow != nil else { return }
+                        // The paste can be queued while AX still reports the pre-paste length.
+                        guard let current = FocusedTextState.current(preferRange: policy.asynchronous,
+                                                                    window: followUpWindow) else { continue }
+                        guard self.elementsMatch(current.element, cursorElement) else { return }
+                        let target = sentDelimiter
+                            ? PasteFollowUp(prefix: expected.prefix + (retypedDelimiter ?? ""), suffix: expected.suffix)
+                            : expected
+                        guard target.confirmed(beforeCaret: current.textBeforeCaret, afterCaret: current.textAfterCaret,
+                                               selectedLength: current.selectedLength) else { continue }
+                        if !sentDelimiter, let retypedDelimiter {
+                            self.typeDelimiter(retypedDelimiter)
+                            followUpWindow = followUpWindow?.replacing(0, with: retypedDelimiter.utf16.count)
+                            sentDelimiter = true
+                            if moveLeftCount > 0 { continue }
+                        }
+                        if moveLeftCount > 0 { self.postLeftArrows(count: moveLeftCount) }
+                        return
+                    }
                 }
             }
             if shouldDeleteTypedTrigger, let targetProcessIdentifier {
@@ -1377,7 +1480,7 @@ final class ExpansionService: ObservableObject {
                     focusedApplication: focusedApplication
                 )
                 self.lastExpansionStatus = rejected
-                    ? "\(focusedApplication?.processName ?? "The app") didn’t accept the paste"
+                    ? (actionCompleted ? Self.actionOutputWarning : "\(focusedApplication?.processName ?? "The app") didn’t accept the paste")
                     : completionStatus
                 self.emit(
                     kind: .pasteboardRestored,
@@ -1432,7 +1535,10 @@ final class ExpansionService: ObservableObject {
               let fieldBefore,
               let bundleIdentifier = focusedApplication?.bundleIdentifier,
               focusedApplicationMatches(focusedApplication, FocusedApplication.current()),
-              let fieldAfter = FocusedTextState.current(),
+              // An ignored paste leaves the original extent unchanged. Compare
+              // the same coordinates even if the editor now exposes its full value.
+              let fieldAfter = FocusedTextState.current(preferRange: fieldBefore.window != nil,
+                                                         window: fieldBefore.window),
               elementsMatch(fieldAfter.element, fieldBefore.element),
               PasteVerification.fieldUnchanged(
                   before: fieldBefore.value,
@@ -1678,11 +1784,11 @@ final class ExpansionService: ObservableObject {
             focusedApplication: focusedApplication
         )
 
-        afterRemovingTypedTrigger(
+        withVerifiedInsertionTarget(
             triggerText: shouldDeleteTypedTrigger ? match.typedText : match.matchedText,
             shouldDelete: shouldDeleteTypedTrigger,
             focusedApplication: focusedApplication
-        ) {
+        ) { _, _ in
             Task { @MainActor in
                 let emittedCount = await self.postKeyMacro(
                     definition,
@@ -1723,7 +1829,7 @@ final class ExpansionService: ObservableObject {
     }
 
     private func pasteboardRestoreDelay(for application: FocusedApplication?) -> TimeInterval {
-        requiresAsyncTextInputSettlement(application) ? 1.5 : 0.75
+        EditorInsertionPolicy(application).asynchronous ? 1.5 : 0.75
     }
 
     private func clipboardTextIfRequired(
@@ -1772,163 +1878,178 @@ final class ExpansionService: ObservableObject {
         return false
     }
 
-    private func triggerCommitDelay(for application: FocusedApplication?) -> TimeInterval {
-        requiresAsyncTextInputSettlement(application) ? 0.075 : 0
-    }
-
-    private func afterRemovingTypedTrigger(
+    /// A paste can replace an exact selection in one editor operation. Choices, macros
+    /// and typed insertions require actual removal before their completion may run.
+    private func withVerifiedInsertionTarget(
         triggerText: String,
         shouldDelete: Bool,
         focusedApplication: FocusedApplication?,
+        replaceBySelection: Bool = false,
         settleDelay: TimeInterval = 0.035,
-        operation: @escaping @MainActor @Sendable () -> Void
+        verifyOnly: Bool = false,
+        actionCompleted: Bool = false,
+        eligible: @escaping @MainActor @Sendable () -> Bool = { true },
+        operation: @escaping @MainActor @Sendable (_ window: EditorTextWindow?, _ revalidate: @MainActor () -> Bool) -> Void
     ) {
         let process = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let element = FocusedTextState.focusedElement()
         let generation = inputGeneration
-        var expectedPrefixAfterDeletion: String?
-        var failureReason = "the target changed"
-        let normalizedTrigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
-        let asyncEditor = requiresAsyncTextInputSettlement(focusedApplication)
-        // Electron and Chromium editors (Obsidian, VS Code, Slack) can report accessible text
-        // that never lines up with the caret. After this long without a verified read, Janus
-        // trusts the keys it saw typed instead, the way other expanders do. Focus, app and new
-        // input are still checked, and a mouse click resets tracking before this point.
-        let keystrokeTrustDelay: TimeInterval = 0.25
-        var firstUnverifiedRead: Date?
-        var trustsKeystrokes = false
-        var lastReadDescription = "nothing"
-        // Once focus is seen in another field (without a verified caret), the transaction stays
-        // canceled even if focus comes back before the re-check window ends.
-        var focusLeft = false
-        let targetIsCurrent: @MainActor () -> Bool = {
-            guard !focusLeft else { failureReason = "focus moved to another field"; return false }
-            guard self.inputGeneration == generation else { failureReason = "new input arrived"; return false }
-            guard process == NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                  self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
-            else { failureReason = "another app became active"; return false }
-            let currentElement = FocusedTextState.focusedElement()
-            let sameElement = self.elementsMatch(currentElement, element)
-            // The keystroke fallback needs a real element captured at match time and the same
-            // element now; a missing read must not stand in for "unchanged".
-            let provablySameElement: Bool = {
-                guard let element, let currentElement else { return false }
-                return CFEqual(element, currentElement)
-            }()
-            let provablyDifferentElement: Bool = {
-                guard let element, let currentElement else { return false }
-                return !CFEqual(element, currentElement)
-            }()
-            if trustsKeystrokes {
-                guard provablySameElement else {
-                    focusLeft = true
-                    failureReason = "focus moved to another field"
-                    return false
-                }
-                if let state = FocusedTextState.current(), state.selectedLength != 0 {
-                    failureReason = "text is selected"
-                    return false
-                }
-                return true
+        let policy = EditorInsertionPolicy(focusedApplication)
+        let trigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
+        let localTrigger = policy.asynchronous ? trigger : nil
+        let initial = shouldDelete ? FocusedTextState.current(preferRange: policy.asynchronous, trigger: localTrigger) : nil
+        let prefix = initial.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) }
+        var expectedPrefix = prefix.flatMap { $0.hasSuffix(trigger) ? $0 : nil }
+        // An early AX read may still be missing the final character. Bind the
+        // absolute coordinates only after seeing the whole trigger.
+        var window = expectedPrefix == nil ? nil : initial?.window
+        var verified: FocusedTextState?
+        var selection: TriggerSelection?
+        var pendingRemoval: TriggerSelection?
+        var stage = shouldDelete ? "before trigger removal" : "before insertion"
+        var reason = "the transaction was interrupted"
+
+        let stillFocused: @MainActor () -> Bool = {
+            self.inputGeneration == generation
+                && process == NSWorkspace.shared.frontmostApplication?.processIdentifier
+                && self.focusedApplicationMatches(focusedApplication, FocusedApplication.current(includeWindowTitle: false))
+        }
+        let targetDecision: @MainActor () -> InsertionTargetDecision = {
+            guard stillFocused() else { return .cancel("focus or input changed") }
+            guard shouldDelete else {
+                return self.elementsMatch(FocusedTextState.focusedElement(), element) ? .ready : .cancel("focus moved")
             }
-            // The caret's text is the real safety check. Before deletion it must end with the
-            // typed trigger; after deletion it must be exactly what was in front of it. Editors
-            // such as Obsidian update their accessible text a moment after a key, so the
-            // transaction re-checks this for a short window instead of failing on the first read.
-            var textVerified = !shouldDelete
-            if shouldDelete {
-                let state = FocusedTextState.current()
-                if let state {
-                    lastReadDescription = "\(AccessibleEditorText.diagnosticTail(of: state.textBeforeCaret)) at caret \(state.caretLocation) of \((state.value as NSString).length)"
-                }
-                let before = state.map { InsertionTextTransform.normalizedLineBreaks($0.textBeforeCaret) }
-                if let state, state.selectedLength == 0, let before {
-                    if let expectedPrefixAfterDeletion {
-                        textVerified = before == expectedPrefixAfterDeletion
-                        if !textVerified { failureReason = "the text before the cursor didn't match after deleting the trigger" }
-                    } else {
-                        textVerified = !normalizedTrigger.isEmpty && before.hasSuffix(normalizedTrigger)
-                        if !textVerified { failureReason = "the text before the cursor didn't end with the trigger" }
-                    }
-                } else {
-                    failureReason = state == nil ? "the editor's text could not be read" : "text is selected"
-                }
-                if !textVerified {
-                    if provablyDifferentElement {
-                        focusLeft = true
-                        failureReason = "focus moved to another field"
-                        return false
-                    }
-                    // Only before deletion: once Janus has deleted using a verified read, a
-                    // later mismatch means something else changed the text.
-                    // Never with a selection: the deletion keys would remove it.
-                    guard asyncEditor, expectedPrefixAfterDeletion == nil, provablySameElement,
-                          state?.selectedLength ?? 0 == 0
-                    else { return false }
-                    let now = Date()
-                    let since = firstUnverifiedRead ?? now
-                    firstUnverifiedRead = since
-                    guard now.timeIntervalSince(since) >= keystrokeTrustDelay else { return false }
-                    trustsKeystrokes = true
-                    self.emit(
-                        kind: .actionCompleted,
-                        severity: .warning,
-                        message: "Couldn't verify the trigger in this editor's text (read \(lastReadDescription)); expanding from the typed keys instead.",
-                        trigger: triggerText,
-                        focusedApplication: focusedApplication
-                    )
-                    return true
-                }
+            guard let element, self.isMonitoring else { return .cancel("monitor or target unavailable") }
+            var readFailure = "the editor's text could not be read"
+            let state = FocusedTextState.current(preferRange: policy.asynchronous, trigger: localTrigger,
+                                                window: window, onFailure: { readFailure = $0 })
+            guard self.elementsMatch(state?.element ?? FocusedTextState.focusedElement(), element) else {
+                return .cancel("focus moved to another field")
             }
-            // An autocomplete popup can hand out a different accessibility element for the same
-            // editor. Accept that when the text at the caret still verifies.
-            // Without a deletion there is no text to verify, so the element must match.
-            guard sameElement || (shouldDelete && textVerified) else {
-                focusLeft = true
-                failureReason = "focus moved to another field"
-                return false
+            guard let state else { return .wait(readFailure) }
+            if let pendingRemoval {
+                return pendingRemoval.removalDecision(
+                    value: state.value, caret: state.caretLocation, selectedLength: state.selectedLength
+                )
             }
-            return true
+            let decision = InsertionTargetDecision.verify(
+                trigger: trigger,
+                beforeCaret: InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret),
+                selectedLength: state.selectedLength,
+                expectedPrefix: expectedPrefix,
+                sameElement: true
+            )
+            if decision == .ready { window = state.window }
+            verified = decision == .ready ? state : nil
+            return decision
+        }
+        let cancel: @MainActor () -> Void = {
+            self.resetInputTracking()
+            self.isExpanding = false
+            var message = "Expansion canceled \(stage) because \(reason)."
+            if policy.asynchronous || reason == "the editor's text could not be read" {
+                message += " Check the editor’s screen reader support or use Quick Insert."
+            }
+            if actionCompleted { message = Self.actionOutputWarning + " " + message }
+            if verifyOnly { message = "Action did not run. " + message }
+            self.lastExpansionStatus = message
+            self.emit(kind: .actionDenied, severity: .warning, message: message, trigger: triggerText, focusedApplication: focusedApplication)
         }
         Task { @MainActor in
             await VerifiedInsertionTransaction.perform(
-                commitDelay: .seconds(shouldDelete ? self.triggerCommitDelay(for: focusedApplication) : 0),
+                commitDelay: .seconds(shouldDelete ? policy.verificationDelay(
+                    replacingSelection: replaceBySelection, settleDelay: settleDelay
+                ) : 0),
                 settleDelay: .seconds(settleDelay),
-                settleTimeout: shouldDelete && asyncEditor ? .milliseconds(500) : .zero,
-                isTargetCurrent: targetIsCurrent,
+                settleTimeout: shouldDelete ? policy.verificationTimeout : .zero,
+                targetDecision: {
+                    let decision = targetDecision()
+                    switch decision {
+                    case .wait(let detail), .cancel(let detail): reason = detail
+                    case .ready: reason = "the transaction was interrupted"
+                    }
+                    return decision
+                },
                 verifyAndDelete: {
                     guard shouldDelete else { return true }
-                    if trustsKeystrokes {
-                        guard !triggerText.isEmpty else { return false }
-                        if let state = FocusedTextState.current(), state.selectedLength != 0 {
-                            failureReason = "text is selected"
-                            return false
-                        }
-                        self.deleteTypedTrigger(characterCount: triggerText.count)
-                        return true
-                    }
-                    guard !triggerText.isEmpty, let state = FocusedTextState.current(), state.selectedLength == 0 else { return false }
-                    let prefix = InsertionTextTransform.normalizedLineBreaks(state.textBeforeCaret)
-                    let trigger = InsertionTextTransform.normalizedLineBreaks(triggerText)
-                    guard prefix.hasSuffix(trigger) else {
-                        failureReason = "the text before the cursor didn't end with the trigger"
+                    guard ExpansionAccess.current().allowsExpansion else {
+                        reason = "permission changed"
                         return false
                     }
-                    expectedPrefixAfterDeletion = String(prefix.dropLast(trigger.count))
-                    self.deleteTypedTrigger(characterCount: triggerText.count)
+                    // The permission query can block. Confirm the current field again
+                    // before the first mutation and bind it to the previously read caret.
+                    guard let previous = verified, !trigger.isEmpty else { return false }
+                    expectedPrefix = InsertionTextTransform.normalizedLineBreaks(previous.textBeforeCaret)
+                    guard targetDecision() == .ready, let verified else {
+                        reason = "the editor changed during verification"
+                        return false
+                    }
+                    guard let span = TriggerSelection(value: verified.value, caret: verified.caretLocation, trigger: trigger) else {
+                        reason = "the trigger range could not be verified"
+                        return false
+                    }
+                    guard eligible() else {
+                        reason = "the choice group is no longer available"
+                        return false
+                    }
+                    if verifyOnly { return true }
+                    let selectable = verified.canSelectText
+                    if replaceBySelection, selectable {
+                        // Leave the trigger untouched during the configured delay. A caret
+                        // change during that wait cancels without removing any text.
+                        stage = "before replacing the trigger"
+                        selection = span
+                        return true
+                    }
+                    if selectable {
+                        guard verified.selectAndConfirm(span, preferRange: policy.asynchronous), stillFocused() else {
+                            reason = "the editor did not confirm the exact trigger selection"
+                            return false
+                        }
+                    }
+                    if let previousWindow = window {
+                        guard let after = previousWindow.removing(span.range.length) else { return false }
+                        window = after
+                    }
+                    pendingRemoval = span
+                    stage = "after requesting trigger removal"
+                    self.deleteTypedTrigger(characterCount: selectable ? 1 : triggerText.count)
                     return true
                 },
-                insert: operation,
-                cancel: {
-                    self.resetInputTracking()
-                    self.isExpanding = false
-                    if shouldDelete, FocusedTextState.current() == nil {
-                        self.lastExpansionStatus = "This editor does not expose verifiable text. Use Quick Insert, or try the editor's accessible editing mode."
-                    } else {
-                        self.lastExpansionStatus = "Expansion canceled because focus, caret, or input changed (\(failureReason); read \(lastReadDescription))."
+                insert: {
+                    if shouldDelete && !ExpansionAccess.current().allowsExpansion {
+                        reason = "permission changed"
+                        cancel()
+                        return
                     }
-                    self.emit(kind: .actionDenied, severity: .warning, message: self.lastExpansionStatus, trigger: triggerText, focusedApplication: focusedApplication)
-                }
+                    // The final permission read can block too. Never open the picker or
+                    // send input on the strength of the field read before that call.
+                    if shouldDelete && targetDecision() != .ready {
+                        reason = "the editor changed before completion"
+                        cancel()
+                        return
+                    }
+                    if let selection {
+                        guard let verified, verified.selectAndConfirm(selection, preferRange: policy.asynchronous),
+                              stillFocused() else {
+                            reason = "the editor did not confirm the exact trigger selection"
+                            cancel()
+                            return
+                        }
+                    }
+                    operation(window) {
+                        guard !shouldDelete || ExpansionAccess.current().allowsExpansion,
+                              stillFocused(), self.elementsMatch(FocusedTextState.focusedElement(), element) else { return false }
+                        if let selection {
+                            guard let current = FocusedTextState.current(preferRange: policy.asynchronous, window: window),
+                                  self.elementsMatch(current.element, element) else { return false }
+                            return selection.matches(value: current.value,
+                                selection: NSRange(location: current.caretLocation, length: current.selectedLength))
+                        }
+                        return targetDecision() == .ready
+                    }
+                },
+                cancel: cancel
             )
         }
     }
@@ -1996,22 +2117,6 @@ final class ExpansionService: ObservableObject {
         return expected.processName == current.processName
     }
 
-    private func requiresAsyncTextInputSettlement(_ application: FocusedApplication?) -> Bool {
-        guard let application else { return false }
-        let bundleIdentifier = application.bundleIdentifier?.lowercased() ?? ""
-        let processName = application.processName.lowercased()
-        let asynchronousTextInputApps = [
-            "md.obsidian",
-            "obsidian",
-            "electron",
-            "chromium",
-            "chrome"
-        ]
-        return asynchronousTextInputApps.contains {
-            bundleIdentifier.contains($0) || processName.contains($0)
-        }
-    }
-
     private func deleteTypedTrigger(characterCount: Int) {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return }
         for _ in 0..<characterCount {
@@ -2070,16 +2175,17 @@ final class ExpansionService: ObservableObject {
 
     @discardableResult
     private func write(_ rendered: RenderedInsertion, to pasteboard: NSPasteboard, prefersRichPaste: Bool) -> String {
-        let pasteboardOwner = UUID().uuidString
-        guard prefersRichPaste else {
-            pasteboard.setString(rendered.text, forType: .string)
-            pasteboard.setString(pasteboardOwner, forType: .janusPasteboardOwner)
-            return pasteboardOwner
-        }
+        let payload = pasteItem(rendered, prefersRichPaste: prefersRichPaste)
+        pasteboard.writeObjects([payload.item])
+        return payload.owner
+    }
 
+    private func pasteItem(_ rendered: RenderedInsertion, prefersRichPaste: Bool) -> (item: NSPasteboardItem, owner: String) {
+        let pasteboardOwner = UUID().uuidString
         let item = NSPasteboardItem()
         item.setString(rendered.text, forType: .string)
         item.setString(pasteboardOwner, forType: .janusPasteboardOwner)
+        guard prefersRichPaste else { return (item, pasteboardOwner) }
         if let markdown = rendered.markdown {
             item.setString(markdown, forType: .markdown)
         }
@@ -2093,8 +2199,7 @@ final class ExpansionService: ObservableObject {
         if rendered.contentSegments.count == 1, case .image(let asset) = rendered.contentSegments[0], let data = SnippetAssetStore.data(for: asset) {
             item.setData(data, forType: NSPasteboard.PasteboardType(asset.mediaType))
         }
-        pasteboard.writeObjects([item])
-        return pasteboardOwner
+        return (item, pasteboardOwner)
     }
 
     private func richHTML(for rendered: RenderedInsertion) -> String? {
@@ -2348,7 +2453,7 @@ final class ExpansionService: ObservableObject {
         let matcher = CompiledSnippetMatcher(library: library)
         cachedMatcher = matcher
         matcherBuiltAt = Date()
-        matcherHasTimedCollections = library.manifest.smartCollections.contains { !($0.prefix ?? "").isEmpty }
+        matcherHasTimedCollections = SmartCollectionService.matcherDependsOnTime(in: library.manifest.smartCollections)
         blockedTriggerIndex = [:]
         for snippet in library.snippets {
             for trigger in snippet.triggers where trigger.kind != .regex {
@@ -2371,13 +2476,11 @@ final class ExpansionService: ObservableObject {
 
     private func startPermissionRefreshTask() {
         permissionRefreshTask?.cancel()
-        guard isMonitoring else { return }
+        guard monitorState != .stopped else { return }
         permissionRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                await MainActor.run {
-                    self?.refreshPermissionStatus(prompt: false)
-                }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                self?.refreshPermissionStatus(prompt: false)
             }
         }
     }
@@ -2473,25 +2576,6 @@ final class ExpansionService: ObservableObject {
     private var permissionSummary: String {
         "Permissions: Accessibility \(isAccessibilityTrusted ? "granted" : "required"), Input Monitoring \(isInputMonitoringTrusted ? "granted" : "required"), Post Events \(isPostEventTrusted ? "granted" : "required")."
     }
-
-    private var monitorRunningStatus: String {
-        if isAccessibilityTrusted && isInputMonitoringTrusted {
-            if isPostEventTrusted {
-                return "Expansion monitor is running"
-            }
-            return "Expansion monitor is running; Post Event permission may still be required"
-        }
-
-        if !isInputMonitoringTrusted {
-            return "Expansion monitor is running; Input Monitoring permission may still be required"
-        }
-
-        if !isAccessibilityTrusted {
-            return "Expansion monitor is running; Accessibility permission may still be required"
-        }
-
-        return "Expansion monitor is running"
-    }
 }
 
 private let expansionEventTapCallback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -2503,7 +2587,7 @@ private let expansionEventTapCallback: CGEventTapCallBack = { _, type, event, us
 
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         Task { @MainActor in
-            service.enableEventTap()
+            service.refreshPermissionStatus(prompt: false)
         }
         return Unmanaged.passUnretained(event)
     }
@@ -2521,17 +2605,14 @@ private let expansionEventTapCallback: CGEventTapCallBack = { _, type, event, us
         return Unmanaged.passUnretained(event)
     }
 
-    let nsEvent = NSEvent(cgEvent: event)
-    let input = KeyboardInput(
-        keyCode: UInt16(event.getIntegerValueField(.keyboardEventKeycode)),
-        modifierFlagsRawValue: UInt(event.flags.rawValue),
-        characters: nsEvent?.characters
-    )
-
-    Task { @MainActor in
-        service.handleTapInput(input)
+    // This callback runs exclusively on CFRunLoopGetMain(). Hand off an
+    // independent copy, never the event that Core Graphics will keep using.
+    if let copy = event.copy() {
+        nonisolated(unsafe) let owned = copy
+        MainActor.assumeIsolated {
+            if let key = NSEvent(cgEvent: owned) { service.enqueueTapEvent(key) }
+        }
     }
-
     return Unmanaged.passUnretained(event)
 }
 
@@ -2647,8 +2728,9 @@ private struct FocusedTextState {
     var selectedLength: Int
     /// The text after the selection.
     var textAfterCaret: String = ""
-    /// The field's whole value.
+    /// The whole field unless a typed-trigger check requested a bounded range.
     var value: String = ""
+    var window: EditorTextWindow?
     /// The caret (selection start) as a UTF-16 offset into `value`.
     var caretLocation: Int = 0
     /// The focused element, to confirm later reads come from the same field.
@@ -2670,9 +2752,30 @@ private struct FocusedTextState {
         return selectedText
     }
 
-    static func current() -> FocusedTextState? {
+    var canSelectText: Bool {
+        guard let element else { return false }
+        var writable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &writable) == .success
+            && writable.boolValue
+    }
+
+    func selectAndConfirm(_ selection: TriggerSelection, preferRange: Bool) -> Bool {
+        guard let element, selection.canSelect(value: value, caret: caretLocation, selectedLength: selectedLength) else {
+            return false
+        }
+        var range = CFRange(location: (window?.range.location ?? 0) + selection.range.location,
+                            length: selection.range.length)
+        guard let rangeValue = AXValueCreate(.cfRange, &range),
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, rangeValue) == .success,
+              let after = Self.current(preferRange: preferRange, window: window), let current = after.element,
+              CFEqual(element, current) else { return false }
+        return selection.matches(value: after.value, selection: NSRange(location: after.caretLocation, length: after.selectedLength))
+    }
+
+    static func current(preferRange: Bool = false, trigger: String? = nil, window: EditorTextWindow? = nil,
+                        onFailure: (String) -> Void = { _ in }) -> FocusedTextState? {
         guard let focusedElement = focusedElement() else { return nil }
-        return state(of: focusedElement)
+        return state(of: focusedElement, preferRange: preferRange, trigger: trigger, window: window, onFailure: onFailure)
     }
 
     /// The focused field of the app with `processIdentifier`, read without activating it.
@@ -2692,49 +2795,95 @@ private struct FocusedTextState {
         return state(of: unsafeDowncast(focusedValue as AnyObject, to: AXUIElement.self))
     }
 
-    private static func state(of focusedElement: AXUIElement) -> FocusedTextState? {
-        let text = AccessibleEditorText.read(
-            value: {
-                var value: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(focusedElement, kAXValueAttribute as CFString, &value) == .success else { return nil }
-                return value as? String
-            },
-            characterCount: {
-                var value: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(focusedElement, kAXNumberOfCharactersAttribute as CFString, &value) == .success else { return nil }
-                return (value as? NSNumber)?.intValue
-            },
-            textForRange: { range in
-                var range = CFRange(location: range.location, length: range.length)
-                guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
-                var value: CFTypeRef?
-                guard AXUIElementCopyParameterizedAttributeValue(focusedElement, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value) == .success else { return nil }
-                return value as? String
+    private static func state(of focusedElement: AXUIElement, preferRange: Bool = false, trigger: String? = nil,
+                              window: EditorTextWindow? = nil, onFailure: (String) -> Void = { _ in }) -> FocusedTextState? {
+        func attribute(_ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(focusedElement, name as CFString, &value) == .success else { return nil }
+            return value
+        }
+        func textForRange(_ range: NSRange) -> String? {
+            var range = CFRange(location: range.location, length: range.length)
+            guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+            var value: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(focusedElement, kAXStringForRangeParameterizedAttribute as CFString,
+                                                         parameter, &value) == .success,
+               let text = value as? String, text.utf16.count == range.length { return text }
+            // Some web text controls implement only the attributed range API.
+            guard preferRange, range.length <= 65_536,
+                  AXUIElementCopyParameterizedAttributeValue(focusedElement, kAXAttributedStringForRangeParameterizedAttribute as CFString,
+                                                             parameter, &value) == .success else { return nil }
+            return (value as? NSAttributedString)?.string
+        }
+        func selection() -> CFRange? {
+            func decode(_ value: CFTypeRef?) -> CFRange? {
+                guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+                var range = CFRange()
+                let ax = unsafeDowncast(value as AnyObject, to: AXValue.self)
+                guard AXValueGetValue(ax, .cfRange, &range), range.location >= 0, range.length >= 0 else { return nil }
+                return range
             }
-        )
-        var rangeValue: CFTypeRef?
-        guard let text,
-        AXUIElementCopyAttributeValue(
-            focusedElement,
-            kAXSelectedTextRangeAttribute as CFString,
-            &rangeValue
-        ) == .success,
-        let rangeValue,
-        CFGetTypeID(rangeValue) == AXValueGetTypeID()
-        else {
+            if preferRange, let ranges = attribute(kAXSelectedTextRangesAttribute) as? [AnyObject], !ranges.isEmpty {
+                guard ranges.count == 1 else { return nil }
+                if let range = decode(ranges.first) { return range }
+            }
+            return decode(attribute(kAXSelectedTextRangeAttribute))
+        }
+        func count() -> Int? { (attribute(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue }
+        guard let selectedRange = selection() else {
+            onFailure("the editor did not expose a single caret range")
             return nil
         }
-
-        let axRange = unsafeDowncast(rangeValue as AnyObject, to: AXValue.self)
-        var selectedRange = CFRange()
-        guard AXValueGetValue(axRange, .cfRange, &selectedRange) else { return nil }
+        func localState(_ window: EditorTextWindow) -> FocusedTextState? {
+            let original = NSRange(location: selectedRange.location, length: selectedRange.length)
+            guard let value = window.read(selection: original, count: count, selected: {
+                selection().map { NSRange(location: $0.location, length: $0.length) }
+            }, text: textForRange) else {
+                onFailure("the text or caret range near the trigger could not be confirmed")
+                return nil
+            }
+            let local = NSRange(location: original.location - window.range.location, length: original.length)
+            return FocusedTextState(textBeforeCaret: (value as NSString).substring(to: local.location),
+                                    selectedLength: local.length,
+                                    textAfterCaret: (value as NSString).substring(from: NSMaxRange(local)),
+                                    value: value, window: window, caretLocation: local.location, element: focusedElement)
+        }
+        if let window { return localState(window) }
+        let full = AccessibleEditorText.read(
+            preferRange: preferRange, value: { attribute(kAXValueAttribute) as? String },
+            characterCount: count, textForRange: textForRange
+        )
+        let text: String
+        if let full {
+            text = full
+        } else if preferRange, let length = count(),
+                  let split = AccessibleEditorText.readAroundCaret(caret: selectedRange.location, count: length,
+                                                                 textForRange: textForRange),
+                  count() == length {
+            text = split
+        } else if let trigger, selectedRange.length == 0, let length = count(),
+                  let local = EditorTextWindow(caret: selectedRange.location, documentLength: length,
+                                               triggerLength: trigger.utf16.count) {
+            return localState(local)
+        } else {
+            onFailure("the editor did not expose a complete text value or usable text range")
+            return nil
+        }
+        if preferRange {
+            guard let current = selection(), current.location == selectedRange.location,
+                  current.length == selectedRange.length else {
+                onFailure("the caret range changed during the editor read")
+                return nil
+            }
+        }
 
         let nsText = text as NSString
         guard selectedRange.location >= 0,
               selectedRange.length >= 0,
               selectedRange.location <= nsText.length,
-              selectedRange.location + selectedRange.length <= nsText.length
+              selectedRange.length <= nsText.length - selectedRange.location
         else {
+            onFailure("the editor caret range was outside its text")
             return nil
         }
 

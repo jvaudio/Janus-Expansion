@@ -33,8 +33,10 @@ public enum SyncCompletionReconciler {
         merged.manifest.reviewRecords = reconcileItems(base.manifest.reviewRecords, current.manifest.reviewRecords, result.manifest.reviewRecords)
         merged.manifest.aiDrafts = reconcileItems(base.manifest.aiDrafts, current.manifest.aiDrafts, result.manifest.aiDrafts)
         merged.manifest.packageRollbackSnapshots = reconcileItems(base.manifest.packageRollbackSnapshots, current.manifest.packageRollbackSnapshots, result.manifest.packageRollbackSnapshots)
+        merged.organizationRevisions = merged.organizationRevisions.merging(current.organizationRevisions, uniquingKeysWith: max)
         merged.manifest.smartCollections = reconcileItems(base.manifest.smartCollections, current.manifest.smartCollections, result.manifest.smartCollections)
         merged.manifest.choiceGroups = reconcileItems(base.manifest.choiceGroups, current.manifest.choiceGroups, result.manifest.choiceGroups)
+        OrganizationSync.recordChanges(from: result, in: &merged, now: Date())
         merged.manifest.profiles = reconcileItems(base.manifest.profiles, current.manifest.profiles, result.manifest.profiles)
 
         if current.manifest.actionPermissionGrants != base.manifest.actionPermissionGrants {

@@ -27,11 +27,23 @@ enum SnippetAssetStore {
     }
 
     static func data(for asset: SnippetAsset) -> Data? {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
-        let candidates = (try? FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: Array(keys))) ?? []
-        for url in candidates where url.deletingPathExtension().lastPathComponent == asset.contentHash {
+        data(for: asset, candidates: files(in: directoryURL).filter { $0.deletingPathExtension().lastPathComponent == asset.contentHash })
+    }
+
+    static func fileIndex(in directory: URL = directoryURL) -> [String: [URL]] {
+        Dictionary(grouping: files(in: directory)) { $0.deletingPathExtension().lastPathComponent }
+    }
+
+    private static func files(in directory: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+        )) ?? []
+    }
+
+    static func data(for asset: SnippetAsset, candidates: [URL]) -> Data? {
+        for url in candidates {
             guard (try? requireRegularFile(at: url)) != nil,
-                  let values = try? url.resourceValues(forKeys: keys),
+                  let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
                   let size = values.fileSize,
                   size <= maximumBytes,
                   let data = try? Data(contentsOf: url, options: .mappedIfSafe),

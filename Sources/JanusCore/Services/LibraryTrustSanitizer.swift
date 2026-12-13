@@ -3,6 +3,7 @@ import Foundation
 public enum LibraryTrustSanitizer {
     public static func merge(local: JanusLibrary, remote: JanusLibrary, remoteURL: String) -> JanusLibrary {
         var merged = local
+        OrganizationSync.merge(local: local, remote: remote, into: &merged)
         merged.snippetDeletions = SnippetDeletionService.merged(local.snippetDeletions, remote.snippetDeletions)
         merged.manifest.settings.githubRemote = remoteURL
         merged.manifest.folders = mergedByID(local.manifest.folders, remote.manifest.folders)

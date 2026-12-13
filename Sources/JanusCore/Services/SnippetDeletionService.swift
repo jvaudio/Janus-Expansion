@@ -6,6 +6,7 @@ public enum SnippetDeletionService {
     }
 
     public static func recordChanges(from previous: JanusLibrary, in current: inout JanusLibrary, now: Date = Date()) {
+        OrganizationSync.recordChanges(from: previous, in: &current, now: now)
         current.snippetDeletions = merged(previous.snippetDeletions, current.snippetDeletions)
         guard previous.snippets != current.snippets else { return }
         let remaining = Set(current.snippets.map(\.id))

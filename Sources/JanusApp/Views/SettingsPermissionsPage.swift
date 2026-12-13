@@ -44,7 +44,7 @@ struct PermissionsSettingsPage: View {
                 )
                 if grantedCount < 3 {
                     SettingsRowRule(theme: theme)
-                    Text("Grant asks macOS first, then opens System Settings if no prompt can appear. If Janus is already listed and switched on but still shows Required here, remove it with − and click Grant again. On macOS 27.3 and later, Accessibility and Post Events are granted in Privacy & Security › System & App Protection Override: click +, add Janus, choose Override System Protections, confirm, then quit and reopen Janus.")
+                    Text("In System Settings › Privacy & Security, check Input Monitoring separately. For Accessibility and Post Events, macOS may open System & App Protection Override. Review the access carefully before allowing Janus to control other apps. If prompted, choose Quit & Reopen.")
                         .janusFont(theme, .xs)
                         .foregroundStyle(theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -127,7 +127,7 @@ struct PermissionsSettingsPage: View {
     }
 
     private var isOperational: Bool {
-        grantedCount == 3 && expansionService.isMonitoring
+        grantedCount == 3 && isRunning
     }
 
     private var healthBanner: some View {
@@ -170,13 +170,11 @@ struct PermissionsSettingsPage: View {
     }
 
     private var healthSubtitle: String {
-        if isOperational {
-            return "All permissions granted and the expansion monitor is running."
-        }
-        if grantedCount == 3 {
-            return "All permissions are granted, but the expansion monitor isn't running."
-        }
-        return "Grant the highlighted permission for text expansion to work."
+        ExpansionAccess(
+            accessibility: expansionService.isAccessibilityTrusted,
+            inputMonitoring: expansionService.isInputMonitoringTrusted,
+            postEvents: expansionService.isPostEventTrusted
+        ).guidance(monitoring: expansionService.isMonitoring, enabled: store.library.manifest.settings.expansionEnabled)
     }
 
     private var isRunning: Bool {
